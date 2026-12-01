@@ -322,8 +322,7 @@ func (ins *Instance) getCert(u *url.URL, timeout time.Duration) ([]*x509.Certifi
 		if err != nil {
 			return nil, nil, err
 		}
-		// DTLS sends packets with WriteTo, which requires an unconnected UDP socket.
-		ipConn, err := net.ListenUDP(network, nil)
+		ipConn, err := net.DialUDP(network, nil, raddr)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -335,7 +334,7 @@ func (ins *Instance) getCert(u *url.URL, timeout time.Duration) ([]*x509.Certifi
 			RootCAs:            ins.tlsCfg.RootCAs,
 			ServerName:         ins.serverName(u),
 		}
-		conn, err := dtls.Client(ipConn, raddr, dtlsCfg)
+		conn, err := dtls.Client(connectedUDPConn{ipConn}, raddr, dtlsCfg)
 		if err != nil {
 			return nil, nil, err
 		}

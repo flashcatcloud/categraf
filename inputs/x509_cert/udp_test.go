@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net"
 	"net/url"
+	"runtime"
+	"syscall"
 	"testing"
 	"time"
 
@@ -27,6 +29,7 @@ func TestGetCertUDP(t *testing.T) {
 		{"udp", "udp", "udp4", "127.0.0.1", "false"},
 		{"udp_prefer_ipv4", "udp", "udp4", "127.0.0.1", "true"},
 		{"udp4", "udp4", "udp4", "127.0.0.1", "false"},
+		{"udp_ipv6", "udp", "udp6", "::1", "false"},
 		{"udp6", "udp6", "udp6", "::1", "true"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -89,6 +92,87 @@ func TestGetCertUDPHandshakeRejected(t *testing.T) {
 	}
 	if len(certs) != 0 {
 		t.Fatal("returned certificates after a rejected handshake")
+	}
+}
+
+func TestGetCertUDPClosedPort(t *testing.T) {
+	// ICMP error delivery differs across platforms. Linux and macOS report
+	// ECONNREFUSED for a connected UDP socket targeting a closed local port.
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("requires Linux or macOS connected UDP error semantics")
+	}
+	server, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP("127.0.0.1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := server.LocalAddr().String()
+	if err := server.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ins := &Instance{tlsCfg: &tls.Config{}}
+	certs, _, err := ins.getCert(&url.URL{Scheme: "udp4", Host: addr}, 3*time.Second)
+	if !errors.Is(err, syscall.ECONNREFUSED) {
+		t.Fatalf("got %v, want connection refused before the handshake deadline", err)
+	}
+	if len(certs) != 0 {
+		t.Fatal("returned certificates from a closed port")
+	}
+}
+
+func TestConnectedUDPConnPeerFiltering(t *testing.T) {
+	listen := func() *net.UDPConn {
+		t.Helper()
+		conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP("127.0.0.1")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		return conn
+	}
+	peer, other := listen(), listen()
+	client, err := net.DialUDP("udp", nil, peer.LocalAddr().(*net.UDPAddr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	conn := connectedUDPConn{client}
+	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.WriteTo([]byte("request"), peer.LocalAddr()); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 128)
+	n, clientAddr, err := peer.ReadFrom(buf)
+	if err != nil || string(buf[:n]) != "request" {
+		t.Fatalf("peer received %q, error %v", buf[:n], err)
+	}
+	if _, err := other.WriteTo([]byte("unexpected source"), clientAddr); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = conn.ReadFrom(buf)
+	var netErr net.Error
+	if !errors.As(err, &netErr) || !netErr.Timeout() {
+		t.Fatalf("got %v, want timeout after filtering a non-peer datagram", err)
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.WriteTo([]byte("response"), clientAddr); err != nil {
+		t.Fatal(err)
+	}
+	n, addr, err := conn.ReadFrom(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(buf[:n]) != "response" || addr.String() != peer.LocalAddr().String() {
+		t.Fatalf("received %q from %v, want response from %v", buf[:n], addr, peer.LocalAddr())
 	}
 }
 
