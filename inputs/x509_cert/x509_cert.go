@@ -328,13 +328,16 @@ func (ins *Instance) getCert(u *url.URL, timeout time.Duration) ([]*x509.Certifi
 		}
 		defer ipConn.Close()
 
-		dtlsCfg := &dtls.Config{
-			InsecureSkipVerify: true,
-			Certificates:       ins.tlsCfg.Certificates,
-			RootCAs:            ins.tlsCfg.RootCAs,
-			ServerName:         ins.serverName(u),
+		opts := []dtls.ClientOption{
+			dtls.WithInsecureSkipVerify(true),
+			dtls.WithRootCAs(ins.tlsCfg.RootCAs),
+			dtls.WithServerName(ins.serverName(u)),
 		}
-		conn, err := dtls.Client(connectedUDPConn{ipConn}, raddr, dtlsCfg)
+		// WithCertificates rejects an empty list, so only add it when configured.
+		if len(ins.tlsCfg.Certificates) > 0 {
+			opts = append(opts, dtls.WithCertificates(ins.tlsCfg.Certificates...))
+		}
+		conn, err := dtls.ClientWithOptions(connectedUDPConn{ipConn}, raddr, opts...)
 		if err != nil {
 			return nil, nil, err
 		}
