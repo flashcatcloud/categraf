@@ -2,6 +2,7 @@ package x509_cert
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
@@ -321,7 +322,8 @@ func (ins *Instance) getCert(u *url.URL, timeout time.Duration) ([]*x509.Certifi
 		if err != nil {
 			return nil, nil, err
 		}
-		ipConn, err := net.DialUDP(network, nil, raddr)
+		// DTLS sends packets with WriteTo, which requires an unconnected UDP socket.
+		ipConn, err := net.ListenUDP(network, nil)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -339,7 +341,16 @@ func (ins *Instance) getCert(u *url.URL, timeout time.Duration) ([]*x509.Certifi
 		}
 		defer conn.Close()
 
-		state, _ := conn.ConnectionState()
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		if err := conn.HandshakeContext(ctx); err != nil {
+			return nil, nil, err
+		}
+
+		state, ok := conn.ConnectionState()
+		if !ok {
+			return nil, nil, errors.New("failed to get DTLS connection state")
+		}
 		rawCerts := state.PeerCertificates
 		var certs []*x509.Certificate
 		for _, rawCert := range rawCerts {
