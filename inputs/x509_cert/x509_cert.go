@@ -2,6 +2,7 @@ package x509_cert
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
@@ -327,19 +328,31 @@ func (ins *Instance) getCert(u *url.URL, timeout time.Duration) ([]*x509.Certifi
 		}
 		defer ipConn.Close()
 
-		dtlsCfg := &dtls.Config{
-			InsecureSkipVerify: true,
-			Certificates:       ins.tlsCfg.Certificates,
-			RootCAs:            ins.tlsCfg.RootCAs,
-			ServerName:         ins.serverName(u),
+		opts := []dtls.ClientOption{
+			dtls.WithInsecureSkipVerify(true),
+			dtls.WithRootCAs(ins.tlsCfg.RootCAs),
+			dtls.WithServerName(ins.serverName(u)),
 		}
-		conn, err := dtls.Client(ipConn, raddr, dtlsCfg)
+		// WithCertificates rejects an empty list, so only add it when configured.
+		if len(ins.tlsCfg.Certificates) > 0 {
+			opts = append(opts, dtls.WithCertificates(ins.tlsCfg.Certificates...))
+		}
+		conn, err := dtls.ClientWithOptions(connectedUDPConn{ipConn}, raddr, opts...)
 		if err != nil {
 			return nil, nil, err
 		}
 		defer conn.Close()
 
-		state, _ := conn.ConnectionState()
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		if err := conn.HandshakeContext(ctx); err != nil {
+			return nil, nil, err
+		}
+
+		state, ok := conn.ConnectionState()
+		if !ok {
+			return nil, nil, errors.New("failed to get DTLS connection state")
+		}
 		rawCerts := state.PeerCertificates
 		var certs []*x509.Certificate
 		for _, rawCert := range rawCerts {
