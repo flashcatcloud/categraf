@@ -69,7 +69,12 @@ def main():
         **common_options,
         "disable_summary_stats": True,
         "disable_connection_stats": False,
-    }, "Windows netstat options have drifted from the shared defaults"
+    }, (
+        "Windows netstat options differ from the shared defaults plus the overrides above. "
+        "For shared changes, update packaging/windows/conf/input.netstat/netstat.toml; "
+        "for Linux-only default changes, add an explicit Windows override above "
+        "in scripts/ci/check-windows-archive.py."
+    )
     assert windows_options["tcp_ext"] is False and windows_options["ip_ext"] is False
 
     with tempfile.TemporaryDirectory(prefix="categraf-windows-archive-") as temporary:
