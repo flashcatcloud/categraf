@@ -6,10 +6,24 @@
 
 ## 配置说明
 
+Windows 发布包默认启用 TCP/UDP 连接状态统计，使用以下配置：
+
 ```toml
-# 采集网络 TCP 连接状态统计
-# 通常无需任何特殊配置，保持默认启用即可。
+disable_summary_stats = true
+disable_connection_stats = false
+tcp_ext = false
+ip_ext = false
 ```
+
+旧版 Windows 发布包或直接使用仓库 `conf/` 的用户，需要手动将
+`disable_connection_stats` 改为 `false`。连接数非常多时，枚举连接可能增加 CPU
+开销，可按需关闭。
+
+`disable_summary_stats` 控制 Linux `/proc/net/sockstat` 统计；`tcp_ext` 和
+`ip_ext` 也仅支持 Linux。Linux 发布包的默认配置启用 summary、关闭连接状态统计。
+Windows 上关闭连接状态统计后，本插件不会产出指标。
+
+修改配置后，可以运行 `categraf.exe --test --inputs netstat` 检查指标输出。
 
 ## 采集指标
 

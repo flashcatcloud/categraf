@@ -4,6 +4,7 @@ before:
   hooks:
     # You may remove this if you don't use go modules.
     - go mod tidy
+    - bash scripts/ci/prepare-windows-config.sh
 
 snapshot:
   version_template: '{{ .Tag }}'
@@ -127,7 +128,9 @@ archives:
     name_template: "{{ .ProjectName }}-v{{ .Version }}-{{ .Os }}-{{ .Arch }}"
     wrap_in_directory: true
     files:
-      - conf/*
+      - src: .release/windows/conf
+        dst: conf
+        strip_parent: false
       - scripts/win_run.bat
 
   - id: categraf-slim
