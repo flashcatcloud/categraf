@@ -1,0 +1,45 @@
+name: Windows Archive Check
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.goreleaser.yaml'
+      - '.github/workflows/windows-archive.yml'
+      - '.github/workflows/release.yaml'
+      - '.github/workflows/release-build.yml'
+      - 'scripts/ci/prepare-windows-config.sh'
+      - 'scripts/ci/check-windows-archive.py'
+      - 'scripts/win_run.bat'
+      - 'packaging/windows/**'
+      - 'conf/**'
+      - 'Makefile'
+      - 'go.mod'
+
+permissions:
+  contents: read
+
+jobs:
+  windows-archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install YAML parser
+        run: python -m pip install PyYAML==6.0.2
+      - name: Install GoReleaser
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: "v2.15.2"
+          install-only: true
+      # Real archive settings and hooks, with a tiny executable to avoid a full build.
+      - name: Verify Windows archives and make pack
+        run: python scripts/ci/check-windows-archive.py

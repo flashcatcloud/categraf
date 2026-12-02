@@ -1,5 +1,6 @@
 # collect interval; defaults to the global interval
 # interval = 15
+# Keep shared options in sync with conf/input.netstat/netstat.toml.
 
 # Linux /proc socket summary is unavailable on Windows.
 disable_summary_stats = true

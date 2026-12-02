@@ -6,6 +6,15 @@ This plugin monitors network connection states. It primarily collects statistics
 
 ## Configuration
 
+Linux release archives use these defaults:
+
+```toml
+disable_summary_stats = false
+disable_connection_stats = true
+tcp_ext = false
+ip_ext = false
+```
+
 Windows release archives enable TCP/UDP connection statistics by default:
 
 ```toml

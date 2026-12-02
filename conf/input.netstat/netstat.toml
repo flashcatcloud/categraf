@@ -1,5 +1,6 @@
 # # collect interval
 # interval = 15
+# Keep shared options in sync with packaging/windows/conf/input.netstat/netstat.toml.
 
 disable_summary_stats = false
 ## if machine has many network connections, use this plugin may exhaust your cpu resource, diable connection stat to avoid this

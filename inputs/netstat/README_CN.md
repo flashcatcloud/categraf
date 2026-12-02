@@ -6,6 +6,15 @@
 
 ## 配置说明
 
+Linux 发布包默认使用以下配置：
+
+```toml
+disable_summary_stats = false
+disable_connection_stats = true
+tcp_ext = false
+ip_ext = false
+```
+
 Windows 发布包默认启用 TCP/UDP 连接状态统计，使用以下配置：
 
 ```toml

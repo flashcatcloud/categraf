@@ -10,9 +10,6 @@ on:
       - '.github/workflows/release.yaml'
       - '.github/workflows/release-build.yml'
       - 'scripts/ci/run-goreleaser.sh'
-      - 'scripts/ci/prepare-windows-config.sh'
-      - 'packaging/windows/**'
-      - 'conf/**'
 
 permissions:
   contents: read
