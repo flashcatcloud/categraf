@@ -10,5 +10,6 @@ docker/categraf
 /meta
 /nohup.out
 /embedded
+/.release/
 
 conf_local/

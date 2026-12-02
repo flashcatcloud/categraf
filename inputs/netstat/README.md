@@ -6,10 +6,34 @@ This plugin monitors network connection states. It primarily collects statistics
 
 ## Configuration
 
+Linux release archives use these defaults:
+
 ```toml
-# Collect network TCP connection state statistics
-# Usually requires no specific configuration. Just leave it enabled.
+disable_summary_stats = false
+disable_connection_stats = true
+tcp_ext = false
+ip_ext = false
 ```
+
+Windows release archives enable TCP/UDP connection statistics by default:
+
+```toml
+disable_summary_stats = true
+disable_connection_stats = false
+tcp_ext = false
+ip_ext = false
+```
+
+For older Windows archives or configurations copied directly from the repository's
+`conf/` directory, set `disable_connection_stats` to `false` manually. Enumerating
+large numbers of connections can increase CPU usage; disable it when necessary.
+
+`disable_summary_stats` controls Linux `/proc/net/sockstat` statistics; `tcp_ext`
+and `ip_ext` are also Linux-only. Linux release defaults enable summary statistics
+and disable connection statistics. Disabling connection statistics on Windows
+leaves this plugin with no metrics to collect.
+
+Run `categraf.exe --test --inputs netstat` to inspect the output after configuring it.
 
 ## Metrics
 

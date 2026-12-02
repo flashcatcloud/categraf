@@ -1,5 +1,5 @@
 .SILENT:
-.PHONY: build build-linux build-windows pack
+.PHONY: build build-linux build-windows pack pack-windows
 
 APP:=categraf
 ROOT:=$(shell pwd -P)
@@ -70,11 +70,14 @@ build-image: build-linux
 	echo "Building image flashcatcloud/categraf:$(TAG)"
 	cp -rf conf/config.toml conf/logs.toml conf/input.cpu conf/input.disk conf/input.diskio conf/input.docker conf/input.kernel conf/input.kernel_vmstat conf/input.linux_sysctl_fs conf/input.mem conf/input.net conf/input.netstat conf/input.processes conf/input.system docker/conf/ && cp -f categraf docker/ && cd docker && docker build -t flashcatcloud/categraf:$(TAG) .
 
-pack:build-linux build-windows
-	rm -rf $(APP)-$(TAG).tar.gz
-	rm -rf $(APP)-$(TAG).zip
+pack:build-linux pack-windows
 	tar -zcvf $(APP)-$(TAG)-linux-amd64.tar.gz conf $(APP)
-	zip -r $(APP)-$(TAG)-windows-amd64.zip conf $(APP).exe
+
+pack-windows: build-windows
+	bash scripts/ci/prepare-windows-config.sh
+	cp $(APP).exe .release/windows/
+	rm -f $(APP)-$(TAG)-windows-amd64.zip
+	cd .release/windows && zip -r "$(ROOT)/$(APP)-$(TAG)-windows-amd64.zip" conf $(APP).exe
 
 go-version-check:
 	bash ./scripts/ci/go_version_check.sh
