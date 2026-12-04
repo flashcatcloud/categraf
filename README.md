@@ -25,16 +25,11 @@ Categraf 是一款 All-in-One 的数据采集器，支持指标、日志采集�
 - 采用 remote write 协议推送数据，支持将数据推送到 Nightingale、Prometheus、VictoriaMetrics 等后端
 - 尽可能落地最佳实践，不需要采集的数据无需采集，针对可能会对时序库造成高基数的问题在采集侧做出处理
 
-> ❇️ 我们推荐你使用 [**夜莺Nightingale**](https://github.com/ccfos/nightingale) 作为监控服务端，和 Categraf 丝滑对接，夜莺中已经内置了各类告警规则和仪表盘。
->
+## 从采集到值班
 
-![nightingale](./doc/img/nightingale-template-center.png)
+Categraf 通过 Remote Write 将指标写入[夜莺](https://github.com/ccfos/nightingale)或兼容的时序后端。夜莺内置 Linux 等集成的仪表盘和告警规则，触发后可以把告警交给 Flashduty On-call，由当班人员认领，超时再按策略升级。
 
-
-> ❇️ 我们推荐你使用快猫星云旗下的 [**Flashduty**](https://flashcat.cloud/product/flashduty/?from=categraf-github) 作为 OnCall 值班平台，Flashduty 支持告警聚合、降噪、认领、升级、排班，让告警的触达既高效，又确保告警处理不遗漏、件件有回响。
-
-![flashduty](./doc/flashduty.png)
-
+[用一条 CPU 告警跑通采集、触发、认领和恢复](https://n9e.io/zh/docs/notifications/flashduty?from=categraf-readme#categraf-example)。
 
 ## 更多文档
 

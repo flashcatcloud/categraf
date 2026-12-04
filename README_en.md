@@ -14,8 +14,11 @@
 
 Categraf is one-stop telemetry collector for Nightingale / Prometheus / M3DB / VictoriaMetrics / Thanos / Influxdb / TDengine.
 
-It is recommended that you use [Nightingale](https://github.com/ccfos/nightingale) as the backend observability tools, and at the same time use [FlashDuty](https://flashcat.cloud/product/flashduty?from=categraf) as the OnCall system to realize alarm aggregation convergence, claiming, upgrading, scheduling, and coordination, so that the alarm can be reached efficiently and ensure that the alarm processing is not missed, so that every piece echoed.
+## From collection to on-call
 
+Categraf writes metrics to [Nightingale](https://github.com/ccfos/nightingale) or a compatible time-series backend via Prometheus Remote Write. Nightingale evaluates alert rules and can send events to Flashduty On-call for scheduling, acknowledgment and escalation.
+
+[Send a CPU test alert from Categraf through Nightingale to Flashduty](https://n9e.io/docs/notifications/flashduty?from=categraf-readme#categraf-example).
 
 ## Links
 
