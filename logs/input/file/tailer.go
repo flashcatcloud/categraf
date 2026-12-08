@@ -212,6 +212,9 @@ func (t *Tailer) Start(offset int64, whence int) error {
 	err := t.setup(offset, whence)
 	if err != nil {
 		t.mu.Lock()
+		// Failure closes this instance's lifecycle channels below. Retrying
+		// requires a new tailer, just as it does after a normal stop.
+		t.mode = stopModeNormal
 		t.starting = false
 		t.mu.Unlock()
 		if t.file != nil && t.file.Source != nil {

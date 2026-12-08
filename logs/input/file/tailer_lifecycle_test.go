@@ -611,6 +611,48 @@ func TestTailerUnstartedAndOpenFailureStopDoNotHang(t *testing.T) {
 	}
 }
 
+func TestTailerFailedStartIsTerminal(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing.log")
+	src := newTestFileSource(path)
+	output := make(chan *message.Message, 4)
+	failed := NewTailerWithCloseTimeout(output, NewFile(path, src, false), time.Millisecond, NewDecoderFromSource(src), 50*time.Millisecond)
+	defer failed.Stop()
+	if err := failed.Start(0, 0); err == nil {
+		t.Fatal("expected missing file to fail setup")
+	}
+	select {
+	case <-failed.Done():
+	default:
+		t.Fatal("failed setup did not finish cleanup")
+	}
+
+	writeTestFile(t, path, []byte("fresh\n"))
+	if err := failed.Start(0, 0); !errors.Is(err, errTailerStopped) {
+		t.Fatalf("Start after failed setup: got %v, want errTailerStopped", err)
+	}
+	if err := failed.StartFromBeginning(); !errors.Is(err, errTailerStopped) {
+		t.Fatalf("StartFromBeginning after failed setup: got %v, want errTailerStopped", err)
+	}
+	if len(src.GetInputs()) != 0 {
+		t.Fatal("rejected start registered a source input")
+	}
+
+	// Scanner retries use a fresh instance, which must still read normally.
+	fresh := NewTailerWithCloseTimeout(output, NewFile(path, src, false), time.Millisecond, NewDecoderFromSource(src), 50*time.Millisecond)
+	defer fresh.Stop()
+	if err := fresh.StartFromBeginning(); err != nil {
+		t.Fatalf("start fresh tailer: %v", err)
+	}
+	select {
+	case msg := <-output:
+		if string(msg.Content) != "fresh" {
+			t.Fatalf("unexpected message: %q", msg.Content)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("fresh tailer did not read the file")
+	}
+}
+
 func TestTailerSharedPipelineChannelNotClosedWhenOneTailerStops(t *testing.T) {
 	dir := t.TempDir()
 	path1 := filepath.Join(dir, "f1.log")

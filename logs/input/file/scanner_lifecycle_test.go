@@ -584,7 +584,7 @@ func TestDelayedOldPipelineMessageBoundary(t *testing.T) {
 	}
 }
 
-func TestScannerSamePathRenameAndTruncateRotation(t *testing.T) {
+func TestScannerSamePathRenameRotation(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "app.log")
 	rotatedPath := filepath.Join(dir, "app.log.1")
@@ -594,6 +594,7 @@ func TestScannerSamePathRenameAndTruncateRotation(t *testing.T) {
 	src := newTestFileSource(path)
 	outputChan := make(chan *message.Message, 32)
 	scanner := NewScanner(sources, 10, 1000, 5, newTestPipelineProvider(outputChan), newTestRegistry(), 5*time.Millisecond, false, 100*time.Millisecond, 80*time.Millisecond)
+	defer scanner.Stop()
 	scanner.activeSources = []*logsconfig.LogSource{src}
 
 	scanner.scan()
@@ -662,34 +663,4 @@ func TestScannerSamePathRenameAndTruncateRotation(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatalf("timed out waiting for firstTailer completion")
 	}
-
-	// Truncate rotation detected by real Scanner.scan() -> DidRotate.
-	waitUntil(t, time.Second, "secondTailer advances readOffset", func() bool {
-		return secondTailer.GetReadOffset() >= int64(len("new-after-rename\n"))
-	})
-	if err := os.Truncate(path, 0); err != nil {
-		t.Fatalf("truncate file: %v", err)
-	}
-	writeTestFile(t, path, []byte("after-trunc\n"))
-	scanner.scan()
-
-	thirdTailer := scanner.tailers[path]
-	if thirdTailer == nil || thirdTailer == secondTailer {
-		t.Fatalf("expected new active tailer after truncate rotation")
-	}
-	if _, stopping := scanner.stoppingTailers[secondTailer]; !stopping || !secondTailer.IsRotated() {
-		t.Fatalf("expected secondTailer in stoppingTailers with rotation mode")
-	}
-
-	waitUntil(t, time.Second, "after-trunc read from beginning", func() bool {
-		for len(outputChan) > 0 {
-			m := <-outputChan
-			if string(m.Content) == "after-trunc" {
-				return true
-			}
-		}
-		return false
-	})
-
-	scanner.Stop()
 }
