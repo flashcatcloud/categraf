@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"flashcat.cloud/categraf/logs/decoder"
+	"flashcat.cloud/categraf/logs/parser"
 )
 
 func TestWindowsReadHandlesTruncationInPlace(t *testing.T) {
@@ -26,7 +27,10 @@ func TestWindowsReadHandlesTruncationInPlace(t *testing.T) {
 			// Drive reads synchronously without a polling goroutine. Buffer the
 			// decoder output so truncation, reading, and rotation checks have an
 			// explicit order independent of downstream scheduling.
-			dec := decoder.New(make(chan *decoder.Input, 1), make(chan *decoder.Message, 1), decoder.NewSingleLineParser(nil, nil), 1024, &decoder.NewLineMatcher{}, &decoder.DetectedPattern{})
+			decoded := make(chan *decoder.Message, 1)
+			handler := decoder.NewSingleLineHandler(decoded, 1024)
+			lineParser := decoder.NewSingleLineParser(parser.NoopParser, handler)
+			dec := decoder.New(make(chan *decoder.Input, 1), decoded, lineParser, 1024, &decoder.NewLineMatcher{}, &decoder.DetectedPattern{})
 			dec.Start()
 			defer dec.Stop()
 			tailer := NewTailer(nil, NewFile(path, src, false), time.Millisecond, dec)
