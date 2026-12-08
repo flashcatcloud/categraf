@@ -149,6 +149,10 @@ func InitConfig(configDir string, debugLevel int, debugMode, testMode bool, inte
 		return fmt.Errorf("failed to load configs of dir: %s err:%s", configDir, err)
 	}
 
+	if err := Config.Logs.Validate(); err != nil {
+		return fmt.Errorf("invalid logs config: %w", err)
+	}
+
 	if interval > 0 {
 		Config.Global.Interval = Duration(time.Duration(interval) * time.Second)
 	}

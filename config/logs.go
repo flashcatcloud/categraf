@@ -3,6 +3,10 @@
 package config
 
 import (
+	"fmt"
+	"math"
+	"time"
+
 	"github.com/IBM/sarama"
 
 	logsconfig "flashcat.cloud/categraf/config/logs"
@@ -10,8 +14,9 @@ import (
 )
 
 const (
-	Docker     = "docker"
-	Kubernetes = "kubernetes"
+	Docker                  = "docker"
+	Kubernetes              = "kubernetes"
+	DefaultFileCloseTimeout = 60
 )
 
 type (
@@ -45,6 +50,7 @@ type (
 		BatchMaxContentSize int `toml:"batch_max_content_size" json:"batch_max_content_size"`
 		BatchConcurrence    int `toml:"batch_max_concurrence" json:"batch_max_concurrence"`
 		ProducerTimeout     int `toml:"producer_timeout" json:"producer_timeout"`
+		FileCloseTimeout    int `json:"file_close_timeout" toml:"file_close_timeout"`
 
 		EnableCollectContainer bool `json:"enable_collect_container" toml:"enable_collect_container"`
 	}
@@ -112,6 +118,28 @@ func FileScanPeriod() int {
 		Config.Logs.ScanPeriod = 10
 	}
 	return Config.Logs.ScanPeriod
+}
+
+// Validate checks top-level logs configuration values when logs collection is enabled.
+func (l *Logs) Validate() error {
+	if l == nil || !l.Enable {
+		return nil
+	}
+	if l.FileCloseTimeout < 0 {
+		return fmt.Errorf("logs.file_close_timeout must be non-negative, got %d", l.FileCloseTimeout)
+	}
+	if int64(l.FileCloseTimeout) > math.MaxInt64/int64(time.Second) {
+		return fmt.Errorf("logs.file_close_timeout %d overflows duration", l.FileCloseTimeout)
+	}
+	return nil
+}
+
+// FileCloseTimeout returns the grace duration before stopping tailers force-release blocked resources.
+func FileCloseTimeout() time.Duration {
+	if Config == nil || Config.Logs.FileCloseTimeout <= 0 {
+		return time.Duration(DefaultFileCloseTimeout) * time.Second
+	}
+	return time.Duration(Config.Logs.FileCloseTimeout) * time.Second
 }
 
 func LogFrameSize() int {

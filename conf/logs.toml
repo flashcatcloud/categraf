@@ -20,6 +20,8 @@ run_path = "/opt/categraf/run"
 open_files_limit = 100
 ## scan config file in 10 seconds
 scan_period = 10
+## grace timeout in seconds to drain a stopping file tailer before force-closing its FD (0 or unset uses 60)
+file_close_timeout = 60
 ## read buffer of udp 
 frame_size = 9000
 
