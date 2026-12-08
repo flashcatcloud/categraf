@@ -71,7 +71,7 @@ func (t *Tailer) read() (int, error) {
 		if t.file != nil && t.file.Source != nil {
 			t.file.Source.Status.Error(err)
 		}
-		return n, fmt.Errorf("E! Unexpected error occurred while reading file: %v", err)
+		return n, fmt.Errorf("unexpected error occurred while reading file: %v", err)
 	}
 	return n, nil
 }
