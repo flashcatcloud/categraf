@@ -5,7 +5,6 @@ package file
 import (
 	"io"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,6 +34,11 @@ func TestWindowsReadHandlesTruncationInPlace(t *testing.T) {
 			defer dec.Stop()
 			tailer := NewTailer(nil, NewFile(path, src, false), time.Millisecond, dec)
 			defer tailer.Stop()
+			decodedOffset := func() int64 {
+				tailer.decodedOffsetMu.Lock()
+				defer tailer.decodedOffsetMu.Unlock()
+				return tailer.decodedOffset
+			}
 			if err := tailer.setup(int64(len(before)), io.SeekStart); err != nil {
 				t.Fatal(err)
 			}
@@ -45,7 +49,7 @@ func TestWindowsReadHandlesTruncationInPlace(t *testing.T) {
 				if n, err := tailer.read(); n != 0 || err != nil {
 					t.Fatalf("empty poll: n=%d err=%v", n, err)
 				}
-				if tailer.GetReadOffset() != 0 || atomic.LoadInt64(&tailer.decodedOffset) != 0 {
+				if tailer.GetReadOffset() != 0 || decodedOffset() != 0 {
 					t.Fatal("empty poll did not reset offsets")
 				}
 			}
@@ -68,7 +72,7 @@ func TestWindowsReadHandlesTruncationInPlace(t *testing.T) {
 			case <-time.After(time.Second):
 				t.Fatal("truncated file was not decoded")
 			}
-			if tailer.GetReadOffset() != int64(len(after)) || atomic.LoadInt64(&tailer.decodedOffset) != 0 {
+			if tailer.GetReadOffset() != int64(len(after)) || decodedOffset() != 0 {
 				t.Fatal("read did not rewind offsets before handing off new content")
 			}
 			if rotated, err := DidRotate(tailer.osFile, tailer.GetReadOffset()); rotated || err != nil {
