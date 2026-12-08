@@ -27,6 +27,16 @@ Categraf writes metrics to [Nightingale](https://github.com/ccfos/nightingale) o
 - [FAQ](https://www.gitlink.org.cn/flashcat/categraf/wiki/FAQ)
 - [Github Releases](https://github.com/flashcatcloud/categraf/releases)
 
+## File collection stop and rotation timeout
+
+`file_close_timeout` in `conf/logs.toml` is measured in seconds. **Omitting it, setting it to `0`, or setting it to `60` each selects a 60-second grace period.** After upgrading to a version containing this fix, existing configurations also use this default; omission does not preserve indefinite waiting under backpressure, and `0` does not disable the timeout.
+
+This is a `[logs]` setting shared by all file collection items, not a `[[logs.items]]` setting. Each file tailer has its own timer.
+
+The timer starts when a file tailer first receives a stop request or enters rotation, for example after a scan detects a missing file, a source is removed, or the Agent stops. Kafka/HTTP write failures alone do not start it. Rotation allows continued reads from the old file during the grace period. On expiry, blocked handoffs and forwarding are cancelled so file cleanup can proceed; unread or undelivered logs may be lost, even if downstream is healthy or has recovered. Scan detection and cleanup add latency, so this is not a promise to close the file exactly 60 seconds after deletion.
+
+See the [log collection guide (Chinese)](logs/README.md) and [configuration example](conf/logs.toml) for placement, examples and limitations.
+
 ## Build
 
 ```shell
