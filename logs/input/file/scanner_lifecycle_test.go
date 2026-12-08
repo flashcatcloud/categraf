@@ -39,14 +39,16 @@ func TestScannerRepeatedArchivingAndSamePathRecreation(t *testing.T) {
 		writeTestFile(t, datPath, []byte(fmt.Sprintf("round-%d-line\n", round)))
 
 		waitUntil(t, time.Second, fmt.Sprintf("active tailer for round %d", round), func() bool {
-			return len(src.GetInputs()) > 0
+			inputs := src.GetInputs()
+			return len(inputs) == 1 && inputs[0] == datPath
 		})
 		if err := os.Remove(datPath); err != nil {
 			t.Fatalf("remove %s: %v", datPath, err)
 		}
-		// Wait until stopping gauge returns to baseline after close timeout.
+		// Inputs must be removed as well: the gauge is also at baseline before
+		// the scanner notices the deletion and starts stopping the tailer.
 		waitUntil(t, 2*time.Second, fmt.Sprintf("stopping gauge settles round %d", round), func() bool {
-			return testutil.ToFloat64(scannerStoppingTailers) == gaugeBefore
+			return len(src.GetInputs()) == 0 && testutil.ToFloat64(scannerStoppingTailers) == gaugeBefore
 		})
 	}
 
@@ -54,7 +56,8 @@ func TestScannerRepeatedArchivingAndSamePathRecreation(t *testing.T) {
 	fixedPath := filepath.Join(dir, "same.dat")
 	writeTestFile(t, fixedPath, []byte("first\n"))
 	waitUntil(t, time.Second, "first same.dat tailed", func() bool {
-		return len(src.GetInputs()) > 0
+		inputs := src.GetInputs()
+		return len(inputs) == 1 && inputs[0] == fixedPath
 	})
 	if err := os.Remove(fixedPath); err != nil {
 		t.Fatalf("remove same.dat: %v", err)
@@ -65,7 +68,8 @@ func TestScannerRepeatedArchivingAndSamePathRecreation(t *testing.T) {
 
 	writeTestFile(t, fixedPath, []byte("second\n"))
 	waitUntil(t, time.Second, "new same.dat tailed", func() bool {
-		return len(src.GetInputs()) == 1
+		inputs := src.GetInputs()
+		return len(inputs) == 1 && inputs[0] == fixedPath
 	})
 }
 
@@ -140,6 +144,136 @@ func TestScannerSameKeyNonRotatedStoppingDefersNewTailerAndPreservesInput(t *tes
 	}
 
 	scanner.Stop()
+}
+
+func TestScannerDeferredLaunchPreservesMode(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		mode       string
+		offset     string
+		identifier string
+		failRetry  bool
+		want       string
+	}{
+		{name: "force end", mode: "forceEnd", offset: "11", want: "fresh"},
+		{name: "force beginning", mode: "forceBeginning", offset: "11", want: "historical"},
+		{name: "end mode change", mode: "end", offset: "11", want: "fresh"},
+		{name: "beginning resumes offset", mode: "beginning", offset: "11", want: "second"},
+		{name: "discovery overrides force end", mode: "forceEnd", identifier: "container", want: "historical"},
+		{name: "failed retry preserves mode", mode: "forceEnd", failRetry: true, want: "fresh"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "deferred.log")
+			writeTestFile(t, path, []byte("historical\nsecond\n"))
+			reg := newTestRegistry()
+			output := make(chan *message.Message, 10)
+			provider := newTestPipelineProvider(make(chan *message.Message), output, output)
+			scanner := NewScanner(logsconfig.NewLogSources(), 10, 1000, 5, provider, reg, time.Millisecond, false, time.Second, 100*time.Millisecond)
+			defer scanner.Stop()
+
+			old := newTestFileSource(path)
+			old.Config.Identifier = tc.identifier
+			scanner.addSource(old)
+			key := NewFile(path, old, false).GetScanKey()
+			oldTailer := scanner.tailers[key]
+			if oldTailer == nil {
+				t.Fatal("expected old tailer")
+			}
+			waitUntil(t, time.Second, "old file read", func() bool { return oldTailer.GetReadOffset() > 0 })
+			scanner.removeSource(old)
+			scanner.scan()
+
+			reg.Set("file:"+path, tc.offset, "beginning")
+			next := newTestFileSource(path)
+			next.Config.TailingMode = tc.mode
+			next.Config.Identifier = tc.identifier
+			scanner.addSource(next)
+			if scanner.tailers[key] != nil || scanner.deferredLaunches[key].source != next {
+				t.Fatal("expected new source's initial launch to be deferred")
+			}
+			select {
+			case tailer := <-scanner.tailerDoneCh:
+				scanner.onTailerStopped(tailer)
+			case <-time.After(time.Second):
+				t.Fatal("old tailer did not stop")
+			}
+
+			if tc.failRetry {
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+				if scanner.startNewOrRetryTailer(NewFile(path, next, false), logsconfig.Beginning) {
+					t.Fatal("expected retry with a missing file to fail")
+				}
+				if scanner.deferredLaunches[key].source != next {
+					t.Fatal("failed retry lost deferred launch")
+				}
+				writeTestFile(t, path, []byte("historical\nsecond\n"))
+			}
+			scanner.scan()
+			if scanner.tailers[key] == nil {
+				t.Fatal("expected deferred tailer to start")
+			}
+			if _, pending := scanner.deferredLaunches[key]; pending {
+				t.Fatal("successful launch did not clear pending state")
+			}
+			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = f.WriteString("fresh\n")
+			closeErr := f.Close()
+			if err != nil || closeErr != nil {
+				t.Fatalf("append: %v; close: %v", err, closeErr)
+			}
+			select {
+			case msg := <-output:
+				if string(msg.Content) != tc.want {
+					t.Fatalf("want first message %q, got %q", tc.want, msg.Content)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("no output from deferred tailer")
+			}
+		})
+	}
+}
+
+func TestScannerDeferredLaunchOwnershipAndCleanup(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ownership.log")
+	writeTestFile(t, path, []byte("historical\n"))
+	output := make(chan *message.Message, 10)
+	scanner := NewScanner(logsconfig.NewLogSources(), 10, 1000, 5, newTestPipelineProvider(output), newTestRegistry(), time.Millisecond, false, time.Second, 100*time.Millisecond)
+	defer scanner.Stop()
+	old := newTestFileSource(path)
+	next := newTestFileSource(path)
+	scanner.activeSources = []*logsconfig.LogSource{old, next}
+	scanner.deferredLaunches[path] = deferredLaunch{source: old, mode: logsconfig.ForceEnd}
+	scanner.deferredLaunches["other"] = deferredLaunch{source: next, mode: logsconfig.ForceEnd}
+	scanner.removeSource(old)
+	if _, exists := scanner.deferredLaunches[path]; exists {
+		t.Fatal("removed source retained a deferred launch")
+	}
+	if scanner.deferredLaunches["other"].source != next {
+		t.Fatal("removing a source cleared another source's deferred launch")
+	}
+
+	// Even a stale entry must not change another source's requested mode.
+	scanner.deferredLaunches[path] = deferredLaunch{source: old, mode: logsconfig.ForceEnd}
+	if !scanner.startNewOrRetryTailer(NewFile(path, next, false), logsconfig.Beginning) {
+		t.Fatal("replacement source did not start")
+	}
+	select {
+	case msg := <-output:
+		if string(msg.Content) != "historical" {
+			t.Fatalf("unexpected first message: %q", msg.Content)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("replacement inherited stale forceEnd mode")
+	}
+	scanner.Stop()
+	if len(scanner.deferredLaunches) != 0 {
+		t.Fatal("scanner shutdown retained deferred launches")
+	}
 }
 
 func TestScannerRotationNewTailerFailureRetriesFromBeginningAndCleansOnRemoveSource(t *testing.T) {

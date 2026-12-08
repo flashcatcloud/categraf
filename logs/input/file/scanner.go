@@ -40,6 +40,11 @@ type rotationRetry struct {
 	detectedPattern *regexp.Regexp
 }
 
+type deferredLaunch struct {
+	source *logsconfig.LogSource
+	mode   logsconfig.TailingMode
+}
+
 // Scanner checks all files provided by fileProvider and create new tailers
 // or update the old ones if needed
 type Scanner struct {
@@ -52,6 +57,7 @@ type Scanner struct {
 	tailers             map[string]*Tailer
 	stoppingTailers     map[*Tailer]struct{}
 	rotationRetries     map[string]rotationRetry
+	deferredLaunches    map[string]deferredLaunch
 	tailerDoneCh        chan *Tailer
 	readExitCh          chan *Tailer
 	registry            auditor.Registry
@@ -87,6 +93,7 @@ func NewScanner(sources *logsconfig.LogSources, tailingLimit int, maxTraverseLim
 		tailers:                make(map[string]*Tailer),
 		stoppingTailers:        make(map[*Tailer]struct{}),
 		rotationRetries:        make(map[string]rotationRetry),
+		deferredLaunches:       make(map[string]deferredLaunch),
 		tailerDoneCh:           make(chan *Tailer, 64),
 		readExitCh:             make(chan *Tailer, 64),
 		registry:               registry,
@@ -185,6 +192,9 @@ func (s *Scanner) cleanup() {
 	for key := range s.rotationRetries {
 		delete(s.rotationRetries, key)
 	}
+	for key := range s.deferredLaunches {
+		delete(s.deferredLaunches, key)
+	}
 
 	stopper := restart.NewParallelStopper()
 	for tailer := range toStop {
@@ -279,7 +289,7 @@ func (s *Scanner) addSource(source *logsconfig.LogSource) {
 	s.launchTailers(source)
 }
 
-// removeSource removes the source from cache and clears any pending rotation retries owned by it.
+// removeSource removes the source from cache and clears pending retries owned by it.
 func (s *Scanner) removeSource(source *logsconfig.LogSource) {
 	for i, src := range s.activeSources {
 		if src == source {
@@ -291,6 +301,11 @@ func (s *Scanner) removeSource(source *logsconfig.LogSource) {
 	for key, retry := range s.rotationRetries {
 		if retry.source == source {
 			delete(s.rotationRetries, key)
+		}
+	}
+	for key, launch := range s.deferredLaunches {
+		if launch.source == source {
+			delete(s.deferredLaunches, key)
 		}
 	}
 }
@@ -311,10 +326,6 @@ func (s *Scanner) launchTailers(source *logsconfig.LogSource) {
 		if _, isTailed := s.tailers[tailerKey]; isTailed {
 			continue
 		}
-		if s.hasNonRotatedStoppingForKey(tailerKey) {
-			continue
-		}
-
 		mode, _ := logsconfig.TailingModeFromString(source.Config.TailingMode)
 
 		if source.Config.Identifier != "" {
@@ -322,6 +333,13 @@ func (s *Scanner) launchTailers(source *logsconfig.LogSource) {
 			// in which case we want to collect all logs.
 			// FIXME: better detect a source that has been generated from a service discovery.
 			mode = logsconfig.Beginning
+		}
+
+		if s.hasNonRotatedStoppingForKey(tailerKey) {
+			// This is still the source's initial launch, even if a later scan
+			// performs it. Preserve its effective mode separately from rotation.
+			s.deferredLaunches[tailerKey] = deferredLaunch{source: source, mode: mode}
+			continue
 		}
 
 		s.startNewOrRetryTailer(file, mode)
@@ -379,12 +397,24 @@ func (s *Scanner) startNewOrRetryTailer(file *File, m logsconfig.TailingMode) bo
 				return false
 			}
 			delete(s.rotationRetries, tailerKey)
+			delete(s.deferredLaunches, tailerKey)
 			s.tailers[tailerKey] = newTailer
 			return true
 		}
 		delete(s.rotationRetries, tailerKey)
 	}
-	return s.startNewTailer(file, m)
+	if launch, deferred := s.deferredLaunches[tailerKey]; deferred {
+		if launch.source == file.Source && s.isSourceActive(launch.source) {
+			m = launch.mode
+		} else {
+			delete(s.deferredLaunches, tailerKey)
+		}
+	}
+	if !s.startNewTailer(file, m) {
+		return false
+	}
+	delete(s.deferredLaunches, tailerKey)
+	return true
 }
 
 // startNewTailer creates a new tailer, making it tail from the last committed offset, the beginning or the end of the file,
