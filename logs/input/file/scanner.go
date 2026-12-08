@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"time"
 
 	logsconfig "flashcat.cloud/categraf/config/logs"
@@ -35,6 +35,11 @@ var rxContainerID = regexp.MustCompile("^[a-fA-F0-9]{64}$")
 // Public to be able to change it while running unit tests.
 var ContainersLogsDir = "/var/log/containers"
 
+type rotationRetry struct {
+	source          *logsconfig.LogSource
+	detectedPattern *regexp.Regexp
+}
+
 // Scanner checks all files provided by fileProvider and create new tailers
 // or update the old ones if needed
 type Scanner struct {
@@ -45,19 +50,34 @@ type Scanner struct {
 	tailingLimit        int
 	fileProvider        *Provider
 	tailers             map[string]*Tailer
+	stoppingTailers     map[*Tailer]struct{}
+	rotationRetries     map[string]rotationRetry
+	tailerDoneCh        chan *Tailer
+	readExitCh          chan *Tailer
 	registry            auditor.Registry
 	tailerSleepDuration time.Duration
+	closeTimeout        time.Duration
 	stop                chan struct{}
 	// set to true if we want to use `ContainersLogsDir` to validate that a new
 	// pod log file is being attached to the correct containerID.
 	// Feature flag defaulting to false, use `logs_config.validate_pod_container_id`.
 	validatePodContainerID bool
 	scanPeriod             time.Duration
+
+	lifeMu   sync.Mutex
+	started  bool
+	stopping bool
+	runDone  chan struct{}
+	stopDone chan struct{}
+	stopOnce sync.Once
 }
 
 // NewScanner returns a new scanner.
 func NewScanner(sources *logsconfig.LogSources, tailingLimit int, maxTraverseLimit int, maxDepthLimit int, pipelineProvider pipeline.Provider, registry auditor.Registry,
-	tailerSleepDuration time.Duration, validatePodContainerID bool, scanPeriod time.Duration) *Scanner {
+	tailerSleepDuration time.Duration, validatePodContainerID bool, scanPeriod time.Duration, closeTimeout time.Duration) *Scanner {
+	if closeTimeout <= 0 {
+		closeTimeout = DefaultCloseTimeout
+	}
 	return &Scanner{
 		pipelineProvider:       pipelineProvider,
 		tailingLimit:           tailingLimit,
@@ -65,8 +85,13 @@ func NewScanner(sources *logsconfig.LogSources, tailingLimit int, maxTraverseLim
 		removedSources:         sources.GetRemovedForType(logsconfig.FileType),
 		fileProvider:           NewProvider(tailingLimit, maxTraverseLimit, maxDepthLimit),
 		tailers:                make(map[string]*Tailer),
+		stoppingTailers:        make(map[*Tailer]struct{}),
+		rotationRetries:        make(map[string]rotationRetry),
+		tailerDoneCh:           make(chan *Tailer, 64),
+		readExitCh:             make(chan *Tailer, 64),
 		registry:               registry,
 		tailerSleepDuration:    tailerSleepDuration,
+		closeTimeout:           closeTimeout,
 		stop:                   make(chan struct{}),
 		validatePodContainerID: validatePodContainerID,
 		scanPeriod:             scanPeriod,
@@ -75,14 +100,48 @@ func NewScanner(sources *logsconfig.LogSources, tailingLimit int, maxTraverseLim
 
 // Start starts the Scanner
 func (s *Scanner) Start() {
-	util.SafeGoWithRestart("logs/scanner", s.run, 5*time.Second, s.stop, nil)
+	s.lifeMu.Lock()
+	if s.started || s.stopping {
+		s.lifeMu.Unlock()
+		return
+	}
+	runDone := make(chan struct{})
+	s.runDone = runDone
+	s.started = true
+	s.lifeMu.Unlock()
+
+	util.SafeGoWithRestart("logs/scanner", s.run, 5*time.Second, s.stop, func() {
+		close(runDone)
+	})
 }
 
 // Stop stops the Scanner and its tailers in parallel,
 // this call returns only when all the tailers are stopped
 func (s *Scanner) Stop() {
-	close(s.stop)
+	s.lifeMu.Lock()
+	if s.stopping {
+		stopDone := s.stopDone
+		s.lifeMu.Unlock()
+		if stopDone != nil {
+			<-stopDone
+		}
+		return
+	}
+	s.stopping = true
+	stopDone := make(chan struct{})
+	s.stopDone = stopDone
+	wasStarted := s.started
+	runDone := s.runDone
+	s.lifeMu.Unlock()
+
+	s.stopOnce.Do(func() {
+		close(s.stop)
+	})
+	if wasStarted && runDone != nil {
+		<-runDone
+	}
 	s.cleanup()
+	close(stopDone)
 }
 
 // run checks periodically if there are new files to tail and the state of its tailers until stop
@@ -95,6 +154,10 @@ func (s *Scanner) run() {
 			s.addSource(source)
 		case source := <-s.removedSources:
 			s.removeSource(source)
+		case tailer := <-s.tailerDoneCh:
+			s.onTailerStopped(tailer)
+		case tailer := <-s.readExitCh:
+			s.onTailerReadExit(tailer)
 		case <-scanTicker.C:
 			// check if there are new files to tail, tailers to stop and tailer to restart because of file rotation
 			s.scan()
@@ -105,14 +168,34 @@ func (s *Scanner) run() {
 	}
 }
 
-// cleanup all tailers
+// cleanup stops all active and stopping tailers in parallel and clears tracked state.
 func (s *Scanner) cleanup() {
+	toStop := make(map[*Tailer]struct{})
+	for key, tailer := range s.tailers {
+		if tailer != nil {
+			toStop[tailer] = struct{}{}
+		}
+		delete(s.tailers, key)
+	}
+	for tailer := range s.stoppingTailers {
+		if tailer != nil {
+			toStop[tailer] = struct{}{}
+		}
+	}
+	for key := range s.rotationRetries {
+		delete(s.rotationRetries, key)
+	}
+
 	stopper := restart.NewParallelStopper()
-	for _, tailer := range s.tailers {
+	for tailer := range toStop {
 		stopper.Add(tailer)
-		delete(s.tailers, tailer.file.GetScanKey())
 	}
 	stopper.Stop()
+
+	for tailer := range s.stoppingTailers {
+		delete(s.stoppingTailers, tailer)
+		scannerStoppingTailers.Dec()
+	}
 }
 
 // scan checks all the files we're expected to tail, compares them to the currently tailed files,
@@ -136,7 +219,7 @@ func (s *Scanner) scan() {
 		// tailer is tailing the file for the new container).
 		tailerKey := file.GetScanKey()
 		tailer, isTailed := s.tailers[tailerKey]
-		if isTailed && atomic.LoadInt32(&tailer.shouldStop) != 0 {
+		if isTailed && (tailer.IsReadExiting() || tailer.IsStopping()) {
 			// skip this tailer as it must be stopped
 			continue
 		}
@@ -146,8 +229,11 @@ func (s *Scanner) scan() {
 		}
 
 		if !isTailed && tailersLen < s.tailingLimit {
+			if s.hasNonRotatedStoppingForKey(tailerKey) {
+				continue
+			}
 			// create a new tailer tailing from the beginning of the file if no offset has been recorded
-			succeeded := s.startNewTailer(file, logsconfig.Beginning)
+			succeeded := s.startNewOrRetryTailer(file, logsconfig.Beginning)
 			if !succeeded {
 				// the setup failed, let's try to tail this file in the next scan
 				continue
@@ -163,9 +249,14 @@ func (s *Scanner) scan() {
 		}
 		if didRotate {
 			// restart tailer because of file-rotation on file
-			succeeded := s.restartTailerAfterFileRotation(tailer, file)
+			succeeded, beganRotation := s.restartTailerAfterFileRotation(tailer, file)
+			if !beganRotation {
+				// read side raced to exit before rotation started; stop in the loop below
+				continue
+			}
 			if !succeeded {
-				// the setup failed, let's try to tail this file in the next scan
+				// old tailer moved to stoppingTailers; retry rotation from beginning on next scan
+				tailersLen--
 				continue
 			}
 		}
@@ -188,13 +279,18 @@ func (s *Scanner) addSource(source *logsconfig.LogSource) {
 	s.launchTailers(source)
 }
 
-// removeSource removes the source from cache.
+// removeSource removes the source from cache and clears any pending rotation retries owned by it.
 func (s *Scanner) removeSource(source *logsconfig.LogSource) {
 	for i, src := range s.activeSources {
 		if src == source {
 			// no need to stop the tailer here, it will be stopped in the next iteration of scan.
 			s.activeSources = append(s.activeSources[:i], s.activeSources[i+1:]...)
 			break
+		}
+	}
+	for key, retry := range s.rotationRetries {
+		if retry.source == source {
+			delete(s.rotationRetries, key)
 		}
 	}
 }
@@ -211,7 +307,11 @@ func (s *Scanner) launchTailers(source *logsconfig.LogSource) {
 		if len(s.tailers) >= s.tailingLimit {
 			return
 		}
-		if _, isTailed := s.tailers[file.GetScanKey()]; isTailed {
+		tailerKey := file.GetScanKey()
+		if _, isTailed := s.tailers[tailerKey]; isTailed {
+			continue
+		}
+		if s.hasNonRotatedStoppingForKey(tailerKey) {
 			continue
 		}
 
@@ -224,17 +324,29 @@ func (s *Scanner) launchTailers(source *logsconfig.LogSource) {
 			mode = logsconfig.Beginning
 		}
 
-		s.startNewTailer(file, mode)
+		s.startNewOrRetryTailer(file, mode)
 	}
 }
 
-// startNewTailer creates a new tailer, making it tail from the last committed offset, the beginning or the end of the file,
-// returns true if the operation succeeded, false otherwise.
-func (s *Scanner) startNewTailer(file *File, m logsconfig.TailingMode) bool {
-	if file == nil {
-		return false
+func (s *Scanner) hasNonRotatedStoppingForKey(scanKey string) bool {
+	for tailer := range s.stoppingTailers {
+		if tailer != nil && tailer.file != nil && tailer.file.GetScanKey() == scanKey && !tailer.IsRotated() {
+			return true
+		}
 	}
+	return false
+}
 
+func (s *Scanner) isSourceActive(source *logsconfig.LogSource) bool {
+	for _, src := range s.activeSources {
+		if src == source {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Scanner) shouldIgnoreContainerFile(file *File) bool {
 	// We also use the file scanner to look for containers and pods logs file, because of that
 	// we have to make sure that the file we just detected is tagged with the correct
 	// container ID. Enabled through `logs_config.validate_pod_container_id`.
@@ -246,9 +358,43 @@ func (s *Scanner) startNewTailer(file *File, m logsconfig.TailingMode) bool {
 	// See these links for more info:
 	//   - https://github.com/kubernetes/kubernetes/issues/58638
 	//   - https://github.com/fabric8io/fluent-plugin-kubernetes_metadata_filter/issues/105
-	if s.validatePodContainerID && file.Source != nil &&
+	return s.validatePodContainerID && file.Source != nil &&
 		(file.Source.GetSourceType() == logsconfig.KubernetesSourceType || file.Source.GetSourceType() == logsconfig.DockerSourceType) &&
-		s.shouldIgnore(file) {
+		s.shouldIgnore(file)
+}
+
+func (s *Scanner) startNewOrRetryTailer(file *File, m logsconfig.TailingMode) bool {
+	if file == nil {
+		return false
+	}
+	tailerKey := file.GetScanKey()
+	if retry, hasRetry := s.rotationRetries[tailerKey]; hasRetry {
+		if retry.source == file.Source && s.isSourceActive(retry.source) {
+			if s.shouldIgnoreContainerFile(file) {
+				return false
+			}
+			newTailer := s.createRotatedTailer(file, s.pipelineProvider.NextPipelineChan(), retry.detectedPattern)
+			if err := newTailer.StartFromBeginning(); err != nil {
+				log.Println(err)
+				return false
+			}
+			delete(s.rotationRetries, tailerKey)
+			s.tailers[tailerKey] = newTailer
+			return true
+		}
+		delete(s.rotationRetries, tailerKey)
+	}
+	return s.startNewTailer(file, m)
+}
+
+// startNewTailer creates a new tailer, making it tail from the last committed offset, the beginning or the end of the file,
+// returns true if the operation succeeded, false otherwise.
+func (s *Scanner) startNewTailer(file *File, m logsconfig.TailingMode) bool {
+	if file == nil {
+		return false
+	}
+
+	if s.shouldIgnoreContainerFile(file) {
 		return false
 	}
 
@@ -357,33 +503,100 @@ func (s *Scanner) handleTailingModeChange(tailerID string, currentTailingMode lo
 	return currentTailingMode
 }
 
-// stopTailer stops the tailer
-func (s *Scanner) stopTailer(tailer *Tailer) {
-	go tailer.Stop()
-	delete(s.tailers, tailer.file.GetScanKey())
+func (s *Scanner) trackStoppingTailer(tailer *Tailer) {
+	if tailer == nil {
+		return
+	}
+	if _, exists := s.stoppingTailers[tailer]; exists {
+		return
+	}
+	s.stoppingTailers[tailer] = struct{}{}
+	scannerStoppingTailers.Inc()
+	go func(t *Tailer) {
+		<-t.Done()
+		select {
+		case s.tailerDoneCh <- t:
+		case <-s.stop:
+		}
+	}(tailer)
 }
 
-// restartTailer safely stops tailer and starts a new one
-// returns true if the new tailer is up and running, false if an error occurred
-func (s *Scanner) restartTailerAfterFileRotation(tailer *Tailer, file *File) bool {
+func (s *Scanner) onTailerStopped(tailer *Tailer) {
+	if _, exists := s.stoppingTailers[tailer]; exists {
+		delete(s.stoppingTailers, tailer)
+		scannerStoppingTailers.Dec()
+	}
+}
+
+func (s *Scanner) onTailerReadExit(tailer *Tailer) {
+	if tailer == nil || tailer.file == nil {
+		return
+	}
+	if active, ok := s.tailers[tailer.file.GetScanKey()]; ok && active == tailer {
+		s.stopTailer(tailer)
+	}
+}
+
+func (s *Scanner) notifyReadExit(tailer *Tailer) {
+	select {
+	case s.readExitCh <- tailer:
+	case <-s.stop:
+	default:
+	}
+}
+
+// stopTailer initiates asynchronous stop of a tailer and tracks it until completion.
+func (s *Scanner) stopTailer(tailer *Tailer) {
+	if tailer == nil {
+		return
+	}
+	if tailer.file != nil {
+		key := tailer.file.GetScanKey()
+		if active, ok := s.tailers[key]; ok && active == tailer {
+			delete(s.tailers, key)
+		}
+	}
+	s.trackStoppingTailer(tailer)
+	tailer.StartStop()
+}
+
+// restartTailerAfterFileRotation safely transitions the old tailer into rotation stop
+// and starts a new tailer from the beginning of the newly rotated file.
+func (s *Scanner) restartTailerAfterFileRotation(tailer *Tailer, file *File) (succeeded bool, beganRotation bool) {
+	if !tailer.TryBeginRotation() {
+		return false, false
+	}
 	log.Println("Log rotation happened to ", file.Path)
-	tailer.StopAfterFileRotation()
-	tailer = s.createRotatedTailer(file, tailer.outputChan, tailer.GetDetectedPattern())
+	tailerKey := file.GetScanKey()
+	delete(s.tailers, tailerKey)
+	s.trackStoppingTailer(tailer)
+
+	detectedPattern := tailer.GetDetectedPattern()
+	newTailer := s.createRotatedTailer(file, tailer.outputChan, detectedPattern)
 	// force reading file from beginning since it has been log-rotated
-	err := tailer.StartFromBeginning()
+	err := newTailer.StartFromBeginning()
 	if err != nil {
 		log.Println(err)
-		return false
+		s.rotationRetries[tailerKey] = rotationRetry{
+			source:          file.Source,
+			detectedPattern: detectedPattern,
+		}
+		return false, true
 	}
-	s.tailers[file.GetScanKey()] = tailer
-	return true
+	delete(s.rotationRetries, tailerKey)
+	s.tailers[tailerKey] = newTailer
+	return true, true
 }
 
 // createTailer returns a new initialized tailer
 func (s *Scanner) createTailer(file *File, outputChan chan *message.Message) *Tailer {
-	return NewTailer(outputChan, file, s.tailerSleepDuration, NewDecoderFromSource(file.Source))
+	t := NewTailerWithCloseTimeout(outputChan, file, s.tailerSleepDuration, NewDecoderFromSource(file.Source), s.closeTimeout)
+	t.setOnReadExit(s.notifyReadExit)
+	return t
 }
 
 func (s *Scanner) createRotatedTailer(file *File, outputChan chan *message.Message, pattern *regexp.Regexp) *Tailer {
-	return NewTailer(outputChan, file, s.tailerSleepDuration, NewDecoderFromSourceWithPattern(file.Source, pattern))
+	t := NewTailerWithCloseTimeout(outputChan, file, s.tailerSleepDuration, NewDecoderFromSourceWithPattern(file.Source, pattern), s.closeTimeout)
+	t.setOnReadExit(s.notifyReadExit)
+	return t
 }

@@ -8,12 +8,12 @@
 package file
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 
 	"flashcat.cloud/categraf/logs/decoder"
 )
@@ -44,14 +44,17 @@ func (t *Tailer) setup(offset int64, whence int) error {
 	// after it has been renamed. Normal reads open the path briefly so they
 	// keep following the current file.
 	t.osFile = f
-	t.readOffset = filePos
-	t.decodedOffset = filePos
+	t.SetReadOffset(filePos)
+	t.SetDecodedOffset(filePos)
 
 	return nil
 }
 
 func (t *Tailer) readAvailable() (int, error) {
-	if atomic.LoadInt32(&t.didFileRotate) != 0 && t.osFile != nil {
+	if t.shouldStopReading() {
+		return 0, errTailerStopped
+	}
+	if t.IsRotated() && t.osFile != nil {
 		return t.readFromFile(t.osFile, false)
 	}
 
@@ -86,17 +89,34 @@ func (t *Tailer) readFromFile(f *os.File, resetOffsetOnTruncate bool) (int, erro
 		log.Println("Error seeking file", err)
 		return 0, err
 	}
-	bytes := 0
+	handedBytes := 0
 
 	for {
+		if t.shouldStopReading() {
+			return handedBytes, errTailerStopped
+		}
 		inBuf := make([]byte, 4096)
 		n, err := f.Read(inBuf)
-		bytes += n
-		if n == 0 || err != nil {
-			return bytes, err
+		if n > 0 {
+			if t.forceStopCtx.Err() != nil {
+				t.recordUnhandedBytes(int64(n))
+				return handedBytes, errTailerStopped
+			}
+			select {
+			case t.decoder.InputChan <- decoder.NewInput(inBuf[:n]):
+				t.incrementReadOffset(n)
+				handedBytes += n
+			case <-t.forceStopCtx.Done():
+				t.recordUnhandedBytes(int64(n))
+				return handedBytes, errTailerStopped
+			}
 		}
-		t.decoder.InputChan <- decoder.NewInput(inBuf[:n])
-		t.incrementReadOffset(n)
+		if err != nil {
+			return handedBytes, err
+		}
+		if n == 0 {
+			return handedBytes, nil
+		}
 	}
 }
 
@@ -105,10 +125,15 @@ func (t *Tailer) readFromFile(f *os.File, resetOffsetOnTruncate bool) (int, erro
 // needed in order not to block the file and prevent the user from renaming it.
 func (t *Tailer) read() (int, error) {
 	n, err := t.readAvailable()
+	if errors.Is(err, errTailerStopped) {
+		return n, errTailerStopped
+	}
 	if err == io.EOF || os.IsNotExist(err) {
 		return n, nil
 	} else if err != nil {
-		t.file.Source.Status.Error(err)
+		if t.file != nil && t.file.Source != nil {
+			t.file.Source.Status.Error(err)
+		}
 		return n, fmt.Errorf("Err: %s", err)
 	}
 	return n, nil

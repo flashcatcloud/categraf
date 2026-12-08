@@ -9,6 +9,7 @@ package file
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -17,6 +18,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -31,6 +33,19 @@ import (
 
 // DefaultSleepDuration represents the amount of time the tailer waits before reading new data when no data is received
 const DefaultSleepDuration = 1 * time.Second
+
+// DefaultCloseTimeout is the default grace period before a stopping tailer force-releases blocked resources.
+const DefaultCloseTimeout = 60 * time.Second
+
+var errTailerStopped = errors.New("tailer stopped")
+
+type stopMode int
+
+const (
+	stopModeNone stopMode = iota
+	stopModeRotation
+	stopModeNormal
+)
 
 // Tailer tails one file and sends messages to an output channel
 type Tailer struct {
@@ -51,15 +66,43 @@ type Tailer struct {
 	tagProvider tag.Provider
 
 	sleepDuration time.Duration
-
 	closeTimeout  time.Duration
-	shouldStop    int32
-	didFileRotate int32
-	stop          chan struct{}
-	done          chan struct{}
 
-	forwardContext context.Context
-	stopForward    context.CancelFunc
+	decodedOffsetMu sync.Mutex
+
+	mu                 sync.Mutex
+	starting           bool
+	started            bool
+	completed          bool
+	mode               stopMode
+	timeoutMode        stopMode
+	didFileRotate      bool
+	readExiting        bool
+	readErr            error
+	stopTimer          *time.Timer
+	deadlineReached    bool
+	inputRemoved       bool
+	onReadExit         func(*Tailer)
+	unhandedBytes      int64
+	abortedSend        bool
+	closeStatChecked   bool
+	closeStatErr       error
+	closeFileSize      int64
+	closeReadOffset    int64
+	droppedMessages    int64
+	droppedBytes       int64
+	decoderOutputBytes int64
+	enteredDiscard     bool
+
+	stopReadCh   chan struct{}
+	stopReadOnce sync.Once
+	readDone     chan struct{}
+	forwardDone  chan struct{}
+	done         chan struct{}
+	doneOnce     sync.Once
+
+	forceStopCtx    context.Context
+	forceStopCancel context.CancelFunc
 }
 
 // NewDecoderFromSource creates a new decoder from a log source
@@ -115,27 +158,34 @@ func NewDecoderFromSourceWithPattern(source *logsconfig.LogSource, multiLinePatt
 	return decoder.NewDecoderWithEndLineMatcher(source, lineParser, matcher, multiLinePattern)
 }
 
-// NewTailer returns an initialized Tailer
+// NewTailer returns an initialized Tailer using the default close timeout.
 func NewTailer(outputChan chan *message.Message, file *File, sleepDuration time.Duration, decoder *decoder.Decoder) *Tailer {
+	return NewTailerWithCloseTimeout(outputChan, file, sleepDuration, decoder, DefaultCloseTimeout)
+}
 
-	var tagProvider tag.Provider
-	tagProvider = tag.NewLocalProvider([]string{})
+// NewTailerWithCloseTimeout returns an initialized Tailer with a custom close grace timeout.
+func NewTailerWithCloseTimeout(outputChan chan *message.Message, file *File, sleepDuration time.Duration, decoder *decoder.Decoder, closeTimeout time.Duration) *Tailer {
+	tagProvider := tag.NewLocalProvider([]string{})
 
-	forwardContext, stopForward := context.WithCancel(context.Background())
-	closeTimeout := time.Duration(60) * time.Second // TODO get value from coreConfig
+	forceStopCtx, forceStopCancel := context.WithCancel(context.Background())
+	if closeTimeout <= 0 {
+		closeTimeout = DefaultCloseTimeout
+	}
 
 	return &Tailer{
-		file:           file,
-		outputChan:     outputChan,
-		decoder:        decoder,
-		tagProvider:    tagProvider,
-		readOffset:     0,
-		sleepDuration:  sleepDuration,
-		closeTimeout:   closeTimeout,
-		stop:           make(chan struct{}, 1),
-		done:           make(chan struct{}, 1),
-		forwardContext: forwardContext,
-		stopForward:    stopForward,
+		file:            file,
+		outputChan:      outputChan,
+		decoder:         decoder,
+		tagProvider:     tagProvider,
+		readOffset:      0,
+		sleepDuration:   sleepDuration,
+		closeTimeout:    closeTimeout,
+		stopReadCh:      make(chan struct{}),
+		readDone:        make(chan struct{}),
+		forwardDone:     make(chan struct{}),
+		done:            make(chan struct{}),
+		forceStopCtx:    forceStopCtx,
+		forceStopCancel: forceStopCancel,
 	}
 }
 
@@ -149,19 +199,62 @@ func (t *Tailer) Identifier() string {
 	return fmt.Sprintf("file:%s", t.file.Path)
 }
 
-// Start let's the tailer open a file and tail from whence
+// Start lets the tailer open a file and tail from whence
 func (t *Tailer) Start(offset int64, whence int) error {
+	t.mu.Lock()
+	if t.started || t.starting || t.mode != stopModeNone {
+		t.mu.Unlock()
+		return errTailerStopped
+	}
+	t.starting = true
+	t.mu.Unlock()
+
 	err := t.setup(offset, whence)
 	if err != nil {
-		t.file.Source.Status.Error(err)
+		t.mu.Lock()
+		t.starting = false
+		t.mu.Unlock()
+		if t.file != nil && t.file.Source != nil {
+			t.file.Source.Status.Error(err)
+		}
+		t.stopRead()
+		t.forceStopCancel()
+		t.doneOnce.Do(func() {
+			close(t.done)
+		})
 		return err
 	}
-	t.file.Source.Status.Success()
-	t.file.Source.AddInput(t.file.Path)
+	if t.file != nil && t.file.Source != nil {
+		t.file.Source.Status.Success()
+		t.file.Source.AddInput(t.file.Path)
+	}
+
+	t.mu.Lock()
+	t.starting = false
+	if t.mode != stopModeNone {
+		removeInput := !t.inputRemoved
+		t.inputRemoved = true
+		t.mu.Unlock()
+		if removeInput && t.file != nil && t.file.Source != nil {
+			t.file.Source.RemoveInput(t.file.Path)
+		}
+		if t.osFile != nil {
+			_ = t.osFile.Close()
+		}
+		t.stopRead()
+		t.forceStopCancel()
+		t.doneOnce.Do(func() {
+			close(t.done)
+		})
+		return errTailerStopped
+	}
+	t.started = true
+	t.mu.Unlock()
 
 	util.SafeGo("logs/tailer/forward", t.forwardMessages, nil)
 	t.decoder.Start()
 	util.SafeGo("logs/tailer/read", t.readForever, nil)
+	util.SafeGo("logs/tailer/wait", t.waitForCompletion, nil)
 
 	return nil
 }
@@ -169,26 +262,30 @@ func (t *Tailer) Start(offset int64, whence int) error {
 // readForever lets the tailer tail the content of a file
 // until it is closed or the tailer is stopped.
 func (t *Tailer) readForever() {
+	defer close(t.readDone)
 	defer t.onStop()
 	for {
-		n, err := t.read()
-		if err != nil {
+		if t.shouldStopReading() {
 			return
 		}
-		t.recordBytes(int64(n))
-
-		select {
-		case <-t.stop:
-			if n != 0 && atomic.LoadInt32(&t.didFileRotate) == 1 {
-				log.Println("W! Tailer stopped after rotation close timeout with remaining unread data")
+		n, err := t.read()
+		if n > 0 {
+			t.recordBytes(int64(n))
+		}
+		if err != nil {
+			if !errors.Is(err, errTailerStopped) {
+				t.mu.Lock()
+				t.readErr = err
+				t.mu.Unlock()
 			}
-			// stop reading data from file
 			return
-		default:
-			if n == 0 {
-				// wait for new data to come
-				t.wait()
-			}
+		}
+		if t.shouldStopReading() {
+			return
+		}
+		if n == 0 {
+			// wait for new data to come
+			t.wait()
 		}
 	}
 }
@@ -208,48 +305,345 @@ func (t *Tailer) StartFromBeginning() error {
 	return t.Start(0, io.SeekStart)
 }
 
-// Stop stops the tailer and returns only when the decoder is flushed
+// Stop stops the tailer and returns only when read, decoder, and forwarding cleanup complete.
 func (t *Tailer) Stop() {
-	atomic.StoreInt32(&t.didFileRotate, 0)
-	t.stop <- struct{}{}
-	t.file.Source.RemoveInput(t.file.Path)
-	// wait for the decoder to be flushed
+	t.requestStop(stopModeNormal)
 	<-t.done
+}
+
+// StartStop initiates a normal stop without blocking for completion.
+func (t *Tailer) StartStop() {
+	t.requestStop(stopModeNormal)
 }
 
 // StopAfterFileRotation prepares the tailer to stop after a timeout
 // to finish reading its file that has been log-rotated
 func (t *Tailer) StopAfterFileRotation() {
-	atomic.StoreInt32(&t.didFileRotate, 1)
-	go t.startStopTimer()
-	t.file.Source.RemoveInput(t.file.Path)
+	t.requestStop(stopModeRotation)
 }
 
-// startStopTimer initializes and starts a timer to stop the tailor after the timeout
-func (t *Tailer) startStopTimer() {
-	stopTimer := time.NewTimer(t.closeTimeout)
-	<-stopTimer.C
-	t.stopForward()
-	t.stop <- struct{}{}
+// TryBeginRotation atomically transitions an active, non-exiting tailer into rotation stop mode.
+// Returns false if the read side has already started exiting or the tailer is already stopping.
+func (t *Tailer) TryBeginRotation() bool {
+	var removeInput bool
+	t.mu.Lock()
+	if !t.started || t.readExiting || t.mode != stopModeNone {
+		t.mu.Unlock()
+		return false
+	}
+	t.didFileRotate = true
+	t.mode = stopModeRotation
+	if !t.inputRemoved {
+		t.inputRemoved = true
+		removeInput = true
+	}
+	if !t.completed && t.stopTimer == nil {
+		t.stopTimer = time.AfterFunc(t.closeTimeout, t.onCloseTimeout)
+	}
+	t.mu.Unlock()
+
+	if removeInput && t.file != nil && t.file.Source != nil {
+		t.file.Source.RemoveInput(t.file.Path)
+	}
+	return true
+}
+
+// Done returns a channel that closes when the tailer's FD and goroutines have finished cleanup.
+func (t *Tailer) Done() <-chan struct{} {
+	return t.done
+}
+
+// IsRotated reports whether the tailer has entered rotation mode.
+func (t *Tailer) IsRotated() bool {
+	t.mu.Lock()
+	rotated := t.didFileRotate
+	t.mu.Unlock()
+	return rotated
+}
+
+// IsReadExiting reports whether the read goroutine has begun exiting and closing its FD.
+func (t *Tailer) IsReadExiting() bool {
+	t.mu.Lock()
+	exiting := t.readExiting
+	t.mu.Unlock()
+	return exiting
+}
+
+// IsStopping reports whether the tailer has entered any stopping mode.
+func (t *Tailer) IsStopping() bool {
+	t.mu.Lock()
+	stopping := t.mode != stopModeNone
+	t.mu.Unlock()
+	return stopping
+}
+
+func (t *Tailer) setOnReadExit(fn func(*Tailer)) {
+	t.mu.Lock()
+	t.onReadExit = fn
+	t.mu.Unlock()
+}
+
+func (t *Tailer) requestStop(mode stopMode) {
+	if mode == stopModeNone {
+		return
+	}
+
+	var (
+		removeInput     bool
+		unstartedIdle   bool
+		closeStopRead   bool
+		cancelForceStop bool
+	)
+
+	t.mu.Lock()
+	if !t.started {
+		if mode == stopModeRotation {
+			t.didFileRotate = true
+		}
+		if mode > t.mode {
+			t.mode = mode
+		}
+		if mode == stopModeNormal {
+			closeStopRead = true
+			cancelForceStop = true
+		}
+		if !t.starting {
+			unstartedIdle = true
+		}
+	} else {
+		if mode == stopModeRotation {
+			t.didFileRotate = true
+		}
+		if mode > t.mode {
+			t.mode = mode
+		}
+		if mode == stopModeNormal {
+			closeStopRead = true
+		}
+		if !t.inputRemoved {
+			t.inputRemoved = true
+			removeInput = true
+		}
+		if !t.completed && t.stopTimer == nil {
+			t.stopTimer = time.AfterFunc(t.closeTimeout, t.onCloseTimeout)
+		}
+	}
+	t.mu.Unlock()
+
+	if closeStopRead {
+		t.stopRead()
+	}
+	if unstartedIdle {
+		if cancelForceStop {
+			t.forceStopCancel()
+		}
+		t.doneOnce.Do(func() {
+			close(t.done)
+		})
+		return
+	}
+	if cancelForceStop {
+		t.forceStopCancel()
+		return
+	}
+	if removeInput && t.file != nil && t.file.Source != nil {
+		t.file.Source.RemoveInput(t.file.Path)
+	}
+}
+
+func (t *Tailer) stopRead() {
+	t.stopReadOnce.Do(func() {
+		close(t.stopReadCh)
+	})
+}
+
+func (t *Tailer) shouldStopReading() bool {
+	select {
+	case <-t.stopReadCh:
+		return true
+	default:
+	}
+	return t.forceStopCtx.Err() != nil
+}
+
+func (t *Tailer) onCloseTimeout() {
+	t.mu.Lock()
+	if t.completed || t.deadlineReached {
+		t.mu.Unlock()
+		return
+	}
+	t.deadlineReached = true
+	t.timeoutMode = t.mode
+	t.mu.Unlock()
+
+	t.stopRead()
+	t.forceStopCancel()
+}
+
+func (t *Tailer) waitForCompletion() {
+	<-t.readDone
+	<-t.forwardDone
+
+	t.mu.Lock()
+	t.completed = true
+	if t.stopTimer != nil {
+		t.stopTimer.Stop()
+	}
+	t.mu.Unlock()
+
+	t.reportStopOutcome()
+	t.forceStopCancel()
+	t.doneOnce.Do(func() {
+		close(t.done)
+	})
+}
+
+func (t *Tailer) recordUnhandedBytes(n int64) {
+	t.mu.Lock()
+	t.unhandedBytes += n
+	t.abortedSend = true
+	t.mu.Unlock()
+}
+
+func (t *Tailer) reportStopOutcome() {
+	t.mu.Lock()
+	deadlineReached := t.deadlineReached
+	mode := t.mode
+	timeoutMode := t.timeoutMode
+	abortedSend := t.abortedSend
+	unhandedBytes := t.unhandedBytes
+	droppedMessages := t.droppedMessages
+	droppedBytes := t.droppedBytes
+	closeStatChecked := t.closeStatChecked
+	closeStatErr := t.closeStatErr
+	closeFileSize := t.closeFileSize
+	closeReadOffset := t.closeReadOffset
+	decoderOutputBytes := t.decoderOutputBytes
+	t.mu.Unlock()
+
+	handedBytes := atomic.LoadInt64(&t.bytesRead)
+	decoderResidualBytes := handedBytes - decoderOutputBytes
+	hasDecoderResidual := decoderResidualBytes > 0
+	decoderUncertain := decoderResidualBytes < 0
+
+	if droppedMessages > 0 {
+		tailerDroppedMessagesTotal.Add(float64(droppedMessages))
+	}
+	if droppedBytes > 0 {
+		tailerDroppedBytesTotal.Add(float64(droppedBytes))
+	}
+	if unhandedBytes > 0 {
+		tailerUnhandedBytesTotal.Add(float64(unhandedBytes))
+	}
+
+	if !deadlineReached {
+		return
+	}
+
+	path := ""
+	if t.file != nil {
+		path = t.file.Path
+	}
+
+	statHasUnread := closeStatChecked && closeStatErr == nil && closeFileSize > closeReadOffset
+	statUncertain := !closeStatChecked || closeStatErr != nil || closeFileSize < closeReadOffset
+	var remainingFileBytes int64
+	if statHasUnread {
+		remainingFileBytes = closeFileSize - closeReadOffset
+	}
+
+	if timeoutMode == stopModeNone {
+		timeoutMode = mode
+	}
+
+	if timeoutMode == stopModeRotation {
+		if !abortedSend && unhandedBytes == 0 && droppedMessages == 0 &&
+			!hasDecoderResidual && !decoderUncertain &&
+			closeStatChecked && closeStatErr == nil && closeFileSize == closeReadOffset {
+			return
+		}
+		if abortedSend || unhandedBytes > 0 || droppedMessages > 0 || statHasUnread {
+			tailerForceStopTotal.WithLabelValues("rotation").Inc()
+			log.Printf("W! Tailer force-stopped after close timeout: path=%s reason=rotation timeout=%s dropped_messages=%d dropped_bytes=%d unhanded_bytes=%d snapshot_unread_bytes=%d decoder_residual_bytes=%d (note: snapshot_unread_bytes may include unhanded_bytes; un-sent data may be lost)",
+				path, t.closeTimeout, droppedMessages, droppedBytes, unhandedBytes, remainingFileBytes, decoderResidualBytes)
+			return
+		}
+		if statUncertain || hasDecoderResidual || decoderUncertain {
+			log.Printf("W! Tailer rotation grace expired without clean EOF evidence: path=%s reason=rotation timeout=%s decoder_residual_bytes=%d stat_checked=%v stat_err=%v file_size=%d read_offset=%d (unable to confirm all handed bytes were emitted)",
+				path, t.closeTimeout, decoderResidualBytes, closeStatChecked, closeStatErr, closeFileSize, closeReadOffset)
+		}
+		return
+	}
+
+	tailerForceStopTotal.WithLabelValues("stop").Inc()
+	if statUncertain {
+		log.Printf("W! Tailer force-stopped after close timeout: path=%s reason=stop timeout=%s dropped_messages=%d dropped_bytes=%d unhanded_bytes=%d decoder_residual_bytes=%d (stat_err=%v; un-sent or unread data may be lost)",
+			path, t.closeTimeout, droppedMessages, droppedBytes, unhandedBytes, decoderResidualBytes, closeStatErr)
+		return
+	}
+	log.Printf("W! Tailer force-stopped after close timeout: path=%s reason=stop timeout=%s dropped_messages=%d dropped_bytes=%d unhanded_bytes=%d snapshot_unread_bytes=%d decoder_residual_bytes=%d (note: snapshot_unread_bytes may include unhanded_bytes; un-sent or unread data may be lost)",
+		path, t.closeTimeout, droppedMessages, droppedBytes, unhandedBytes, remainingFileBytes, decoderResidualBytes)
 }
 
 // onStop finishes to stop the tailer
 func (t *Tailer) onStop() {
+	t.mu.Lock()
+	t.readExiting = true
+	cb := t.onReadExit
+	unexpectedExit := t.mode == stopModeNone
+	t.mu.Unlock()
+
 	if t.osFile != nil {
+		closeReadOffset := t.GetReadOffset()
+		st, statErr := t.osFile.Stat()
+		t.mu.Lock()
+		t.closeReadOffset = closeReadOffset
+		t.closeStatChecked = true
+		t.closeStatErr = statErr
+		if statErr == nil && st != nil {
+			t.closeFileSize = st.Size()
+		}
+		t.mu.Unlock()
 		_ = t.osFile.Close()
 	}
 	t.decoder.Stop()
-	log.Println("Closed", t.file.Path, "for tailer key", t.file.GetScanKey(), "read", t.bytesRead, "bytes and", t.decoder.GetLineCount(), "lines")
+	log.Println("Closed", t.file.Path, "for tailer key", t.file.GetScanKey(), "read", atomic.LoadInt64(&t.bytesRead), "bytes and", t.decoder.GetLineCount(), "lines")
+	if unexpectedExit && cb != nil {
+		cb(t)
+	}
 }
 
 // forwardMessages lets the Tailer forward log messages to the output channel
 func (t *Tailer) forwardMessages() {
+	var (
+		discarding         bool
+		droppedMessages    int64
+		droppedBytes       int64
+		decoderOutputBytes int64
+	)
 	defer func() {
-		// the decoder has successfully been flushed
-		atomic.StoreInt32(&t.shouldStop, 1)
-		close(t.done)
+		t.mu.Lock()
+		t.droppedMessages = droppedMessages
+		t.droppedBytes = droppedBytes
+		t.decoderOutputBytes = decoderOutputBytes
+		t.enteredDiscard = discarding
+		t.mu.Unlock()
+		close(t.forwardDone)
 	}()
 	for output := range t.decoder.OutputChan {
+		decoderOutputBytes += int64(output.RawDataLen)
+		if !discarding && t.forceStopCtx.Err() != nil {
+			discarding = true
+		}
+		if discarding {
+			if len(output.Content) > 0 {
+				droppedMessages++
+				droppedBytes += int64(output.RawDataLen)
+			}
+			continue
+		}
+
+		t.decodedOffsetMu.Lock()
 		offset := t.decodedOffset + int64(output.RawDataLen)
 		identifier := t.Identifier()
 		if !t.shouldTrackOffset() {
@@ -257,21 +651,39 @@ func (t *Tailer) forwardMessages() {
 			identifier = ""
 		}
 		t.decodedOffset = offset
-		origin := message.NewOrigin(t.file.Source)
-		origin.Identifier = identifier
-		origin.Offset = strconv.FormatInt(offset, 10)
-		origin.SetTags(append(t.tags, t.tagProvider.GetTags()...))
+		t.decodedOffsetMu.Unlock()
+
 		// Ignore empty lines once the registry offset is updated
 		if len(output.Content) == 0 {
 			continue
 		}
+
+		var src *logsconfig.LogSource
+		if t.file != nil {
+			src = t.file.Source
+		}
+		origin := message.NewOrigin(src)
+		origin.Identifier = identifier
+		origin.Offset = strconv.FormatInt(offset, 10)
+		origin.SetTags(append(t.tags, t.tagProvider.GetTags()...))
+		msg := message.NewMessage(output.Content, origin, output.Status, output.IngestionTimestamp)
+
+		if t.forceStopCtx.Err() != nil {
+			discarding = true
+			droppedMessages++
+			droppedBytes += int64(output.RawDataLen)
+			continue
+		}
+
 		// Make the write to the output chan cancellable to be able to stop the tailer
-		// after a file rotation when it is stuck on it.
-		// We don't return directly to keep the same shutdown sequence that in the
-		// normal case.
+		// when downstream is blocked past the close timeout. Once cancelled, lock into
+		// irreversible discard mode so no later message can jump ahead of dropped offsets.
 		select {
-		case t.outputChan <- message.NewMessage(output.Content, origin, output.Status, output.IngestionTimestamp):
-		case <-t.forwardContext.Done():
+		case t.outputChan <- msg:
+		case <-t.forceStopCtx.Done():
+			discarding = true
+			droppedMessages++
+			droppedBytes += int64(output.RawDataLen)
 		}
 	}
 }
@@ -294,7 +706,9 @@ func (t *Tailer) GetReadOffset() int64 {
 // SetDecodedOffset sets the position of the last byte decoded in the
 // file
 func (t *Tailer) SetDecodedOffset(off int64) {
-	atomic.StoreInt64(&t.decodedOffset, off)
+	t.decodedOffsetMu.Lock()
+	t.decodedOffset = off
+	t.decodedOffsetMu.Unlock()
 }
 
 // GetDetectedPattern returns a regexp if a pattern was detected
@@ -304,21 +718,26 @@ func (t *Tailer) GetDetectedPattern() *regexp.Regexp {
 
 // shouldTrackOffset returns whether the tailer should track the file offset or not
 func (t *Tailer) shouldTrackOffset() bool {
-	if atomic.LoadInt32(&t.didFileRotate) != 0 {
-		return false
-	}
-	return true
+	return !t.IsRotated()
 }
 
-// wait lets the tailer sleep for a bit
+// wait lets the tailer sleep for a bit while remaining responsive to stop signals.
 func (t *Tailer) wait() {
-	time.Sleep(t.sleepDuration)
+	timer := time.NewTimer(t.sleepDuration)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-t.stopReadCh:
+	case <-t.forceStopCtx.Done():
+	}
 }
 
 func (t *Tailer) recordBytes(n int64) {
-	t.bytesRead += n
-	t.file.Source.BytesRead.Add(n)
-	if t.file.Source.ParentSource != nil {
-		t.file.Source.ParentSource.BytesRead.Add(n)
+	atomic.AddInt64(&t.bytesRead, n)
+	if t.file != nil && t.file.Source != nil {
+		t.file.Source.BytesRead.Add(n)
+		if t.file.Source.ParentSource != nil {
+			t.file.Source.ParentSource.BytesRead.Add(n)
+		}
 	}
 }

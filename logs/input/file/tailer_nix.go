@@ -38,8 +38,8 @@ func (t *Tailer) setup(offset int64, whence int) error {
 
 	t.osFile = f
 	ret, _ := f.Seek(offset, whence)
-	t.readOffset = ret
-	t.decodedOffset = ret
+	t.SetReadOffset(ret)
+	t.SetDecodedOffset(ret)
 
 	return nil
 }
@@ -47,18 +47,31 @@ func (t *Tailer) setup(offset int64, whence int) error {
 // read lets the tailer tail the content of a file
 // until it is closed or the tailer is stopped.
 func (t *Tailer) read() (int, error) {
+	if t.shouldStopReading() {
+		return 0, errTailerStopped
+	}
 	// keep reading data from file
 	inBuf := make([]byte, 4096)
 	n, err := t.osFile.Read(inBuf)
+	if n > 0 {
+		if t.forceStopCtx.Err() != nil {
+			t.recordUnhandedBytes(int64(n))
+			return 0, errTailerStopped
+		}
+		select {
+		case t.decoder.InputChan <- decoder.NewInput(inBuf[:n]):
+			t.incrementReadOffset(n)
+		case <-t.forceStopCtx.Done():
+			t.recordUnhandedBytes(int64(n))
+			return 0, errTailerStopped
+		}
+	}
 	if err != nil && err != io.EOF {
-		// an unexpected error occurred, stop the tailor
-		t.file.Source.Status.Error(err)
-		return 0, fmt.Errorf("E! Unexpected error occurred while reading file: %v", err)
+		// an unexpected error occurred, stop the tailer
+		if t.file != nil && t.file.Source != nil {
+			t.file.Source.Status.Error(err)
+		}
+		return n, fmt.Errorf("E! Unexpected error occurred while reading file: %v", err)
 	}
-	if n == 0 {
-		return 0, nil
-	}
-	t.decoder.InputChan <- decoder.NewInput(inBuf[:n])
-	t.incrementReadOffset(n)
 	return n, nil
 }
