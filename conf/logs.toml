@@ -20,7 +20,16 @@ run_path = "/opt/categraf/run"
 open_files_limit = 100
 ## scan config file in 10 seconds
 scan_period = 10
-## grace timeout in seconds to drain a stopping file tailer before force-closing its FD (0 or unset uses 60)
+## file tailer stop/rotation grace in seconds; omitted, 0 and 60 all mean 60 seconds
+## upgrading with an unchanged config also enables this default; 0 does not disable it
+## [logs]-level setting for all file collection items, not an items field; each file has its own timer
+## starts on the first stop request or entry into rotation (e.g. detected deletion,
+## source removal or Agent stop), NOT on the first Kafka/HTTP write failure
+## expiry cancels blocked handoffs/forwarding so FD cleanup can proceed; unread or
+## undelivered logs may be lost, even with healthy/recovered downstream and a backlog
+## rotation reads the old file only within this grace; smaller values increase loss risk
+## scan detection and cleanup add latency; this is not an exact deadline from deletion
+## negative values or values overflowing time.Duration are invalid; see logs/README.md
 file_close_timeout = 60
 ## read buffer of udp 
 frame_size = 9000

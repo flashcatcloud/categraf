@@ -37,6 +37,16 @@ Categraf 通过 Remote Write 将指标写入[夜莺](https://github.com/ccfos/ni
 - [视频教程](https://mp.weixin.qq.com/s/T69kkBzToHVh31D87xsrIg)
 - [软件下载](https://github.com/flashcatcloud/categraf/releases)
 
+## 文件采集停止与轮转超时
+
+`conf/logs.toml` 中的 `file_close_timeout` 单位为秒。**不配置、配置为 `0` 或 `60`，均使用 60 秒宽限时间**；升级到包含此修复的版本后，即使沿用旧配置也会生效，不会保留下游堵塞时无限等待的行为，`0` 也不表示关闭超时。
+
+该参数属于 `[logs]`，对日志模块下所有文件采集项生效，不属于 `[[logs.items]]`；各文件共用时长、分别计时。
+
+计时从文件采集器首次收到停止请求或进入轮转流程开始，例如扫描发现旧文件消失、采集配置移除或 Agent 停止；单纯 Kafka/HTTP 写入失败不会启动这个计时。轮转时旧文件可在宽限内继续读取，到期会取消阻塞交接和转发并清理文件句柄，未读或未交付的日志可能丢失；即使下游健康或已经恢复，积压未排空也有此风险。扫描发现与清理需要时间，不保证从文件删除起精确 60 秒关闭。
+
+配置位置、示例及数据取舍见 [日志采集说明](logs/README.md) 和 [配置示例](conf/logs.toml)。
+
 ## 从源代码编译
 
 ```shell
