@@ -13,8 +13,10 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -61,6 +63,14 @@ func newTestCA(t *testing.T) *testCA {
 // to certPath/keyPath.
 func (ca *testCA) issue(t *testing.T, cn, certPath, keyPath string) {
 	t.Helper()
+	ca.issueWith(t, cn, certPath, keyPath, func(c *x509.Certificate) {
+		c.DNSNames = []string{cn + ".clients.example"}
+	})
+}
+
+// issueWith is issue with SANs set by sans.
+func (ca *testCA) issueWith(t *testing.T, cn, certPath, keyPath string, sans func(*x509.Certificate)) {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -68,10 +78,10 @@ func (ca *testCA) issue(t *testing.T, cn, certPath, keyPath string) {
 	serial++
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: cn},
-		DNSNames:  []string{cn + ".clients.example"},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 	}
+	sans(tmpl)
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, &key.PublicKey, ca.key)
 	if err != nil {
 		t.Fatal(err)
@@ -123,6 +133,56 @@ func TestTLSIdentity(t *testing.T) {
 	// plain http and https without client certificate keep the url-only dir
 	if w, err := newWriter(config.WriterOption{Url: "https://127.0.0.1:1/write"}); err != nil || w.tlsIdentity != "" {
 		t.Fatalf("https without client cert: %q %v", w.tlsIdentity, err)
+	}
+}
+
+// Certificates with the same subject, issuer and SAN text but a different SAN
+// type, or a different split of SAN values, are different identities.
+func TestTLSIdentitySANTypesAndBoundaries(t *testing.T) {
+	dir := t.TempDir()
+	ca := newTestCA(t)
+	crt, key := filepath.Join(dir, "c.pem"), filepath.Join(dir, "k.pem")
+	mustURL := func(s string) *url.URL {
+		u, err := url.Parse(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	cases := []struct {
+		name string
+		sans func(*x509.Certificate)
+	}{
+		{"dns 10.0.0.1", func(c *x509.Certificate) { c.DNSNames = []string{"10.0.0.1"} }},
+		{"ip 10.0.0.1", func(c *x509.Certificate) { c.IPAddresses = []net.IP{net.ParseIP("10.0.0.1")} }},
+		{"dns a.b.example", func(c *x509.Certificate) { c.DNSNames = []string{"a.b.example"} }},
+		{"email a.b.example", func(c *x509.Certificate) { c.EmailAddresses = []string{"a.b.example"} }},
+		{"uri spiffe", func(c *x509.Certificate) { c.URIs = []*url.URL{mustURL("spiffe://tenant-a/w")} }},
+		{"email spiffe", func(c *x509.Certificate) { c.EmailAddresses = []string{"spiffe://tenant-a/w"} }},
+		{"uri one value a,b", func(c *x509.Certificate) { c.URIs = []*url.URL{mustURL("a,b")} }},
+		{"uri two values a and b", func(c *x509.Certificate) { c.URIs = []*url.URL{mustURL("a"), mustURL("b")} }},
+		{"dns a and b", func(c *x509.Certificate) { c.DNSNames = []string{"a", "b"} }},
+		{"dns a then email b", func(c *x509.Certificate) { c.DNSNames, c.EmailAddresses = []string{"a"}, []string{"b"} }},
+	}
+	seen := map[string]string{}
+	const u = "https://127.0.0.1:1/write"
+	for _, tc := range cases {
+		ca.issueWith(t, "same-cn", crt, key, tc.sans)
+		id := tlsIDOf(t, crt, key, "")
+		d := queueDirName(u, config.WriterOption{}, id)
+		if other, dup := seen[d]; dup {
+			t.Errorf("%q and %q get the same queue dir", other, tc.name)
+		}
+		seen[d] = tc.name
+	}
+
+	// SAN order inside one type does not matter, so a renewal that lists the
+	// same names in another order keeps the queue.
+	ca.issueWith(t, "same-cn", crt, key, func(c *x509.Certificate) { c.DNSNames = []string{"a", "b"} })
+	ab := tlsIDOf(t, crt, key, "")
+	ca.issueWith(t, "same-cn", crt, key, func(c *x509.Certificate) { c.DNSNames = []string{"b", "a"} })
+	if ba := tlsIDOf(t, crt, key, ""); ab != ba {
+		t.Error("SAN order changed the identity")
 	}
 }
 

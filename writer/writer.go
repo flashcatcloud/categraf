@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -76,34 +77,54 @@ func newWriter(opt config.WriterOption) (Writer, error) {
 // uses the subject, issuer and SANs of the client certificate rather than its
 // bytes, so renewing a certificate for the same identity keeps the queue,
 // while a certificate for another identity moves it.
+//
+// Every value is written as "tag" plus a length prefix, and each SAN type has
+// its own tag, so a DNS name and an IP address with the same text, or values
+// containing separators, never encode the same way.
 func tlsIdentity(c *tls.Config) (string, error) {
 	if c == nil {
 		return "", nil
 	}
-	var parts []string
+	var b strings.Builder
+	put := func(tag, v string) {
+		b.WriteString(tag)
+		b.WriteByte(' ')
+		b.WriteString(strconv.Itoa(len(v)))
+		b.WriteByte(':')
+		b.WriteString(v)
+		b.WriteByte(';')
+	}
+	putAll := func(tag string, vs []string) {
+		vs = append([]string(nil), vs...)
+		sort.Strings(vs)
+		for _, v := range vs {
+			put(tag, v)
+		}
+	}
 	if c.ServerName != "" {
-		parts = append(parts, "sni="+c.ServerName)
+		put("sni", c.ServerName)
 	}
 	if len(c.Certificates) > 0 && len(c.Certificates[0].Certificate) > 0 {
 		leaf, err := x509.ParseCertificate(c.Certificates[0].Certificate[0])
 		if err != nil {
 			return "", fmt.Errorf("parse client certificate: %w", err)
 		}
-		sans := append([]string(nil), leaf.DNSNames...)
-		sans = append(sans, leaf.EmailAddresses...)
+		put("subject", hex.EncodeToString(leaf.RawSubject))
+		put("issuer", hex.EncodeToString(leaf.RawIssuer))
+		putAll("san-dns", leaf.DNSNames)
+		putAll("san-email", leaf.EmailAddresses)
+		ips := make([]string, 0, len(leaf.IPAddresses))
 		for _, ip := range leaf.IPAddresses {
-			sans = append(sans, ip.String())
+			ips = append(ips, hex.EncodeToString(ip.To16()))
 		}
+		putAll("san-ip", ips)
+		uris := make([]string, 0, len(leaf.URIs))
 		for _, u := range leaf.URIs {
-			sans = append(sans, u.String())
+			uris = append(uris, u.String())
 		}
-		sort.Strings(sans)
-		parts = append(parts,
-			"subject="+hex.EncodeToString(leaf.RawSubject),
-			"issuer="+hex.EncodeToString(leaf.RawIssuer),
-			"san="+strings.Join(sans, ","))
+		putAll("san-uri", uris)
 	}
-	return strings.Join(parts, "\x00"), nil
+	return b.String(), nil
 }
 
 func (w Writer) Write(items []prompb.TimeSeries) {
