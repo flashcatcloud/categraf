@@ -3,6 +3,7 @@ package agent
 import (
 	"errors"
 	"log"
+	"time"
 )
 
 type Agent struct {
@@ -69,4 +70,18 @@ func (a *Agent) Reload() {
 	a.Stop()
 	a.Start()
 	log.Println("I! agent reloaded")
+}
+
+// WaitStopped waits, at most timeout, for the inputs signalled by Stop to
+// finish the gather in progress, so their samples reach the writer before it
+// is closed.
+func (a *Agent) WaitStopped(timeout time.Duration) {
+	for _, agent := range a.agents {
+		if agent == nil {
+			continue
+		}
+		if w, ok := agent.(interface{ WaitStopped(time.Duration) }); ok {
+			w.WaitStopped(timeout)
+		}
+	}
 }

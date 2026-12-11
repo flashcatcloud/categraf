@@ -1,10 +1,12 @@
 package api
 
 import (
+	"context"
 	"crypto/tls"
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -12,6 +14,33 @@ import (
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/pkg/aop"
 )
+
+var (
+	serverMu   sync.Mutex
+	server     *http.Server
+	serverDown bool
+)
+
+// Shutdown stops accepting push requests and waits, at most timeout, for the
+// requests in progress to finish, so everything acknowledged has been handed
+// to the writer before it is closed.
+func Shutdown(timeout time.Duration) {
+	serverMu.Lock()
+	srv := server
+	serverDown = true
+	serverMu.Unlock()
+	if srv == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		log.Println("W! http server shutdown:", err)
+		_ = srv.Close()
+		return
+	}
+	log.Println("I! http server stopped")
+}
 
 func Start() {
 	if config.Config == nil ||
@@ -49,6 +78,14 @@ func Start() {
 		WriteTimeout: time.Duration(conf.WriteTimeout) * time.Second,
 		IdleTimeout:  time.Duration(conf.IdleTimeout) * time.Second,
 	}
+
+	serverMu.Lock()
+	if serverDown {
+		serverMu.Unlock()
+		return
+	}
+	server = srv
+	serverMu.Unlock()
 
 	log.Println("I! http server listening on:", addr)
 

@@ -52,11 +52,11 @@ func InitWriters() error {
 		queue:     types.NewSafeListLimited[*prompb.TimeSeries](config.Config.WriterOpt.ChanSize),
 	}
 
-	if pc := config.Config.WriterOpt.Persist; pc.Enable {
-		p, err := newPersistState(writerMap, pc, config.Config.WriterOpt.Batch)
-		if err != nil {
-			return err
-		}
+	p, err := setupPersist(writerMap)
+	if err != nil {
+		return err
+	}
+	if p != nil {
 		p.registerMetrics(prometheus.DefaultRegisterer)
 		persist = p
 		p.start()
@@ -64,6 +64,21 @@ func InitWriters() error {
 
 	go writers.LoopRead()
 	return nil
+}
+
+// setupPersist opens the writer queues when writer_opt.persist is enabled.
+// Test mode (--test) only prints metrics, so it must not open, lock or replay
+// the queues of a running instance.
+func setupPersist(writerMap map[string]Writer) (*persistState, error) {
+	pc := config.Config.WriterOpt.Persist
+	if !pc.Enable {
+		return nil, nil
+	}
+	if config.Config.TestMode {
+		log.Println("I! test mode: writer_opt.persist is ignored, the writer queues are not opened")
+		return nil, nil
+	}
+	return newPersistState(writerMap, pc, config.Config.WriterOpt.Batch)
 }
 
 func (ws *Writers) LoopRead() {
@@ -107,6 +122,14 @@ func WriteSamples(samples []*types.Sample) {
 			continue
 		}
 		items = append(items, item)
+	}
+	if persist != nil {
+		persist.intake.RLock()
+		defer persist.intake.RUnlock()
+		if persist.intakeClosed {
+			persist.dropClosed(len(items))
+			return
+		}
 	}
 	success := writers.queue.PushFrontN(items)
 	l := writers.queue.Len()

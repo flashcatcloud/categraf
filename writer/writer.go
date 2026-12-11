@@ -121,6 +121,12 @@ func (w Writer) postCtx(ctx context.Context, req []byte, verbose bool) error {
 	}
 
 	resp, body, err := w.Client.Do(ctx, httpReq)
+	if err != nil && !verbose && resp != nil && resp.StatusCode >= 400 {
+		// The status line arrived but reading the body failed (e.g. it is
+		// shorter than Content-Length). The status decides whether the
+		// persistent queue retries, so a 400 is not retried forever.
+		return &statusError{code: resp.StatusCode, body: string(body)}
+	}
 	if err != nil {
 		if verbose {
 			log.Println("W! push data with remote write request got error:", err, "response body:", string(body))

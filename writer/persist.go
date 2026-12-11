@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -54,7 +56,15 @@ type persistState struct {
 	loopStop atomic.Bool
 	loopDone chan struct{}
 
+	// intake guards the shared queue against WriteSamples calls racing with
+	// close: once intakeClosed is set under the write lock, close drains the
+	// shared queue and later calls are counted as dropped instead of being
+	// left in a queue nobody reads.
+	intake       sync.RWMutex
+	intakeClosed bool
+
 	droppedAfterClose atomic.Int64
+	lastCloseDropLog  atomic.Int64
 	encodeErrors      atomic.Int64
 }
 
@@ -163,11 +173,46 @@ func describeSendErr(err error, secrets []string) string {
 	return msg
 }
 
-// queueDirName derives a stable directory name from the full writer URL. The
-// URL may carry credentials, so only its hash is used.
-func queueDirName(raw string) string {
-	sum := sha256.Sum256([]byte(raw))
+// queueDirName derives a stable directory name from everything that decides
+// where the data lands: the full URL, basic auth and every header (a tenant
+// is often chosen by a header such as X-Scope-OrgID or by the credentials).
+// Changing any of them moves the writer to a new directory, so a backlog is
+// never sent to a different tenant; the old directory is reported as an
+// orphan. Only a hash is used because the inputs may carry credentials.
+//
+// A writer with only a URL keeps the directory name of the URL hash.
+func queueDirName(raw string, opt config.WriterOption) string {
+	h := sha256.New()
+	h.Write([]byte(raw))
+	if opt.BasicAuthUser != "" || opt.BasicAuthPass != "" {
+		fmt.Fprintf(h, "\x00basic_auth\x00%d:%s\x00%d:%s", len(opt.BasicAuthUser), opt.BasicAuthUser, len(opt.BasicAuthPass), opt.BasicAuthPass)
+	}
+	type header struct{ k, v string }
+	var hs []header
+	for i := 0; i+1 < len(opt.Headers); i += 2 {
+		hs = append(hs, header{http.CanonicalHeaderKey(strings.TrimSpace(opt.Headers[i])), opt.Headers[i+1]})
+	}
+	sort.SliceStable(hs, func(i, j int) bool { return hs[i].k < hs[j].k })
+	for _, x := range hs {
+		fmt.Fprintf(h, "\x00header\x00%d:%s\x00%d:%s", len(x.k), x.k, len(x.v), x.v)
+	}
+	sum := h.Sum(nil)
 	return hex.EncodeToString(sum[:8])
+}
+
+var queueIDPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+
+// queueDir returns the queue directory name of a writer: persist_queue_id if
+// set, otherwise the hash from queueDirName.
+func queueDir(raw string, opt config.WriterOption) (string, error) {
+	id := opt.PersistQueueID
+	if id == "" {
+		return queueDirName(raw, opt), nil
+	}
+	if !queueIDPattern.MatchString(id) || id == "." || id == ".." {
+		return "", fmt.Errorf("persist_queue_id %q must be 1-64 characters of letters, digits, '.', '_' or '-'", id)
+	}
+	return id, nil
 }
 
 func requestTimeoutFor(opt config.WriterOption) time.Duration {
@@ -204,6 +249,21 @@ func newPersistState(writerMap map[string]Writer, cfg config.WriterPersist, batc
 		flushDone: make(chan struct{}),
 		loopDone:  make(chan struct{}),
 	}
+	dirNames := make(map[string]string, len(keys))
+	owner := make(map[string]string, len(keys))
+	for _, key := range keys {
+		label := writerLabel(key)
+		d, err := queueDir(key, writerMap[key].Opts)
+		if err != nil {
+			return nil, fmt.Errorf("writer %s: %w", label, err)
+		}
+		if other, dup := owner[d]; dup {
+			return nil, fmt.Errorf("writers %s and %s use the same queue dir %s, set a distinct persist_queue_id", other, label, d)
+		}
+		owner[d] = label
+		dirNames[key] = d
+	}
+
 	used := make(map[string]bool, len(keys))
 	for _, key := range keys {
 		w := writerMap[key]
@@ -217,10 +277,13 @@ func newPersistState(writerMap map[string]Writer, cfg config.WriterPersist, batc
 			}
 			limit = n
 		}
-		dirName := queueDirName(key)
+		dirName := dirNames[key]
 		used[dirName] = true
 		dir := filepath.Join(cfg.DataDir, dirName)
 		name := fmt.Sprintf("%s [queue %s]", label, dirName)
+		if prev, ok := persistqueue.ReadMetainfoWriter(dir); ok && prev != name {
+			log.Printf("W! writer queue %s: dir was last used by %s, its pending data will be sent to %s", name, prev, label)
+		}
 		q, err := persistqueue.Open(persistqueue.Options{
 			Dir:               dir,
 			Name:              name,
@@ -255,8 +318,9 @@ func newPersistState(writerMap map[string]Writer, cfg config.WriterPersist, batc
 	return p, nil
 }
 
-// reportOrphanQueues warns about queue directories that belong to writers no
-// longer configured; their data is kept but never sent.
+// reportOrphanQueues warns about queue directories no configured writer uses,
+// e.g. after the URL, basic auth or a header of a writer changed. Their data
+// is kept but never sent.
 func reportOrphanQueues(dataDir string, used map[string]bool) {
 	entries, err := os.ReadDir(dataDir)
 	if err != nil {
@@ -267,9 +331,20 @@ func reportOrphanQueues(dataDir string, used map[string]bool) {
 			continue
 		}
 		dir := filepath.Join(dataDir, e.Name())
-		if name, ok := persistqueue.ReadMetainfoWriter(dir); ok {
-			log.Printf("W! writer queue dir %s belongs to writer %s which is not configured any more; its data will not be sent, remove the directory if it is not needed", dir, name)
+		name, ok := persistqueue.ReadMetainfoWriter(dir)
+		if !ok {
+			continue
 		}
+		size := persistqueue.ChunkBytes(dir)
+		if size == 0 {
+			log.Printf("I! writer queue dir %s was written by %s, no configured writer uses it and it holds no data; it can be removed", dir, name)
+			continue
+		}
+		log.Printf("W! writer queue dir %s (%d bytes of chunks) was written by %s and no configured writer uses it now, "+
+			"because the writer was removed or its url, basic auth or headers changed. Its data will not be sent. "+
+			"To send it with a writer, add persist_queue_id = %q to that writer only if the data belongs to the writer's current tenant; "+
+			"otherwise remove the directory",
+			dir, size, name, e.Name())
 	}
 }
 
@@ -301,44 +376,61 @@ func (p *persistState) enqueue(ts []prompb.TimeSeries) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
-		n := p.droppedAfterClose.Add(int64(len(ts)))
-		if n == int64(len(ts)) {
-			log.Printf("W! writer queues are closed, dropping %d series", len(ts))
-		}
+		p.dropClosed(len(ts))
 		return
 	}
 	p.pending = append(p.pending, ts...)
-	for len(p.pending) >= p.batch {
-		p.flushLocked(p.batch)
+	off := 0
+	for len(p.pending)-off >= p.batch {
+		p.packLocked(p.pending[off : off+p.batch])
+		off += p.batch
+	}
+	p.consumeLocked(off)
+}
+
+// dropClosed counts series written after the queues were closed, e.g. by an
+// input still gathering when the shutdown timeout expired.
+func (p *persistState) dropClosed(n int) {
+	total := p.droppedAfterClose.Add(int64(n))
+	now := time.Now().UnixNano()
+	last := p.lastCloseDropLog.Load()
+	if (last == 0 || now-last >= int64(dropLogEvery)) && p.lastCloseDropLog.CompareAndSwap(last, now) {
+		log.Printf("W! writer queues are closed, dropped series written too late (%d in total)", total)
 	}
 }
 
 func (p *persistState) flushAllLocked() {
-	for len(p.pending) > 0 {
-		p.flushLocked(p.batch)
+	off := 0
+	for off < len(p.pending) {
+		end := min(off+p.batch, len(p.pending))
+		p.packLocked(p.pending[off:end])
+		off = end
 	}
+	p.consumeLocked(off)
 }
 
-// flushLocked packs the first n pending series into one block.
-func (p *persistState) flushLocked(n int) {
-	if n > len(p.pending) {
-		n = len(p.pending)
-	}
-	if n == 0 {
-		return
-	}
-	req := prompb.WriteRequest{Timeseries: p.pending[:n]}
+// packLocked encodes ts into one block and hands it to every writer queue.
+func (p *persistState) packLocked(ts []prompb.TimeSeries) {
+	req := prompb.WriteRequest{Timeseries: ts}
 	data, err := req.Marshal()
 	if err != nil {
 		p.encodeErrors.Add(1)
-		log.Printf("E! marshal %d series for writer queues failed: %v", n, err)
-	} else {
-		block := snappy.Encode(nil, data)
-		for _, s := range p.senders {
-			s.push(block)
-		}
+		log.Printf("E! marshal %d series for writer queues failed: %v", len(ts), err)
+		return
 	}
+	block := snappy.Encode(nil, data)
+	for _, s := range p.senders {
+		s.push(block)
+	}
+}
 
+// consumeLocked removes the first n pending series, which were packed. It
+// runs once per enqueue or flush, so the remainder (less than one batch after
+// enqueue) is moved once instead of once per block.
+func (p *persistState) consumeLocked(n int) {
+	if n == 0 {
+		return
+	}
 	rest := copy(p.pending, p.pending[n:])
 	clear(p.pending[rest:])
 	p.pending = p.pending[:rest]
@@ -467,6 +559,10 @@ func (p *persistState) stopLoopRead() {
 }
 
 func (p *persistState) close() {
+	p.intake.Lock()
+	p.intakeClosed = true
+	p.intake.Unlock()
+
 	p.stopLoopRead()
 
 	if writers != nil {
@@ -543,6 +639,9 @@ func (p *persistState) registerMetrics(reg prometheus.Registerer) {
 				Name: "categraf_writer_queue_corrupted_bytes_total", Help: "Bytes skipped because queue files were truncated or corrupted.", ConstLabels: labels,
 			}, stat(func(st persistqueue.Stats) int64 { return st.CorruptedBytes })),
 			prometheus.NewCounterFunc(prometheus.CounterOpts{
+				Name: "categraf_writer_queue_disk_read_errors_total", Help: "Disk reads that failed and keep the read position for a retry.", ConstLabels: labels,
+			}, stat(func(st persistqueue.Stats) int64 { return st.DiskReadErrors })),
+			prometheus.NewCounterFunc(prometheus.CounterOpts{
 				Name: "categraf_writer_queue_push_dropped_blocks_total", Help: "Blocks dropped before reaching the queue because of disk write errors or shutdown.", ConstLabels: labels,
 			}, stat(func(st persistqueue.Stats) int64 { return st.PushDroppedBlocks })),
 			prometheus.NewCounterFunc(prometheus.CounterOpts{
@@ -564,6 +663,11 @@ func (p *persistState) registerMetrics(reg prometheus.Registerer) {
 			}
 		}
 	}
+}
+
+// PersistEnabled reports whether writer_opt.persist is active.
+func PersistEnabled() bool {
+	return persist != nil
 }
 
 // Close flushes buffered series and in-memory blocks of the writer queues to

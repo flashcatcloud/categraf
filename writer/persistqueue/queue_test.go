@@ -366,6 +366,96 @@ func TestMissingReaderChunk(t *testing.T) {
 	}
 }
 
+// A read error that is not a sign of damage (here: permission denied) must
+// keep the chunk and the read position, and reading resumes once it is fixed.
+func TestTransientReadErrorKeepsPosition(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs file permissions to be enforced")
+	}
+	oldMin, oldMax := readRetryMin, readRetryMax
+	readRetryMin, readRetryMax = 10*time.Millisecond, 20*time.Millisecond
+	defer func() { readRetryMin, readRetryMax = oldMin, oldMax }()
+
+	dir := t.TempDir()
+	q := openQ(t, dir, 10<<20, 0, 1<<10)
+	for i := 0; i < 3; i++ {
+		_ = q.Push(block(i, 1000))
+	}
+	_ = q.Close()
+	files := chunkFiles(t, dir)
+	if len(files) < 3 {
+		t.Fatalf("expected one chunk per block, got %v", files)
+	}
+	first := filepath.Join(dir, files[0])
+	if err := os.Chmod(first, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	q = openQ(t, dir, 10<<20, 0, 1<<10)
+	defer q.Close()
+	for i := 0; i < 3; i++ {
+		if _, ok := q.TryPeek(); ok {
+			t.Fatal("peek should fail while the chunk is unreadable")
+		}
+	}
+	st := q.Stats()
+	if st.DiskReadErrors != 3 || st.CorruptedBytes != 0 {
+		t.Fatalf("read errors %d corrupted %d", st.DiskReadErrors, st.CorruptedBytes)
+	}
+	if _, err := os.Stat(first); err != nil {
+		t.Fatalf("unreadable chunk was removed: %v", err)
+	}
+
+	// Peek backs off and picks the block up once the file is readable again.
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		_ = os.Chmod(first, 0o600)
+	}()
+	stop := make(chan struct{})
+	defer close(stop)
+	it, ok := q.Peek(stop)
+	if !ok || blockID(t, it.Data) != 0 {
+		t.Fatalf("peek after recovery: ok=%v", ok)
+	}
+	q.Ack(it)
+	if got := append([]int{0}, drain(t, q)...); !equalInts(got, seq(0, 3)) {
+		t.Fatalf("got %v want [0 1 2]", got)
+	}
+}
+
+// Peek returns when stop is closed while it is backing off.
+func TestPeekStopsDuringReadBackoff(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs file permissions to be enforced")
+	}
+	dir := t.TempDir()
+	q := openQ(t, dir, 10<<20, 0, 1<<10)
+	_ = q.Push(block(0, 1000))
+	_ = q.Close()
+	first := filepath.Join(dir, chunkFiles(t, dir)[0])
+	_ = os.Chmod(first, 0)
+	defer os.Chmod(first, 0o600)
+
+	q = openQ(t, dir, 10<<20, 0, 1<<10)
+	defer q.Close()
+	stop := make(chan struct{})
+	done := make(chan bool)
+	go func() {
+		_, ok := q.Peek(stop)
+		done <- ok
+	}()
+	time.Sleep(50 * time.Millisecond)
+	close(stop)
+	select {
+	case ok := <-done:
+		if ok {
+			t.Fatal("peek returned a block")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("peek did not return after stop")
+	}
+}
+
 func TestGarbageMetainfo(t *testing.T) {
 	dir := t.TempDir()
 	q := openQ(t, dir, 10<<20, 0, 0)
