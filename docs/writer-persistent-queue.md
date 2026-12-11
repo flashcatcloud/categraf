@@ -56,7 +56,7 @@ enable = true
 
 达到上限时被删除的是最旧的未发送数据，同时打印一条 `W!` 日志并累加 `categraf_writer_queue_disk_dropped_bytes_total`。数据没有最长保留时间，只受磁盘上限约束。
 
-writer 可达时，数据只经过内存，不写磁盘。只有内存中的块数达到 `max_inmemory_blocks`，即 writer 发送跟不上时，才开始写盘。
+writer 可达时，数据只经过内存，不写磁盘。只有内存中的块数达到 `max_inmemory_blocks`，即 writer 发送跟不上时，才开始写盘。积压补发完成后，已发送的分段文件会被删除；当前写入的分段读完且超过 1 MiB 时也会立即删除，所以恢复后目录占用回落到 1 MiB 以内。
 
 ## 数据丢失边界
 
@@ -84,7 +84,7 @@ writer 可达时，数据只经过内存，不写磁盘。只有内存中的块�
 | 指标 | 类型 | 含义 |
 | --- | --- | --- |
 | `categraf_writer_queue_disk_pending_bytes` | gauge | 磁盘上待发送的字节数 |
-| `categraf_writer_queue_disk_usage_bytes` | gauge | 分段文件占用的字节数，包含已发送但尚未删除的部分 |
+| `categraf_writer_queue_disk_usage_bytes` | gauge | 分段文件占用的字节数，包含已发送但尚未删除的部分（不超过 1 MiB） |
 | `categraf_writer_queue_memory_pending_blocks` | gauge | 内存中待发送的块数 |
 | `categraf_writer_queue_memory_pending_bytes` | gauge | 内存中待发送的字节数 |
 | `categraf_writer_queue_disk_dropped_bytes_total` | counter | 因达到磁盘上限丢弃的未发送字节数 |

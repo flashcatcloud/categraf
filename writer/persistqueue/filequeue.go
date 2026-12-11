@@ -32,6 +32,11 @@ const (
 	maxChunkSize = 64 << 20
 
 	metainfoFlushInterval = time.Second
+
+	// reclaimSize is the size from which a fully consumed writer chunk is
+	// deleted right away instead of waiting for the next rollover, so disk
+	// space is returned soon after a backlog has been sent.
+	reclaimSize = 1 << 20
 )
 
 var (
@@ -407,8 +412,16 @@ func (fq *fileQueue) ack(pos position) {
 	}
 	fq.rOff = pos.end
 	fq.metaDirty = true
-	if len(fq.chunks) > 1 && fq.rOff >= fq.chunks[0].size {
-		fq.dropFirstChunk()
+	if fq.rOff >= fq.chunks[0].size {
+		if len(fq.chunks) > 1 {
+			fq.dropFirstChunk()
+		} else if fq.chunks[0].size >= reclaimSize {
+			if err := fq.rollover(); err == nil {
+				fq.dropFirstChunk()
+			} else {
+				log.Printf("W! writer queue %s: rollover to reclaim disk: %v", fq.name, err)
+			}
+		}
 	}
 	if time.Since(fq.lastMetaFlush) >= metainfoFlushInterval {
 		if err := fq.flushMeta(); err != nil {

@@ -454,3 +454,28 @@ func TestInflightSpilledBlockAckedOnce(t *testing.T) {
 	}
 	_ = q.Close()
 }
+
+func TestDrainedWriterChunkIsReclaimed(t *testing.T) {
+	dir := t.TempDir()
+	q := openQ(t, dir, 100<<20, 0, 64<<20)
+	for i := 0; i < 300; i++ {
+		_ = q.Push(block(i, 5000))
+	}
+	if n := dirChunkBytes(t, dir); n < reclaimSize {
+		t.Fatalf("expected > 1MiB on disk, got %d", n)
+	}
+	if got := drain(t, q); !equalInts(got, seq(0, 300)) {
+		t.Fatalf("got %d blocks", len(got))
+	}
+	if n := dirChunkBytes(t, dir); n != 0 {
+		t.Fatalf("drained queue still uses %d bytes", n)
+	}
+	if st := q.Stats(); st.DiskBytes != 0 || st.DiskPendingBytes != 0 {
+		t.Fatalf("stats %+v", st)
+	}
+	_ = q.Push(block(300, 10))
+	if got := drain(t, q); !equalInts(got, []int{300}) {
+		t.Fatalf("got %v", got)
+	}
+	_ = q.Close()
+}
