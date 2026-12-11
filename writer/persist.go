@@ -559,6 +559,13 @@ func (s *persistSender) run() {
 			if !s.sleep(s.stop, backoff) {
 				return
 			}
+			if !s.q.IsHead(it) {
+				// The disk limit (or a failed spill) removed the block while it
+				// was being retried. Its loss is already logged and counted by
+				// the queue; move on to the oldest remaining block.
+				log.Printf("I! writer %s: block being retried was dropped from the queue, continue with the oldest remaining block", s.name)
+				break
+			}
 			s.retries.Add(1)
 			backoff *= 2
 			if backoff > retryMaxInterval {

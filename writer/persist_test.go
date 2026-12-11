@@ -45,9 +45,12 @@ type receiver struct {
 	// with setStatus.
 	statusMu sync.Mutex
 	status   func(n int) int
-	hang     atomic.Bool
-	reqs     atomic.Int64
-	auth     atomic.Value
+	// blockStatus, if set, returns the status code for a request by the
+	// "seq" label of its first series; set it with setBlockStatus.
+	blockStatus func(firstSeq int) int
+	hang        atomic.Bool
+	reqs        atomic.Int64
+	auth        atomic.Value
 }
 
 func newReceiver(t *testing.T) *receiver {
@@ -86,6 +89,21 @@ func startReceiver(t *testing.T, srv *httptest.Server) *receiver {
 			t.Errorf("unmarshal: %v", err)
 			w.WriteHeader(400)
 			return
+		}
+		r.statusMu.Lock()
+		bs := r.blockStatus
+		r.statusMu.Unlock()
+		if bs != nil && len(wr.Timeseries) > 0 {
+			first := -1
+			for _, l := range wr.Timeseries[0].Labels {
+				if l.Name == "seq" {
+					first, _ = strconv.Atoi(l.Value)
+				}
+			}
+			if code := bs(first); code != 200 {
+				w.WriteHeader(code)
+				return
+			}
 		}
 		r.mu.Lock()
 		for _, ts := range wr.Timeseries {
@@ -133,6 +151,12 @@ func (r *receiver) setStatus(f func(int) int) {
 	r.statusMu.Lock()
 	defer r.statusMu.Unlock()
 	r.status = f
+}
+
+func (r *receiver) setBlockStatus(f func(firstSeq int) int) {
+	r.statusMu.Lock()
+	defer r.statusMu.Unlock()
+	r.blockStatus = f
 }
 
 func (r *receiver) gotOrgs() []string {
@@ -216,6 +240,22 @@ func newTestPersistOpts(t *testing.T, dataDir string, opts ...config.WriterOptio
 
 func tryTestPersist(t *testing.T, dataDir string, opts ...config.WriterOption) (*persistState, error) {
 	t.Helper()
+	return tryTestPersistCfg(t, testPersistConfig(dataDir), 10, opts...)
+}
+
+func testPersistConfig(dataDir string) config.WriterPersist {
+	mem := 4
+	return config.WriterPersist{
+		Enable:            true,
+		DataDir:           dataDir,
+		MaxDiskUsageBytes: 64 << 20,
+		MaxInmemoryBlocks: &mem,
+		FlushInterval:     config.Duration(20 * time.Millisecond),
+	}
+}
+
+func tryTestPersistCfg(t *testing.T, cfg config.WriterPersist, batch int, opts ...config.WriterOption) (*persistState, error) {
+	t.Helper()
 	var m []Writer
 	for _, o := range opts {
 		o.DialTimeout, o.Timeout, o.MaxIdleConnsPerHost = 500, 500, 2
@@ -226,14 +266,7 @@ func tryTestPersist(t *testing.T, dataDir string, opts ...config.WriterOption) (
 		isolateDial(t, &w)
 		m = append(m, w)
 	}
-	mem := 4
-	p, err := newPersistState(m, config.WriterPersist{
-		Enable:            true,
-		DataDir:           dataDir,
-		MaxDiskUsageBytes: 64 << 20,
-		MaxInmemoryBlocks: &mem,
-		FlushInterval:     config.Duration(20 * time.Millisecond),
-	}, 10)
+	p, err := newPersistState(m, cfg, batch)
 	if err != nil {
 		return nil, err
 	}
@@ -343,6 +376,59 @@ func TestPersistDropsNonRetryable(t *testing.T) {
 		t.Fatalf("dropped %d", d)
 	}
 	p.close()
+}
+
+// A block the remote keeps rejecting with 429 is retried until the disk limit
+// drops it. The sender must then move on to the oldest remaining block instead
+// of retrying the dropped one until the process restarts.
+func TestPersistRetriedBlockDroppedByDiskLimit(t *testing.T) {
+	r := newReceiver(t)
+	var rejected atomic.Int64
+	r.setBlockStatus(func(first int) int {
+		if first == 0 {
+			rejected.Add(1)
+			return 429
+		}
+		return 200
+	})
+	cfg := testPersistConfig(t.TempDir())
+	cfg.MaxInmemoryBlocks = nil // default number of in-memory blocks
+	cfg.MaxDiskUsageBytes = 128 << 10
+	p, err := tryTestPersistCfg(t, cfg, 100, config.WriterOption{Url: r.srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.start()
+	defer p.close()
+
+	// The first block is in flight and being retried before the rest arrives.
+	p.enqueue(series(0, 100))
+	waitFor(t, 5*time.Second, func() bool { return rejected.Load() >= 2 })
+	const n = 60000
+	p.enqueue(series(100, n))
+
+	waitFor(t, 20*time.Second, func() bool {
+		got := r.got()
+		return len(got) > 0 && got[len(got)-1] == n-1
+	})
+	s := p.senders[0]
+	if st := s.q.Stats(); st.DiskDroppedChunks == 0 {
+		t.Fatalf("expected the disk limit to drop the oldest chunks: %+v", st)
+	}
+	got := r.got()
+	if got[0] < 100 {
+		t.Fatalf("the rejected first block was accepted: got %v...", got[:10])
+	}
+	for i := 1; i < len(got); i++ {
+		if got[i] <= got[i-1] {
+			t.Fatalf("out of order or duplicate at %d: %d after %d", i, got[i], got[i-1])
+		}
+	}
+	retried := rejected.Load()
+	time.Sleep(50 * time.Millisecond)
+	if rejected.Load() != retried {
+		t.Fatal("the dropped block is still being retried")
+	}
 }
 
 // One writer hangs; the other must keep receiving and enqueue must not block.

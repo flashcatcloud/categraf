@@ -593,9 +593,71 @@ func TestInflightAckAcrossRollover(t *testing.T) {
 		t.Fatal("expected in-flight memory block 1")
 	}
 	_ = q.Push(block(2, 40<<10)) // spills block 1 into a new chunk
+	if !q.IsHead(it) {
+		t.Fatal("spilled in-flight block must still be the head")
+	}
 	q.Ack(it)
 	if got := drain(t, q); !equalInts(got, []int{2}) {
 		t.Fatalf("got %v, want [2]", got)
+	}
+	_ = q.Close()
+}
+
+// A disk block being retried stops being the head once the disk limit drops
+// it; peeking again returns the oldest remaining block.
+func TestIsHeadDiskBlockDroppedByLimit(t *testing.T) {
+	q := openQ(t, t.TempDir(), 32<<10, 0, 4<<10)
+	for i := 0; i < 10; i++ {
+		_ = q.Push(block(i, 1000))
+	}
+	it, ok := q.TryPeek()
+	if !ok || blockID(t, it.Data) != 0 || !q.IsHead(it) {
+		t.Fatal("block 0 must be the head")
+	}
+	for i := 10; i < 100; i++ {
+		_ = q.Push(block(i, 1000))
+	}
+	if q.IsHead(it) {
+		t.Fatal("block 0 was dropped by the disk limit but is still reported as head")
+	}
+	next, ok := q.TryPeek()
+	if !ok || blockID(t, next.Data) == 0 || !q.IsHead(next) {
+		t.Fatal("peek after the drop must return a newer head")
+	}
+	q.Ack(next)
+	if q.IsHead(next) {
+		t.Fatal("acked block must not be the head")
+	}
+	_ = q.Close()
+}
+
+// An in-flight memory block stays the head after it is spilled to disk, and
+// stops being the head once the disk limit drops it.
+func TestIsHeadInflightMemoryBlock(t *testing.T) {
+	q := openQ(t, t.TempDir(), 32<<10, 2, 4<<10)
+	_ = q.Push(block(0, 1000))
+	it, ok := q.TryPeek()
+	if !ok || blockID(t, it.Data) != 0 || !q.IsHead(it) {
+		t.Fatal("in-memory block 0 must be the head")
+	}
+	_ = q.Push(block(1, 1000))
+	_ = q.Push(block(2, 1000)) // spills block 0
+	if q.Stats().SpilledBlocks != 1 || !q.IsHead(it) {
+		t.Fatalf("spilled in-flight block must still be the head, stats %+v", q.Stats())
+	}
+	for i := 3; i < 100; i++ {
+		_ = q.Push(block(i, 1000))
+	}
+	if q.Stats().DiskDroppedChunks == 0 {
+		t.Fatal("expected the disk limit to drop chunks")
+	}
+	if q.IsHead(it) {
+		t.Fatal("in-flight block dropped by the disk limit is still reported as head")
+	}
+	q.Ack(it) // stale: must not consume another block
+	got := drain(t, q)
+	if len(got) == 0 || got[0] == 0 || got[len(got)-1] != 99 || !equalInts(got, seq(got[0], 100)) {
+		t.Fatalf("got %v", got)
 	}
 	_ = q.Close()
 }
