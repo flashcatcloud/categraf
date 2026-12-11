@@ -158,7 +158,9 @@ func (q *Queue) popMemLocked() []byte {
 	return b
 }
 
-func (q *Queue) spillOldestLocked() {
+// spillOldestLocked moves the oldest in-memory block to disk. It returns false
+// when the write failed and the block was dropped.
+func (q *Queue) spillOldestLocked() bool {
 	id := q.memHeadID
 	b := q.popMemLocked()
 	pos, err := q.fq.append(b)
@@ -166,13 +168,14 @@ func (q *Queue) spillOldestLocked() {
 		q.pushDropped.Add(1)
 		q.diskWriteErrs.Add(1)
 		log.Printf("W! writer queue %s: drop block of %d bytes, write to disk failed: %v", q.name, len(b), err)
-		return
+		return false
 	}
 	q.spilled.Add(1)
 	if q.inflight && !q.inflightOnDisk && q.inflightID == id {
 		q.inflightOnDisk = true
 		q.inflightPos = pos
 	}
+	return true
 }
 
 // tryPeekLocked returns the oldest block: disk first, then memory. A disk read
@@ -306,13 +309,20 @@ func (q *Queue) Close() error {
 	if q.closed {
 		return nil
 	}
-	n := len(q.mem)
+	var moved, dropped int
 	for len(q.mem) > 0 {
-		q.spillOldestLocked()
+		if q.spillOldestLocked() {
+			moved++
+		} else {
+			dropped++
+		}
 	}
 	q.closed = true
-	if n > 0 {
-		log.Printf("I! writer queue %s: moved %d in-memory blocks to disk on close", q.name, n)
+	if moved > 0 {
+		log.Printf("I! writer queue %s: moved %d in-memory blocks to disk on close", q.name, moved)
+	}
+	if dropped > 0 {
+		log.Printf("W! writer queue %s: dropped %d in-memory blocks on close, write to disk failed", q.name, dropped)
 	}
 	err := q.fq.close()
 	close(q.notify)

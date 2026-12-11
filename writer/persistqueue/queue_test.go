@@ -3,11 +3,13 @@ package persistqueue
 import (
 	"bytes"
 	"fmt"
+	"log"
 	"math/rand"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 )
@@ -725,4 +727,31 @@ func TestConcurrentPushAndSend(t *testing.T) {
 		t.Fatalf("delivered %d of %d", len(got), n)
 	}
 	_ = q.Close()
+}
+
+// A block that fits in memory but not on disk is dropped on close; the close
+// log reports it as dropped, not as moved to disk.
+func TestCloseCountsOnlyBlocksWrittenToDisk(t *testing.T) {
+	var buf bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(prev)
+
+	q := openQ(t, t.TempDir(), 100, 2, 0)
+	if err := q.Push(block(0, 200)); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if st := q.Stats(); st.PushDroppedBlocks != 1 || st.SpilledBlocks != 0 || st.DiskPendingBytes != 0 {
+		t.Fatalf("stats %+v", st)
+	}
+	out := buf.String()
+	if strings.Contains(out, "moved") {
+		t.Fatalf("close reported a block moved to disk:\n%s", out)
+	}
+	if !strings.Contains(out, "dropped 1 in-memory blocks on close") {
+		t.Fatalf("close did not report the dropped block:\n%s", out)
+	}
 }

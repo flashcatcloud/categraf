@@ -51,8 +51,12 @@ type receiver struct {
 }
 
 func newReceiver(t *testing.T) *receiver {
-	r := &receiver{status: func(int) int { return 200 }}
-	r.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	return startReceiver(t, httptest.NewUnstartedServer(nil))
+}
+
+func startReceiver(t *testing.T, srv *httptest.Server) *receiver {
+	r := &receiver{srv: srv, status: func(int) int { return 200 }}
+	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		n := int(r.reqs.Add(1) - 1)
 		if u, p, ok := req.BasicAuth(); ok {
 			r.auth.Store(u + ":" + p)
@@ -94,9 +98,35 @@ func newReceiver(t *testing.T) *receiver {
 			}
 		}
 		r.mu.Unlock()
-	}))
-	t.Cleanup(r.srv.Close)
+	})
+	srv.Start()
+	t.Cleanup(srv.Close)
 	return r
+}
+
+// restart closes r once its in-flight requests have returned and starts a
+// fresh receiver on the same address, so the writer keeps its queue
+// directory. A request the previous sender gave up on is then never recorded
+// by the new receiver, whatever status it would have read.
+func (r *receiver) restart(t *testing.T) *receiver {
+	t.Helper()
+	addr := r.srv.Listener.Addr().String()
+	r.srv.Close()
+	var ln net.Listener
+	var err error
+	for i := 0; i < 50; i++ {
+		if ln, err = net.Listen("tcp", addr); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatalf("listen again on %s: %v", addr, err)
+	}
+	srv := httptest.NewUnstartedServer(nil)
+	srv.Listener.Close()
+	srv.Listener = ln
+	return startReceiver(t, srv)
 }
 
 func (r *receiver) setStatus(f func(int) int) {
@@ -364,7 +394,7 @@ func TestPersistCloseAndResume(t *testing.T) {
 		t.Fatal("nothing should have been accepted")
 	}
 
-	r.setStatus(func(int) int { return 200 })
+	r = r.restart(t)
 	p2 := newTestPersist(t, dir, r.srv.URL)
 	p2.start()
 	p2.enqueue(series(137, 150))
@@ -690,7 +720,7 @@ func TestPersistTenantChangeIsolatesBacklog(t *testing.T) {
 	p.close()
 	dirA := queueDirName(optA.Url, optA, "")
 
-	r.setStatus(func(int) int { return 200 })
+	r = r.restart(t)
 	optB := config.WriterOption{Url: r.srv.URL, Headers: []string{"X-Scope-OrgID", "tenant-b"}}
 	p2 := newTestPersistOpts(t, dir, optB)
 	if p2.senders[0].queue == dirA {
@@ -703,6 +733,11 @@ func TestPersistTenantChangeIsolatesBacklog(t *testing.T) {
 	p2.close()
 	if !isSeq(r.got(), 50, 60) {
 		t.Fatalf("tenant b got %v, the backlog of tenant a leaked", r.got())
+	}
+	for _, org := range r.gotOrgs() {
+		if org != "tenant-b" {
+			t.Fatalf("writer of tenant b sent as %q", org)
+		}
 	}
 	want := fmt.Sprintf("persist_queue_id = %q", dirA)
 	if !strings.Contains(logs.String(), want) {
@@ -753,7 +788,7 @@ func TestPersistSkippedInTestMode(t *testing.T) {
 	}
 	defer running.Close()
 
-	r.setStatus(func(int) int { return 200 })
+	r = r.restart(t)
 	prev := config.Config
 	t.Cleanup(func() { config.Config = prev })
 	config.Config = &config.ConfigType{
@@ -915,7 +950,7 @@ func TestPersistCloseAccountsForConcurrentWriteSamples(t *testing.T) {
 	waitFor(t, 2*time.Second, func() bool { return int(QueueMetrics().TotalCount) == producers*per-dropped })
 	persist, writers = nil, nil
 
-	r.setStatus(func(int) int { return 200 })
+	r = r.restart(t)
 	p2 := newTestPersist(t, dir, r.srv.URL)
 	p2.start()
 	waitFor(t, 5*time.Second, func() bool { return len(r.got())+dropped >= producers*per })

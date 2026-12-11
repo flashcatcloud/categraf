@@ -118,7 +118,8 @@ max_idle_conns_per_host = 100
 ## Queue directory name of this writer. By default it is a hash of url,
 ## basic auth, headers and the TLS client certificate identity, so changing
 ## the tenant (e.g. X-Scope-OrgID or the client certificate) never sends an
-## old backlog to the new tenant. Set it to keep or adopt a backlog.
+## old backlog to the new tenant. Adding or removing the CA chain in tls_cert
+## changes it too. Set it to keep or adopt a backlog.
 # persist_queue_id = "n9e-main"
 
 [http]
