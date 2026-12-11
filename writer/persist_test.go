@@ -1,10 +1,15 @@
 package writer
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"io"
+	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,7 +20,9 @@ import (
 	"time"
 
 	"github.com/golang/snappy"
+	"github.com/prometheus/client_golang/api"
 	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 	"github.com/prometheus/prometheus/prompb"
 
 	"flashcat.cloud/categraf/config"
@@ -29,11 +36,13 @@ type receiver struct {
 	mu   sync.Mutex
 	seqs []int
 
-	// status returns the status code for the n-th request (0-based).
-	status func(n int) int
-	hang   atomic.Bool
-	reqs   atomic.Int64
-	auth   atomic.Value
+	// status returns the status code for the n-th request (0-based); set it
+	// with setStatus.
+	statusMu sync.Mutex
+	status   func(n int) int
+	hang     atomic.Bool
+	reqs     atomic.Int64
+	auth     atomic.Value
 }
 
 func newReceiver(t *testing.T) *receiver {
@@ -50,7 +59,9 @@ func newReceiver(t *testing.T) *receiver {
 			<-req.Context().Done()
 			return
 		}
+		r.statusMu.Lock()
 		code := r.status(n)
+		r.statusMu.Unlock()
 		if code != 200 {
 			w.WriteHeader(code)
 			return
@@ -82,6 +93,12 @@ func newReceiver(t *testing.T) *receiver {
 	return r
 }
 
+func (r *receiver) setStatus(f func(int) int) {
+	r.statusMu.Lock()
+	defer r.statusMu.Unlock()
+	r.status = f
+}
+
 func (r *receiver) got() []int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -97,6 +114,27 @@ func series(from, to int) []prompb.TimeSeries {
 		})
 	}
 	return out
+}
+
+// isolateDial swaps the writer transport for one whose dialer has its own
+// resolver. Transports keep dialing on background goroutines after a request
+// is canceled, and the nettest helpers in writer_test.go replace the global
+// net.DefaultResolver, which the race detector would report.
+func isolateDial(t *testing.T, w *Writer) {
+	t.Helper()
+	tr := &http.Transport{
+		DialContext: (&net.Dialer{
+			Timeout:  time.Duration(w.Opts.DialTimeout) * time.Millisecond,
+			Resolver: &net.Resolver{},
+		}).DialContext,
+		ResponseHeaderTimeout: time.Duration(w.Opts.Timeout) * time.Millisecond,
+	}
+	cli, err := api.NewClient(api.Config{Address: w.Opts.Url, RoundTripper: tr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Client = cli
+	t.Cleanup(tr.CloseIdleConnections)
 }
 
 func noSleep(stop <-chan struct{}, _ time.Duration) bool {
@@ -117,6 +155,7 @@ func newTestPersist(t *testing.T, dataDir string, urls ...string) *persistState 
 		if err != nil {
 			t.Fatal(err)
 		}
+		isolateDial(t, &w)
 		m[u] = w
 	}
 	mem := 4
@@ -194,12 +233,12 @@ func TestWriterLabelRedacts(t *testing.T) {
 
 func TestPersistRetriesUntilSuccessInOrder(t *testing.T) {
 	r := newReceiver(t)
-	r.status = func(n int) int {
+	r.setStatus(func(n int) int {
 		if n < 5 {
 			return 503
 		}
 		return 200
-	}
+	})
 	p := newTestPersist(t, t.TempDir(), r.srv.URL)
 	p.start()
 	p.enqueue(series(0, 95))
@@ -216,7 +255,7 @@ func TestPersistRetriesUntilSuccessInOrder(t *testing.T) {
 
 func TestPersistDropsNonRetryable(t *testing.T) {
 	r := newReceiver(t)
-	r.status = func(n int) int {
+	r.setStatus(func(n int) int {
 		if n == 0 {
 			return 400
 		}
@@ -224,7 +263,7 @@ func TestPersistDropsNonRetryable(t *testing.T) {
 			return 409
 		}
 		return 200
-	}
+	})
 	p := newTestPersist(t, t.TempDir(), r.srv.URL)
 	p.start()
 	p.enqueue(series(0, 50))
@@ -277,7 +316,7 @@ func TestPersistWriterIsolation(t *testing.T) {
 func TestPersistCloseAndResume(t *testing.T) {
 	dir := t.TempDir()
 	r := newReceiver(t)
-	r.status = func(int) int { return 503 }
+	r.setStatus(func(int) int { return 503 })
 	p := newTestPersist(t, dir, r.srv.URL)
 	p.start()
 	p.enqueue(series(0, 137)) // last 7 stay in the batch buffer until close
@@ -287,7 +326,7 @@ func TestPersistCloseAndResume(t *testing.T) {
 		t.Fatal("nothing should have been accepted")
 	}
 
-	r.status = func(int) int { return 200 }
+	r.setStatus(func(int) int { return 200 })
 	p2 := newTestPersist(t, dir, r.srv.URL)
 	p2.start()
 	p2.enqueue(series(137, 150))
@@ -301,7 +340,7 @@ func TestPersistCloseAndResume(t *testing.T) {
 func TestPersistDirPermissionsAndNoSecrets(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "q")
 	r := newReceiver(t)
-	r.status = func(int) int { return 503 }
+	r.setStatus(func(int) int { return 503 })
 	u := strings.Replace(r.srv.URL, "http://", "http://alice:s3cr3t-pass@", 1)
 	m := map[string]Writer{}
 	w, err := newWriter(config.WriterOption{
@@ -311,6 +350,7 @@ func TestPersistDirPermissionsAndNoSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	isolateDial(t, &w)
 	m[u] = w
 	mem := 0
 	p, err := newPersistState(m, config.WriterPersist{
@@ -370,8 +410,8 @@ func TestPersistMetricsRegistered(t *testing.T) {
 	for _, mf := range mfs {
 		names[mf.GetName()] = true
 		for _, m := range mf.Metric {
-			if m.GetLabel()[0].GetValue() != writerLabel(r.srv.URL) {
-				t.Fatalf("bad writer label %v", m.GetLabel())
+			if labelValue(m.GetLabel(), "writer") != writerLabel(r.srv.URL) || labelValue(m.GetLabel(), "queue") != queueDirName(r.srv.URL) {
+				t.Fatalf("bad labels %v", m.GetLabel())
 			}
 		}
 	}
@@ -388,4 +428,164 @@ func TestPersistMetricsRegistered(t *testing.T) {
 		}
 	}
 	p.close()
+}
+
+func labelValue(labels []*dto.LabelPair, name string) string {
+	for _, l := range labels {
+		if l.GetName() == name {
+			return l.GetValue()
+		}
+	}
+	return ""
+}
+
+func captureLog(t *testing.T) *lockedBuffer {
+	t.Helper()
+	buf := &lockedBuffer{}
+	prev := log.Writer()
+	log.SetOutput(buf)
+	t.Cleanup(func() { log.SetOutput(prev) })
+	return buf
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+func TestDescribeSendErrRedacts(t *testing.T) {
+	raw := "http://alice:pw-secret-1@127.0.0.1:1/write?token=tok-secret-2&x=1"
+	opt := config.WriterOption{BasicAuthPass: "basic-secret-3", Headers: []string{"Authorization", "Bearer hdr-secret-4"}}
+	secrets := writerSecrets(raw, opt)
+	errs := []error{
+		&url.Error{Op: "Post", URL: raw, Err: errors.New("dial tcp 127.0.0.1:1: connect: connection refused")},
+		fmt.Errorf("wrapped: %w", &url.Error{Op: "Post", URL: raw, Err: errors.New("x")}),
+		errors.New("odd error mentioning " + raw + " and Bearer hdr-secret-4 and basic-secret-3"),
+		&statusError{code: 401, body: "echo Authorization: Bearer hdr-secret-4 token=tok-secret-2"},
+	}
+	for _, err := range errs {
+		msg := describeSendErr(err, secrets)
+		for _, sec := range []string{"pw-secret-1", "tok-secret-2", "basic-secret-3", "hdr-secret-4"} {
+			if strings.Contains(msg, sec) {
+				t.Errorf("%q leaks %s", msg, sec)
+			}
+		}
+	}
+	if got := describeSendErr(&statusError{code: 503, body: "x"}, secrets); got != "remote returned status code 503" {
+		t.Fatalf("got %q", got)
+	}
+	if got := describeSendErr(errs[0], secrets); !strings.Contains(got, "connection refused") {
+		t.Fatalf("cause lost: %q", got)
+	}
+}
+
+// Real send failures, both transport errors and error responses echoing the
+// request, must not put query credentials or auth headers into the log.
+func TestPersistSendLogsHaveNoSecrets(t *testing.T) {
+	logs := captureLog(t)
+	echo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		_, _ = io.ReadAll(req.Body)
+		w.WriteHeader(400)
+		fmt.Fprintf(w, "rejected %s auth=%s hdr=%s", req.URL.String(), req.Header.Get("Authorization"), req.Header.Get("X-Token"))
+	}))
+	defer echo.Close()
+	dead, _ := net.Listen("tcp", "127.0.0.1:0")
+	deadURL := "http://" + dead.Addr().String()
+	dead.Close()
+
+	m := map[string]Writer{}
+	for _, u := range []string{
+		echo.URL + "/write?token=tok-secret-2",
+		strings.Replace(deadURL, "http://", "http://alice:pw-secret-1@", 1) + "/write?token=tok-secret-2",
+	} {
+		w, err := newWriter(config.WriterOption{
+			Url: u, BasicAuthUser: "bob", BasicAuthPass: "basic-secret-3",
+			Headers: []string{"X-Token", "hdr-secret-4"}, DialTimeout: 500, Timeout: 500,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		isolateDial(t, &w)
+		m[u] = w
+	}
+	mem := 2
+	p, err := newPersistState(m, config.WriterPersist{
+		Enable: true, DataDir: t.TempDir(), MaxDiskUsageBytes: 1 << 20, MaxInmemoryBlocks: &mem,
+	}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range p.senders {
+		s.sleep = noSleep
+	}
+	p.start()
+	p.enqueue(series(0, 30))
+	waitFor(t, 5*time.Second, func() bool {
+		var dropped, failed int64
+		for _, s := range p.senders {
+			dropped += s.droppedBlocks.Load()
+			failed += s.failures.Load()
+		}
+		return dropped >= 3 && failed >= 6
+	})
+	p.close()
+	out := logs.String()
+	if !strings.Contains(out, "status code 400") || !strings.Contains(out, "connection refused") {
+		t.Fatalf("expected both failure kinds in log:\n%s", out)
+	}
+	for _, sec := range []string{"pw-secret-1", "tok-secret-2", "basic-secret-3", "hdr-secret-4", "YmFzaWMtc2VjcmV0LTM"} {
+		if strings.Contains(out, sec) {
+			t.Errorf("log leaks %s:\n%s", sec, out)
+		}
+	}
+}
+
+// Writers that differ only in query string or userinfo must get separate
+// metric series.
+func TestPersistMetricsDistinctForSameAddress(t *testing.T) {
+	logs := captureLog(t)
+	r := newReceiver(t)
+	u1 := r.srv.URL + "?tenant=a"
+	u2 := strings.Replace(r.srv.URL, "http://", "http://bob:x@", 1) + "?tenant=b"
+	p := newTestPersist(t, t.TempDir(), u1, u2)
+	reg := prometheus.NewRegistry()
+	p.registerMetrics(reg)
+	p.start()
+	defer p.close()
+	if strings.Contains(logs.String(), "register writer queue metric") {
+		t.Fatalf("registration failed:\n%s", logs.String())
+	}
+	mfs, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mf := range mfs {
+		if mf.GetName() != "categraf_writer_send_blocks_total" {
+			continue
+		}
+		queues := map[string]bool{}
+		for _, m := range mf.Metric {
+			if labelValue(m.GetLabel(), "writer") != writerLabel(r.srv.URL) {
+				t.Fatalf("writer label %v", m.GetLabel())
+			}
+			queues[labelValue(m.GetLabel(), "queue")] = true
+		}
+		if len(queues) != 2 || !queues[queueDirName(u1)] || !queues[queueDirName(u2)] {
+			t.Fatalf("queues %v", queues)
+		}
+		return
+	}
+	t.Fatal("metric not found")
 }

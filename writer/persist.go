@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -28,7 +29,7 @@ const (
 	retryMaxInterval = 30 * time.Second
 	failureLogEvery  = time.Minute
 	dropLogEvery     = 10 * time.Second
-	maxLoggedBody    = 256
+	maxLoggedErr     = 384
 )
 
 // persist is non-nil when writer_opt.persist.enable is true. It is set once in
@@ -61,7 +62,12 @@ type persistState struct {
 type persistSender struct {
 	w     Writer
 	q     *persistqueue.Queue
-	label string
+	label string // redacted writer address, metric label "writer"
+	queue string // queue directory name, metric label "queue"
+	name  string // label plus queue id, used in logs
+
+	// secrets are redacted from error messages before they are logged.
+	secrets []string
 
 	stop   chan struct{}
 	done   chan struct{}
@@ -94,6 +100,67 @@ func writerLabel(raw string) string {
 	u.Fragment = ""
 	u.RawFragment = ""
 	return u.String()
+}
+
+// writerSecrets lists configuration values that must never reach logs: the
+// full URL, its userinfo and query values, basic auth password and header
+// values. Longer values come first so overlapping ones are fully replaced.
+func writerSecrets(raw string, opt config.WriterOption) []string {
+	var out []string
+	add := func(v string) {
+		if v != "" {
+			out = append(out, v)
+		}
+	}
+	add(raw)
+	if u, err := url.Parse(raw); err == nil {
+		add(u.RawQuery)
+		for _, vs := range u.Query() {
+			for _, v := range vs {
+				add(v)
+				add(url.QueryEscape(v))
+			}
+		}
+		if u.User != nil {
+			add(u.User.String())
+			add(u.User.Username())
+			if pw, ok := u.User.Password(); ok {
+				add(pw)
+				add(url.QueryEscape(pw))
+			}
+		}
+		u.User = nil
+		add(u.String())
+	}
+	add(opt.BasicAuthPass)
+	for i := 1; i < len(opt.Headers); i += 2 {
+		add(opt.Headers[i])
+	}
+	sort.Slice(out, func(i, j int) bool { return len(out[i]) > len(out[j]) })
+	return out
+}
+
+// describeSendErr turns a send error into a log-safe message. Status errors
+// only report the code because response bodies are not under our control and
+// may echo request headers; transport errors drop the request URL, which may
+// carry query credentials, and any remaining configured secret is redacted.
+func describeSendErr(err error, secrets []string) string {
+	var se *statusError
+	if errors.As(err, &se) {
+		return fmt.Sprintf("remote returned status code %d", se.code)
+	}
+	msg := err.Error()
+	var ue *url.Error
+	if errors.As(err, &ue) && ue.Err != nil {
+		msg = ue.Op + " request failed: " + ue.Err.Error()
+	}
+	for _, v := range secrets {
+		msg = strings.ReplaceAll(msg, v, "<redacted>")
+	}
+	if len(msg) > maxLoggedErr {
+		msg = msg[:maxLoggedErr] + "..."
+	}
+	return msg
 }
 
 // queueDirName derives a stable directory name from the full writer URL. The
@@ -153,21 +220,25 @@ func newPersistState(writerMap map[string]Writer, cfg config.WriterPersist, batc
 		dirName := queueDirName(key)
 		used[dirName] = true
 		dir := filepath.Join(cfg.DataDir, dirName)
+		name := fmt.Sprintf("%s [queue %s]", label, dirName)
 		q, err := persistqueue.Open(persistqueue.Options{
 			Dir:               dir,
-			Name:              label,
+			Name:              name,
 			MaxDiskBytes:      limit,
 			MaxInmemoryBlocks: memBlocks,
 		})
 		if err != nil {
 			p.closeQueues()
-			return nil, fmt.Errorf("open writer queue for %s: %w", label, err)
+			return nil, fmt.Errorf("open writer queue for %s: %w", name, err)
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		s := &persistSender{
 			w:              w,
 			q:              q,
 			label:          label,
+			queue:          dirName,
+			name:           name,
+			secrets:        writerSecrets(key, w.Opts),
 			stop:           make(chan struct{}),
 			done:           make(chan struct{}),
 			ctx:            ctx,
@@ -178,7 +249,7 @@ func newPersistState(writerMap map[string]Writer, cfg config.WriterPersist, batc
 		p.senders = append(p.senders, s)
 		st := q.Stats()
 		log.Printf("I! writer queue %s: enabled, dir=%s max_disk_usage=%d bytes, pending on disk=%d bytes",
-			label, dir, limit, st.DiskPendingBytes)
+			name, dir, limit, st.DiskPendingBytes)
 	}
 	reportOrphanQueues(cfg.DataDir, used)
 	return p, nil
@@ -285,7 +356,7 @@ func (s *persistSender) push(block []byte) {
 	defer s.pushErrMu.Unlock()
 	if time.Since(s.lastPushErrLog) >= dropLogEvery {
 		s.lastPushErrLog = time.Now()
-		log.Printf("E! writer queue %s: drop block of %d bytes: %v", s.label, len(block), err)
+		log.Printf("E! writer queue %s: drop block of %d bytes: %v", s.name, len(block), err)
 	}
 }
 
@@ -309,14 +380,6 @@ func retryable(err error) bool {
 		return se.code == 408 || se.code == 429 || se.code >= 500
 	}
 	return true
-}
-
-func truncateErr(err error) string {
-	msg := err.Error()
-	if len(msg) > maxLoggedBody+128 {
-		msg = msg[:maxLoggedBody+128] + "..."
-	}
-	return msg
 }
 
 func (s *persistSender) send(data []byte) error {
@@ -347,7 +410,7 @@ func (s *persistSender) run() {
 				if streak > 0 {
 					st := s.q.Stats()
 					log.Printf("I! writer %s: recovered after %d failed attempts in %s, pending on disk %d bytes",
-						s.label, streak, time.Since(failingSince).Round(time.Second), st.DiskPendingBytes)
+						s.name, streak, time.Since(failingSince).Round(time.Second), st.DiskPendingBytes)
 					streak = 0
 				}
 				break
@@ -363,7 +426,7 @@ func (s *persistSender) run() {
 				if time.Since(lastDropLog) >= dropLogEvery {
 					lastDropLog = time.Now()
 					log.Printf("W! writer %s: dropped block of %d bytes, remote rejected it with a non-retryable error: %s (total dropped %d)",
-						s.label, len(it.Data), truncateErr(err), s.droppedBlocks.Load())
+						s.name, len(it.Data), describeSendErr(err, s.secrets), s.droppedBlocks.Load())
 				}
 				break
 			}
@@ -375,7 +438,7 @@ func (s *persistSender) run() {
 				lastFailLog = time.Now()
 				st := s.q.Stats()
 				log.Printf("W! writer %s: send failed (%d attempts so far), will retry in %s: %s; pending on disk %d bytes, in memory %d blocks",
-					s.label, streak, backoff, truncateErr(err), st.DiskPendingBytes, st.MemoryBlocks)
+					s.name, streak, backoff, describeSendErr(err, s.secrets), st.DiskPendingBytes, st.MemoryBlocks)
 			}
 			if !s.sleep(s.stop, backoff) {
 				return
@@ -443,9 +506,9 @@ func (p *persistState) closeQueues() {
 	for _, s := range p.senders {
 		st := s.q.Stats()
 		if err := s.q.Close(); err != nil {
-			log.Printf("W! writer queue %s: close: %v", s.label, err)
+			log.Printf("W! writer queue %s: close: %v", s.name, err)
 		}
-		log.Printf("I! writer queue %s: closed, pending on disk %d bytes", s.label, st.DiskPendingBytes+st.MemoryBytes)
+		log.Printf("I! writer queue %s: closed, pending on disk %d bytes", s.name, st.DiskPendingBytes+st.MemoryBytes)
 	}
 }
 
@@ -454,7 +517,9 @@ func (p *persistState) closeQueues() {
 func (p *persistState) registerMetrics(reg prometheus.Registerer) {
 	for _, s := range p.senders {
 		s := s
-		labels := prometheus.Labels{"writer": s.label}
+		// Writers that differ only in credentials or query string share the
+		// redacted address; the queue id keeps their series apart.
+		labels := prometheus.Labels{"writer": s.label, "queue": s.queue}
 		stat := func(f func(persistqueue.Stats) int64) func() float64 {
 			return func() float64 { return float64(f(s.q.Stats())) }
 		}
@@ -495,7 +560,7 @@ func (p *persistState) registerMetrics(reg prometheus.Registerer) {
 		}
 		for _, c := range collectors {
 			if err := reg.Register(c); err != nil {
-				log.Printf("W! register writer queue metric for %s: %v", s.label, err)
+				log.Printf("W! register writer queue metric for %s: %v", s.name, err)
 			}
 		}
 	}

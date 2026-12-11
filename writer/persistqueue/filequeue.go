@@ -289,6 +289,7 @@ func (fq *fileQueue) append(data []byte) (position, error) {
 		if err := fq.rollover(); err != nil {
 			return position{}, err
 		}
+		fq.skipDrained()
 	}
 
 	for fq.diskBytes+need > fq.maxBytes {
@@ -385,6 +386,14 @@ func (fq *fileQueue) peek() (data []byte, pos position, ok bool) {
 	}
 }
 
+// skipDrained removes leading chunks the reader has fully consumed, keeping
+// the writer chunk.
+func (fq *fileQueue) skipDrained() {
+	for len(fq.chunks) > 1 && fq.rOff >= fq.chunks[0].size {
+		fq.dropFirstChunk()
+	}
+}
+
 // skipCorrupted abandons the rest of the reader chunk. Blocks carry no sync
 // marker, so nothing after a bad header can be located reliably.
 func (fq *fileQueue) skipCorrupted(reason string) {
@@ -407,6 +416,10 @@ func (fq *fileQueue) skipCorrupted(reason string) {
 
 // ack consumes the block at pos if it is still the oldest one.
 func (fq *fileQueue) ack(pos position) {
+	// A block written after the reader drained its chunk lands in a later
+	// chunk; move past drained chunks first so its position can match.
+	// Positions in chunks dropped by the disk limit still never match.
+	fq.skipDrained()
 	if len(fq.chunks) == 0 || fq.chunks[0].seq != pos.seq || fq.rOff != pos.start {
 		return
 	}

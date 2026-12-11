@@ -3,11 +3,13 @@ package persistqueue
 import (
 	"bytes"
 	"fmt"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"testing"
+	"time"
 )
 
 func block(i int, size int) []byte {
@@ -476,6 +478,159 @@ func TestDrainedWriterChunkIsReclaimed(t *testing.T) {
 	_ = q.Push(block(300, 10))
 	if got := drain(t, q); !equalInts(got, []int{300}) {
 		t.Fatalf("got %v", got)
+	}
+	_ = q.Close()
+}
+
+// The reader has consumed a small writer chunk (not reclaimed, < 1MiB); the
+// in-flight memory block is then spilled into a new chunk by a rollover. Its
+// Ack must still consume it.
+func TestInflightAckAcrossRollover(t *testing.T) {
+	q := openQ(t, t.TempDir(), 512<<10, 1, 0) // default chunk size: 64KiB
+	_ = q.Push(block(0, 40<<10))
+	_ = q.Push(block(1, 40<<10)) // spills block 0
+	it, ok := q.TryPeek()
+	if !ok || blockID(t, it.Data) != 0 {
+		t.Fatal("bad head")
+	}
+	q.Ack(it) // chunk 1 fully read but kept
+	it, ok = q.TryPeek()
+	if !ok || blockID(t, it.Data) != 1 {
+		t.Fatal("expected in-flight memory block 1")
+	}
+	_ = q.Push(block(2, 40<<10)) // spills block 1 into a new chunk
+	q.Ack(it)
+	if got := drain(t, q); !equalInts(got, []int{2}) {
+		t.Fatalf("got %v, want [2]", got)
+	}
+	_ = q.Close()
+}
+
+// TestRandomInterleavings drives push, peek, in-flight spill, rollover,
+// eviction, ack and close/reopen in random order and checks that delivered
+// blocks are strictly increasing (no duplicates, no reordering) and, without
+// eviction, complete.
+func TestRandomInterleavings(t *testing.T) {
+	for seed := int64(1); seed <= 25; seed++ {
+		for _, evict := range []bool{false, true} {
+			t.Run(fmt.Sprintf("seed%d_evict%v", seed, evict), func(t *testing.T) {
+				rng := rand.New(rand.NewSource(seed))
+				dir := t.TempDir()
+				limit := int64(64 << 20)
+				if evict {
+					limit = 256 << 10
+				}
+				mem := rng.Intn(4)
+				chunk := []int64{0, 16 << 10, 48 << 10}[rng.Intn(3)]
+				open := func() *Queue { return openQ(t, dir, limit, mem, chunk) }
+				q := open()
+				next, last := 0, -1
+				var delivered []int
+				deliver := func(it Item) {
+					id := blockID(t, it.Data)
+					if id <= last {
+						t.Fatalf("delivered %d after %d (history %v)", id, last, tail(delivered))
+					}
+					last = id
+					delivered = append(delivered, id)
+				}
+				var inflight *Item
+				for step := 0; step < 2000; step++ {
+					// Push and consume at similar rates so the queue keeps
+					// draining to empty, which exercises in-flight memory blocks.
+					switch op := rng.Intn(10); {
+					case op < 2:
+						_ = q.Push(block(next, 1000+rng.Intn(30000)))
+						next++
+					case op < 5:
+						if inflight == nil {
+							if it, ok := q.TryPeek(); ok {
+								inflight = &it
+							}
+						}
+					case op < 9:
+						if inflight != nil {
+							// Only count it if Ack consumed it, i.e. the head moved on.
+							q.Ack(*inflight)
+							if it, ok := q.TryPeek(); !ok || blockID(t, it.Data) != blockID(t, inflight.Data) {
+								deliver(*inflight)
+							} else if !evict {
+								t.Fatalf("ack of %d did not consume it", blockID(t, it.Data))
+							}
+							inflight = nil
+						}
+					default:
+						if rng.Intn(20) == 0 {
+							_ = q.Close()
+							q = open()
+							inflight = nil
+						}
+					}
+				}
+				for {
+					it, ok := q.TryPeek()
+					if !ok {
+						break
+					}
+					q.Ack(it)
+					deliver(it)
+				}
+				_ = q.Close()
+				if !evict && !equalInts(delivered, seq(0, next)) {
+					t.Fatalf("incomplete: delivered %d of %d", len(delivered), next)
+				}
+				if evict && next > 0 && last != next-1 {
+					t.Fatalf("newest block %d not delivered (last %d)", next-1, last)
+				}
+			})
+		}
+	}
+}
+
+func tail(s []int) []int {
+	if len(s) > 10 {
+		return s[len(s)-10:]
+	}
+	return s
+}
+
+// TestConcurrentPushAndSend runs a producer against a consumer using the
+// blocking Peek, with spills and rollovers, and checks order and completeness.
+func TestConcurrentPushAndSend(t *testing.T) {
+	q := openQ(t, t.TempDir(), 64<<20, 3, 32<<10)
+	const n = 5000
+	stop := make(chan struct{})
+	got := make([]int, 0, n)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for len(got) < n {
+			it, ok := q.Peek(stop)
+			if !ok {
+				return
+			}
+			if len(got) > 0 && blockID(t, it.Data) <= got[len(got)-1] {
+				t.Errorf("out of order: %d after %d", blockID(t, it.Data), got[len(got)-1])
+				return
+			}
+			got = append(got, blockID(t, it.Data))
+			if len(got)%7 == 0 {
+				time.Sleep(50 * time.Microsecond) // let the producer spill the in-flight block
+			}
+			q.Ack(it)
+		}
+	}()
+	for i := 0; i < n; i++ {
+		_ = q.Push(block(i, 500+i%3000))
+	}
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		close(stop)
+		<-done
+	}
+	if !equalInts(got, seq(0, n)) {
+		t.Fatalf("delivered %d of %d", len(got), n)
 	}
 	_ = q.Close()
 }
