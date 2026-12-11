@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/prometheus/prompb"
 
 	"flashcat.cloud/categraf/config"
@@ -51,12 +52,26 @@ func InitWriters() error {
 		queue:     types.NewSafeListLimited[*prompb.TimeSeries](config.Config.WriterOpt.ChanSize),
 	}
 
+	if pc := config.Config.WriterOpt.Persist; pc.Enable {
+		p, err := newPersistState(writerMap, pc, config.Config.WriterOpt.Batch)
+		if err != nil {
+			return err
+		}
+		p.registerMetrics(prometheus.DefaultRegisterer)
+		persist = p
+		p.start()
+	}
+
 	go writers.LoopRead()
 	return nil
 }
 
 func (ws *Writers) LoopRead() {
 	for {
+		if persist != nil && persist.loopStop.Load() {
+			close(persist.loopDone)
+			return
+		}
 		series := ws.queue.PopBackN(config.Config.WriterOpt.Batch)
 		if len(series) == 0 {
 			time.Sleep(time.Millisecond * 100)
@@ -120,12 +135,21 @@ func QueueMetrics() *Snapshot {
 }
 
 // WriteTimeSeries normalizes labels in place and writes prompb.TimeSeries to all writers.
+// With writer_opt.persist enabled it takes ownership of timeSeries and only
+// enqueues them; otherwise it blocks until every writer has answered.
 func WriteTimeSeries(timeSeries []prompb.TimeSeries) {
 	if len(timeSeries) == 0 {
 		return
 	}
 
 	normalizeTimeSeriesLabels(timeSeries)
+
+	if persist != nil {
+		// Only buffer here: each writer's queue sends on its own goroutine, so
+		// callers such as the remote write API never wait for the network.
+		persist.enqueue(timeSeries)
+		return
+	}
 
 	now := time.Now()
 	wg := sync.WaitGroup{}

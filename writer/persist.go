@@ -1,0 +1,511 @@
+package writer
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/golang/snappy"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/prometheus/prompb"
+
+	"flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/writer/persistqueue"
+)
+
+const (
+	retryMinInterval = time.Second
+	retryMaxInterval = 30 * time.Second
+	failureLogEvery  = time.Minute
+	dropLogEvery     = 10 * time.Second
+	maxLoggedBody    = 256
+)
+
+// persist is non-nil when writer_opt.persist.enable is true. It is set once in
+// InitWriters before any producer starts and never changes afterwards.
+var persist *persistState
+
+// persistState batches time series into snappy encoded remote write blocks and
+// hands every block to the queue of each writer.
+type persistState struct {
+	batch    int
+	interval time.Duration
+
+	mu      sync.Mutex
+	pending []prompb.TimeSeries
+	closed  bool
+
+	senders []*persistSender
+
+	stopFlush chan struct{}
+	flushDone chan struct{}
+
+	loopStop atomic.Bool
+	loopDone chan struct{}
+
+	droppedAfterClose atomic.Int64
+	encodeErrors      atomic.Int64
+}
+
+// persistSender drains one writer's queue in FIFO order.
+type persistSender struct {
+	w     Writer
+	q     *persistqueue.Queue
+	label string
+
+	stop   chan struct{}
+	done   chan struct{}
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	requestTimeout time.Duration
+	sleep          func(stop <-chan struct{}, d time.Duration) bool
+
+	sentBlocks    atomic.Int64
+	failures      atomic.Int64
+	retries       atomic.Int64
+	droppedBlocks atomic.Int64
+
+	lastPushErrLog time.Time
+	pushErrMu      sync.Mutex
+}
+
+// writerLabel returns the writer address without credentials, query string or
+// fragment, for logs, metric labels and metainfo.
+func writerLabel(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		sum := sha256.Sum256([]byte(raw))
+		return "writer-" + hex.EncodeToString(sum[:4])
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.ForceQuery = false
+	u.Fragment = ""
+	u.RawFragment = ""
+	return u.String()
+}
+
+// queueDirName derives a stable directory name from the full writer URL. The
+// URL may carry credentials, so only its hash is used.
+func queueDirName(raw string) string {
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:8])
+}
+
+func requestTimeoutFor(opt config.WriterOption) time.Duration {
+	d := time.Duration(opt.DialTimeout+opt.Timeout) * time.Millisecond
+	if d <= 0 {
+		d = 50 * time.Second
+	}
+	return d + 10*time.Second
+}
+
+func newPersistState(writerMap map[string]Writer, cfg config.WriterPersist, batch int) (*persistState, error) {
+	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
+		return nil, fmt.Errorf("create writer queue dir %s: %w", cfg.DataDir, err)
+	}
+	memBlocks := config.DefaultPersistMaxInmemoryBlocks
+	if cfg.MaxInmemoryBlocks != nil {
+		memBlocks = *cfg.MaxInmemoryBlocks
+	}
+	interval := time.Duration(cfg.FlushInterval)
+	if interval <= 0 {
+		interval = config.DefaultPersistFlushInterval
+	}
+
+	keys := make([]string, 0, len(writerMap))
+	for k := range writerMap {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	p := &persistState{
+		batch:     batch,
+		interval:  interval,
+		stopFlush: make(chan struct{}),
+		flushDone: make(chan struct{}),
+		loopDone:  make(chan struct{}),
+	}
+	used := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		w := writerMap[key]
+		label := writerLabel(key)
+		limit := cfg.MaxDiskUsageBytes
+		if w.Opts.PersistMaxDiskUsage != "" {
+			n, err := config.ParseByteSize(w.Opts.PersistMaxDiskUsage)
+			if err != nil {
+				p.closeQueues()
+				return nil, fmt.Errorf("writer %s persist_max_disk_usage: %w", label, err)
+			}
+			limit = n
+		}
+		dirName := queueDirName(key)
+		used[dirName] = true
+		dir := filepath.Join(cfg.DataDir, dirName)
+		q, err := persistqueue.Open(persistqueue.Options{
+			Dir:               dir,
+			Name:              label,
+			MaxDiskBytes:      limit,
+			MaxInmemoryBlocks: memBlocks,
+		})
+		if err != nil {
+			p.closeQueues()
+			return nil, fmt.Errorf("open writer queue for %s: %w", label, err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		s := &persistSender{
+			w:              w,
+			q:              q,
+			label:          label,
+			stop:           make(chan struct{}),
+			done:           make(chan struct{}),
+			ctx:            ctx,
+			cancel:         cancel,
+			requestTimeout: requestTimeoutFor(w.Opts),
+			sleep:          sleepOrStop,
+		}
+		p.senders = append(p.senders, s)
+		st := q.Stats()
+		log.Printf("I! writer queue %s: enabled, dir=%s max_disk_usage=%d bytes, pending on disk=%d bytes",
+			label, dir, limit, st.DiskPendingBytes)
+	}
+	reportOrphanQueues(cfg.DataDir, used)
+	return p, nil
+}
+
+// reportOrphanQueues warns about queue directories that belong to writers no
+// longer configured; their data is kept but never sent.
+func reportOrphanQueues(dataDir string, used map[string]bool) {
+	entries, err := os.ReadDir(dataDir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() || used[e.Name()] {
+			continue
+		}
+		dir := filepath.Join(dataDir, e.Name())
+		if name, ok := persistqueue.ReadMetainfoWriter(dir); ok {
+			log.Printf("W! writer queue dir %s belongs to writer %s which is not configured any more; its data will not be sent, remove the directory if it is not needed", dir, name)
+		}
+	}
+}
+
+func (p *persistState) start() {
+	for _, s := range p.senders {
+		go s.run()
+	}
+	go p.flushLoop()
+}
+
+func (p *persistState) flushLoop() {
+	defer close(p.flushDone)
+	t := time.NewTicker(p.interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-p.stopFlush:
+			return
+		case <-t.C:
+			p.mu.Lock()
+			p.flushAllLocked()
+			p.mu.Unlock()
+		}
+	}
+}
+
+// enqueue takes ownership of ts; labels must already be normalized.
+func (p *persistState) enqueue(ts []prompb.TimeSeries) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		n := p.droppedAfterClose.Add(int64(len(ts)))
+		if n == int64(len(ts)) {
+			log.Printf("W! writer queues are closed, dropping %d series", len(ts))
+		}
+		return
+	}
+	p.pending = append(p.pending, ts...)
+	for len(p.pending) >= p.batch {
+		p.flushLocked(p.batch)
+	}
+}
+
+func (p *persistState) flushAllLocked() {
+	for len(p.pending) > 0 {
+		p.flushLocked(p.batch)
+	}
+}
+
+// flushLocked packs the first n pending series into one block.
+func (p *persistState) flushLocked(n int) {
+	if n > len(p.pending) {
+		n = len(p.pending)
+	}
+	if n == 0 {
+		return
+	}
+	req := prompb.WriteRequest{Timeseries: p.pending[:n]}
+	data, err := req.Marshal()
+	if err != nil {
+		p.encodeErrors.Add(1)
+		log.Printf("E! marshal %d series for writer queues failed: %v", n, err)
+	} else {
+		block := snappy.Encode(nil, data)
+		for _, s := range p.senders {
+			s.push(block)
+		}
+	}
+
+	rest := copy(p.pending, p.pending[n:])
+	clear(p.pending[rest:])
+	p.pending = p.pending[:rest]
+	if rest == 0 && cap(p.pending) > 4*p.batch {
+		p.pending = nil
+	}
+}
+
+func (s *persistSender) push(block []byte) {
+	err := s.q.Push(block)
+	if err == nil {
+		return
+	}
+	s.pushErrMu.Lock()
+	defer s.pushErrMu.Unlock()
+	if time.Since(s.lastPushErrLog) >= dropLogEvery {
+		s.lastPushErrLog = time.Now()
+		log.Printf("E! writer queue %s: drop block of %d bytes: %v", s.label, len(block), err)
+	}
+}
+
+func sleepOrStop(stop <-chan struct{}, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-stop:
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+// retryable reports whether a failed request should be retried. Network
+// errors, 408, 429 and 5xx are retried; other 4xx mean the remote will never
+// accept the block, so it is dropped to unblock the queue.
+func retryable(err error) bool {
+	var se *statusError
+	if errors.As(err, &se) {
+		return se.code == 408 || se.code == 429 || se.code >= 500
+	}
+	return true
+}
+
+func truncateErr(err error) string {
+	msg := err.Error()
+	if len(msg) > maxLoggedBody+128 {
+		msg = msg[:maxLoggedBody+128] + "..."
+	}
+	return msg
+}
+
+func (s *persistSender) send(data []byte) error {
+	ctx, cancel := context.WithTimeout(s.ctx, s.requestTimeout)
+	defer cancel()
+	return s.w.postCtx(ctx, data, false)
+}
+
+func (s *persistSender) run() {
+	defer close(s.done)
+	var (
+		failingSince time.Time
+		streak       int64
+		lastFailLog  time.Time
+		lastDropLog  time.Time
+	)
+	for {
+		it, ok := s.q.Peek(s.stop)
+		if !ok {
+			return
+		}
+		backoff := retryMinInterval
+		for {
+			err := s.send(it.Data)
+			if err == nil {
+				s.q.Ack(it)
+				s.sentBlocks.Add(1)
+				if streak > 0 {
+					st := s.q.Stats()
+					log.Printf("I! writer %s: recovered after %d failed attempts in %s, pending on disk %d bytes",
+						s.label, streak, time.Since(failingSince).Round(time.Second), st.DiskPendingBytes)
+					streak = 0
+				}
+				break
+			}
+			if s.ctx.Err() != nil {
+				// shutting down; the block stays in the queue
+				return
+			}
+			s.failures.Add(1)
+			if !retryable(err) {
+				s.q.Ack(it)
+				s.droppedBlocks.Add(1)
+				if time.Since(lastDropLog) >= dropLogEvery {
+					lastDropLog = time.Now()
+					log.Printf("W! writer %s: dropped block of %d bytes, remote rejected it with a non-retryable error: %s (total dropped %d)",
+						s.label, len(it.Data), truncateErr(err), s.droppedBlocks.Load())
+				}
+				break
+			}
+			if streak == 0 {
+				failingSince = time.Now()
+			}
+			streak++
+			if streak == 1 || time.Since(lastFailLog) >= failureLogEvery {
+				lastFailLog = time.Now()
+				st := s.q.Stats()
+				log.Printf("W! writer %s: send failed (%d attempts so far), will retry in %s: %s; pending on disk %d bytes, in memory %d blocks",
+					s.label, streak, backoff, truncateErr(err), st.DiskPendingBytes, st.MemoryBlocks)
+			}
+			if !s.sleep(s.stop, backoff) {
+				return
+			}
+			s.retries.Add(1)
+			backoff *= 2
+			if backoff > retryMaxInterval {
+				backoff = retryMaxInterval
+			}
+		}
+	}
+}
+
+// stopLoopRead stops the shared-queue reader, used only when persistence is
+// enabled so that Close can drain the shared queue itself.
+func (p *persistState) stopLoopRead() {
+	if writers == nil {
+		return
+	}
+	p.loopStop.Store(true)
+	select {
+	case <-p.loopDone:
+	case <-time.After(5 * time.Second):
+		log.Println("W! timed out waiting for the writer queue reader to stop")
+	}
+}
+
+func (p *persistState) close() {
+	p.stopLoopRead()
+
+	if writers != nil {
+		for {
+			series := writers.queue.PopBackN(p.batch)
+			if len(series) == 0 {
+				break
+			}
+			items := make([]prompb.TimeSeries, len(series))
+			for i := range series {
+				items[i] = *series[i]
+			}
+			normalizeTimeSeriesLabels(items)
+			p.enqueue(items)
+		}
+	}
+
+	p.mu.Lock()
+	p.flushAllLocked()
+	p.closed = true
+	p.mu.Unlock()
+
+	close(p.stopFlush)
+	<-p.flushDone
+
+	for _, s := range p.senders {
+		close(s.stop)
+		s.cancel()
+	}
+	for _, s := range p.senders {
+		<-s.done
+	}
+	p.closeQueues()
+}
+
+func (p *persistState) closeQueues() {
+	for _, s := range p.senders {
+		st := s.q.Stats()
+		if err := s.q.Close(); err != nil {
+			log.Printf("W! writer queue %s: close: %v", s.label, err)
+		}
+		log.Printf("I! writer queue %s: closed, pending on disk %d bytes", s.label, st.DiskPendingBytes+st.MemoryBytes)
+	}
+}
+
+// registerMetrics exposes per-writer queue metrics through the default
+// registry, which the self_metrics input gathers.
+func (p *persistState) registerMetrics(reg prometheus.Registerer) {
+	for _, s := range p.senders {
+		s := s
+		labels := prometheus.Labels{"writer": s.label}
+		stat := func(f func(persistqueue.Stats) int64) func() float64 {
+			return func() float64 { return float64(f(s.q.Stats())) }
+		}
+		collectors := []prometheus.Collector{
+			prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+				Name: "categraf_writer_queue_disk_pending_bytes", Help: "Bytes waiting on disk to be sent to the writer.", ConstLabels: labels,
+			}, stat(func(st persistqueue.Stats) int64 { return st.DiskPendingBytes })),
+			prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+				Name: "categraf_writer_queue_disk_usage_bytes", Help: "Bytes of queue chunk files on disk.", ConstLabels: labels,
+			}, stat(func(st persistqueue.Stats) int64 { return st.DiskBytes })),
+			prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+				Name: "categraf_writer_queue_memory_pending_blocks", Help: "Blocks waiting in memory to be sent to the writer.", ConstLabels: labels,
+			}, stat(func(st persistqueue.Stats) int64 { return st.MemoryBlocks })),
+			prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+				Name: "categraf_writer_queue_memory_pending_bytes", Help: "Bytes waiting in memory to be sent to the writer.", ConstLabels: labels,
+			}, stat(func(st persistqueue.Stats) int64 { return st.MemoryBytes })),
+			prometheus.NewCounterFunc(prometheus.CounterOpts{
+				Name: "categraf_writer_queue_disk_dropped_bytes_total", Help: "Unsent bytes dropped because the disk usage limit was reached.", ConstLabels: labels,
+			}, stat(func(st persistqueue.Stats) int64 { return st.DiskDroppedBytes })),
+			prometheus.NewCounterFunc(prometheus.CounterOpts{
+				Name: "categraf_writer_queue_corrupted_bytes_total", Help: "Bytes skipped because queue files were truncated or corrupted.", ConstLabels: labels,
+			}, stat(func(st persistqueue.Stats) int64 { return st.CorruptedBytes })),
+			prometheus.NewCounterFunc(prometheus.CounterOpts{
+				Name: "categraf_writer_queue_push_dropped_blocks_total", Help: "Blocks dropped before reaching the queue because of disk write errors or shutdown.", ConstLabels: labels,
+			}, stat(func(st persistqueue.Stats) int64 { return st.PushDroppedBlocks })),
+			prometheus.NewCounterFunc(prometheus.CounterOpts{
+				Name: "categraf_writer_send_blocks_total", Help: "Blocks sent to the writer successfully.", ConstLabels: labels,
+			}, func() float64 { return float64(s.sentBlocks.Load()) }),
+			prometheus.NewCounterFunc(prometheus.CounterOpts{
+				Name: "categraf_writer_send_failures_total", Help: "Failed send attempts.", ConstLabels: labels,
+			}, func() float64 { return float64(s.failures.Load()) }),
+			prometheus.NewCounterFunc(prometheus.CounterOpts{
+				Name: "categraf_writer_send_retries_total", Help: "Send attempts retried after a retryable failure.", ConstLabels: labels,
+			}, func() float64 { return float64(s.retries.Load()) }),
+			prometheus.NewCounterFunc(prometheus.CounterOpts{
+				Name: "categraf_writer_send_dropped_blocks_total", Help: "Blocks dropped because the writer rejected them with a non-retryable status code.", ConstLabels: labels,
+			}, func() float64 { return float64(s.droppedBlocks.Load()) }),
+		}
+		for _, c := range collectors {
+			if err := reg.Register(c); err != nil {
+				log.Printf("W! register writer queue metric for %s: %v", s.label, err)
+			}
+		}
+	}
+}
+
+// Close flushes buffered series and in-memory blocks of the writer queues to
+// disk. It is a no-op when persistence is disabled.
+func Close() {
+	if persist == nil {
+		return
+	}
+	persist.close()
+}

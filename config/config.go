@@ -9,11 +9,13 @@ import (
 	"os/exec"
 	"path"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
 	"flashcat.cloud/categraf/pkg/netx"
 
+	"github.com/alecthomas/units"
 	jsoniter "github.com/json-iterator/go"
 	"github.com/toolkits/pkg/file"
 
@@ -51,8 +53,81 @@ type Log struct {
 }
 
 type WriterOpt struct {
-	Batch    int `toml:"batch"`
-	ChanSize int `toml:"chan_size"`
+	Batch    int           `toml:"batch"`
+	ChanSize int           `toml:"chan_size"`
+	Persist  WriterPersist `toml:"persist"`
+}
+
+const (
+	DefaultPersistDataDir           = "./data/writer-queue"
+	DefaultPersistMaxDiskPerWriter  = "5GiB"
+	DefaultPersistMaxInmemoryBlocks = 100
+	DefaultPersistFlushInterval     = time.Second
+)
+
+// WriterPersist configures the on-disk queue of metric writers. When Enable
+// is false, writers behave exactly as before and nothing is written to disk.
+type WriterPersist struct {
+	Enable bool `toml:"enable"`
+	// DataDir holds one sub directory per writer.
+	DataDir string `toml:"data_dir"`
+	// MaxDiskUsagePerWriter limits the queue size of each writer, e.g. "5GiB".
+	// The oldest data is dropped when the limit is reached.
+	MaxDiskUsagePerWriter string `toml:"max_disk_usage_per_writer"`
+	// MaxInmemoryBlocks is the number of newest blocks (each up to
+	// writer_opt.batch series) kept in memory before spilling to disk.
+	MaxInmemoryBlocks *int `toml:"max_inmemory_blocks"`
+	// FlushInterval is the longest time series wait before being packed into
+	// a block when fewer than writer_opt.batch series arrive.
+	FlushInterval Duration `toml:"flush_interval"`
+
+	MaxDiskUsageBytes int64 `toml:"-" json:"-"`
+}
+
+// ParseByteSize parses sizes such as "5GiB", "100MiB" or "1048576".
+func ParseByteSize(s string) (int64, error) {
+	s = strings.TrimSpace(s)
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+		if n <= 0 {
+			return 0, fmt.Errorf("size must be positive: %q", s)
+		}
+		return n, nil
+	}
+	b, err := units.ParseBase2Bytes(s)
+	if err != nil {
+		return 0, fmt.Errorf("invalid size %q: %w", s, err)
+	}
+	if b <= 0 {
+		return 0, fmt.Errorf("size must be positive: %q", s)
+	}
+	return int64(b), nil
+}
+
+func (p *WriterPersist) normalize() error {
+	if !p.Enable {
+		return nil
+	}
+	if strings.TrimSpace(p.DataDir) == "" {
+		p.DataDir = DefaultPersistDataDir
+	}
+	if strings.TrimSpace(p.MaxDiskUsagePerWriter) == "" {
+		p.MaxDiskUsagePerWriter = DefaultPersistMaxDiskPerWriter
+	}
+	n, err := ParseByteSize(p.MaxDiskUsagePerWriter)
+	if err != nil {
+		return fmt.Errorf("writer_opt.persist.max_disk_usage_per_writer: %w", err)
+	}
+	p.MaxDiskUsageBytes = n
+	if p.MaxInmemoryBlocks == nil {
+		v := DefaultPersistMaxInmemoryBlocks
+		p.MaxInmemoryBlocks = &v
+	} else if *p.MaxInmemoryBlocks < 0 {
+		return fmt.Errorf("writer_opt.persist.max_inmemory_blocks must not be negative")
+	}
+	if p.FlushInterval <= 0 {
+		p.FlushInterval = Duration(DefaultPersistFlushInterval)
+	}
+	return nil
 }
 
 type WriterOption struct {
@@ -64,6 +139,10 @@ type WriterOption struct {
 	Timeout             int64 `toml:"timeout"`
 	DialTimeout         int64 `toml:"dial_timeout"`
 	MaxIdleConnsPerHost int   `toml:"max_idle_conns_per_host"`
+
+	// PersistMaxDiskUsage overrides writer_opt.persist.max_disk_usage_per_writer
+	// for this writer.
+	PersistMaxDiskUsage string `toml:"persist_max_disk_usage"`
 
 	tls.ClientConfig
 }
@@ -167,6 +246,10 @@ func InitConfig(configDir string, debugLevel int, debugMode, testMode bool, inte
 
 	if Config.WriterOpt.Batch <= 0 {
 		Config.WriterOpt.Batch = 1000
+	}
+
+	if err := Config.WriterOpt.Persist.normalize(); err != nil {
+		return err
 	}
 
 	Config.Global.Hostname = strings.TrimSpace(Config.Global.Hostname)
