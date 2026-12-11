@@ -141,6 +141,13 @@ func isolateDial(t *testing.T, w *Writer) {
 		}).DialContext,
 		ResponseHeaderTimeout: time.Duration(w.Opts.Timeout) * time.Millisecond,
 	}
+	if w.Opts.UseTLS {
+		tc, err := w.Opts.TLSConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr.TLSClientConfig = tc
+	}
 	cli, err := api.NewClient(api.Config{Address: w.Opts.Url, RoundTripper: tr})
 	if err != nil {
 		t.Fatal(err)
@@ -254,7 +261,7 @@ func TestWriterLabelRedacts(t *testing.T) {
 	if got != "https://n9e.example.com:8443/prometheus/v1/write" {
 		t.Fatalf("got %q", got)
 	}
-	if strings.Contains(queueDirName("https://user:secret@h/", config.WriterOption{BasicAuthPass: "secret"}), "secret") {
+	if strings.Contains(queueDirName("https://user:secret@h/", config.WriterOption{BasicAuthPass: "secret"}, ""), "secret") {
 		t.Fatal("dir name leaks credentials")
 	}
 	if writerLabel("::bad") == "" {
@@ -441,7 +448,7 @@ func TestPersistMetricsRegistered(t *testing.T) {
 	for _, mf := range mfs {
 		names[mf.GetName()] = true
 		for _, m := range mf.Metric {
-			if labelValue(m.GetLabel(), "writer") != writerLabel(r.srv.URL) || labelValue(m.GetLabel(), "queue") != queueDirName(r.srv.URL, config.WriterOption{}) {
+			if labelValue(m.GetLabel(), "writer") != writerLabel(r.srv.URL) || labelValue(m.GetLabel(), "queue") != queueDirName(r.srv.URL, config.WriterOption{}, "") {
 				t.Fatalf("bad labels %v", m.GetLabel())
 			}
 		}
@@ -614,7 +621,7 @@ func TestPersistMetricsDistinctForSameAddress(t *testing.T) {
 			}
 			queues[labelValue(m.GetLabel(), "queue")] = true
 		}
-		if len(queues) != 2 || !queues[queueDirName(u1, config.WriterOption{})] || !queues[queueDirName(u2, config.WriterOption{})] {
+		if len(queues) != 2 || !queues[queueDirName(u1, config.WriterOption{}, "")] || !queues[queueDirName(u2, config.WriterOption{}, "")] {
 			t.Fatalf("queues %v", queues)
 		}
 		return
@@ -625,10 +632,10 @@ func TestPersistMetricsDistinctForSameAddress(t *testing.T) {
 func TestQueueDirIdentity(t *testing.T) {
 	const u = "https://n9e.example.com/prometheus/v1/write"
 	sum := sha256.Sum256([]byte(u))
-	if got := queueDirName(u, config.WriterOption{}); got != hex.EncodeToString(sum[:8]) {
+	if got := queueDirName(u, config.WriterOption{}, ""); got != hex.EncodeToString(sum[:8]) {
 		t.Fatalf("a writer with only a url must keep the url hash, got %s", got)
 	}
-	base := queueDirName(u, config.WriterOption{Headers: []string{"X-Scope-OrgID", "a"}})
+	base := queueDirName(u, config.WriterOption{Headers: []string{"X-Scope-OrgID", "a"}}, "")
 	differ := []config.WriterOption{
 		{Headers: []string{"X-Scope-OrgID", "b"}},
 		{Headers: []string{"X-Scope-OrgID", "a", "X-Extra", "1"}},
@@ -637,25 +644,25 @@ func TestQueueDirIdentity(t *testing.T) {
 		{},
 	}
 	for _, o := range differ {
-		if queueDirName(u, o) == base {
+		if queueDirName(u, o, "") == base {
 			t.Errorf("%+v should get its own queue dir", o)
 		}
 	}
-	if queueDirName(u, config.WriterOption{BasicAuthUser: "ab", BasicAuthPass: "c"}) ==
-		queueDirName(u, config.WriterOption{BasicAuthUser: "a", BasicAuthPass: "bc"}) {
+	if queueDirName(u, config.WriterOption{BasicAuthUser: "ab", BasicAuthPass: "c"}, "") ==
+		queueDirName(u, config.WriterOption{BasicAuthUser: "a", BasicAuthPass: "bc"}, "") {
 		t.Error("basic auth fields must not be ambiguous")
 	}
 	// Header order and name case do not change where data is routed.
-	same := queueDirName(u, config.WriterOption{Headers: []string{"x-extra", "1", "x-scope-orgid", "a"}})
-	if same != queueDirName(u, config.WriterOption{Headers: []string{"X-Scope-OrgID", "a", "X-Extra", "1"}}) {
+	same := queueDirName(u, config.WriterOption{Headers: []string{"x-extra", "1", "x-scope-orgid", "a"}}, "")
+	if same != queueDirName(u, config.WriterOption{Headers: []string{"X-Scope-OrgID", "a", "X-Extra", "1"}}, "") {
 		t.Error("header order or case changed the queue dir")
 	}
 
-	if d, err := queueDir(u, config.WriterOption{PersistQueueID: "tenant-a_1.q", Headers: []string{"X-Scope-OrgID", "b"}}); err != nil || d != "tenant-a_1.q" {
+	if d, err := queueDir(u, config.WriterOption{PersistQueueID: "tenant-a_1.q", Headers: []string{"X-Scope-OrgID", "b"}}, ""); err != nil || d != "tenant-a_1.q" {
 		t.Fatalf("explicit id: %q %v", d, err)
 	}
 	for _, bad := range []string{".", "..", "a/b", "../x", "a b", strings.Repeat("x", 65)} {
-		if _, err := queueDir(u, config.WriterOption{PersistQueueID: bad}); err == nil {
+		if _, err := queueDir(u, config.WriterOption{PersistQueueID: bad}, ""); err == nil {
 			t.Errorf("persist_queue_id %q should be rejected", bad)
 		}
 	}
@@ -681,7 +688,7 @@ func TestPersistTenantChangeIsolatesBacklog(t *testing.T) {
 	p.enqueue(series(0, 50))
 	waitFor(t, 2*time.Second, func() bool { return p.senders[0].failures.Load() > 2 })
 	p.close()
-	dirA := queueDirName(optA.Url, optA)
+	dirA := queueDirName(optA.Url, optA, "")
 
 	r.setStatus(func(int) int { return 200 })
 	optB := config.WriterOption{Url: r.srv.URL, Headers: []string{"X-Scope-OrgID", "tenant-b"}}
@@ -733,7 +740,7 @@ func TestPersistSkippedInTestMode(t *testing.T) {
 	p.enqueue(series(0, 30))
 	waitFor(t, 2*time.Second, func() bool { return p.senders[0].failures.Load() > 0 })
 	p.close()
-	qdir := filepath.Join(dataDir, queueDirName(r.srv.URL, config.WriterOption{}))
+	qdir := filepath.Join(dataDir, queueDirName(r.srv.URL, config.WriterOption{}, ""))
 	backlog := persistqueue.ChunkBytes(qdir)
 	if backlog == 0 {
 		t.Fatal("no backlog to protect")

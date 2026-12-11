@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -174,18 +175,27 @@ func describeSendErr(err error, secrets []string) string {
 }
 
 // queueDirName derives a stable directory name from everything that decides
-// where the data lands: the full URL, basic auth and every header (a tenant
-// is often chosen by a header such as X-Scope-OrgID or by the credentials).
-// Changing any of them moves the writer to a new directory, so a backlog is
-// never sent to a different tenant; the old directory is reported as an
-// orphan. Only a hash is used because the inputs may carry credentials.
+// where the data lands: the full URL, basic auth, every header and the TLS
+// client identity (a tenant is often chosen by a header such as
+// X-Scope-OrgID, by the credentials or by the client certificate). Changing
+// any of them moves the writer to a new directory, so a backlog is never sent
+// to a different tenant; the old directory is reported as an orphan. Only a
+// hash is used because the inputs may carry credentials.
 //
 // A writer with only a URL keeps the directory name of the URL hash.
-func queueDirName(raw string, opt config.WriterOption) string {
+func queueDirName(raw string, opt config.WriterOption, tlsID string) string {
+	// Field encoding: "\x00tag" then "\x00<len>:<value>" per value, so
+	// directories created by earlier releases keep their names.
 	h := sha256.New()
-	h.Write([]byte(raw))
+	_, _ = h.Write([]byte(raw)) // hash.Hash.Write never fails
+	field := func(tag string, vals ...string) {
+		_, _ = h.Write([]byte("\x00" + tag))
+		for _, v := range vals {
+			_, _ = h.Write([]byte("\x00" + strconv.Itoa(len(v)) + ":" + v))
+		}
+	}
 	if opt.BasicAuthUser != "" || opt.BasicAuthPass != "" {
-		fmt.Fprintf(h, "\x00basic_auth\x00%d:%s\x00%d:%s", len(opt.BasicAuthUser), opt.BasicAuthUser, len(opt.BasicAuthPass), opt.BasicAuthPass)
+		field("basic_auth", opt.BasicAuthUser, opt.BasicAuthPass)
 	}
 	type header struct{ k, v string }
 	var hs []header
@@ -194,7 +204,10 @@ func queueDirName(raw string, opt config.WriterOption) string {
 	}
 	sort.SliceStable(hs, func(i, j int) bool { return hs[i].k < hs[j].k })
 	for _, x := range hs {
-		fmt.Fprintf(h, "\x00header\x00%d:%s\x00%d:%s", len(x.k), x.k, len(x.v), x.v)
+		field("header", x.k, x.v)
+	}
+	if tlsID != "" {
+		field("tls", tlsID)
 	}
 	sum := h.Sum(nil)
 	return hex.EncodeToString(sum[:8])
@@ -204,10 +217,10 @@ var queueIDPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 
 // queueDir returns the queue directory name of a writer: persist_queue_id if
 // set, otherwise the hash from queueDirName.
-func queueDir(raw string, opt config.WriterOption) (string, error) {
+func queueDir(raw string, opt config.WriterOption, tlsID string) (string, error) {
 	id := opt.PersistQueueID
 	if id == "" {
-		return queueDirName(raw, opt), nil
+		return queueDirName(raw, opt, tlsID), nil
 	}
 	if !queueIDPattern.MatchString(id) || id == "." || id == ".." {
 		return "", fmt.Errorf("persist_queue_id %q must be 1-64 characters of letters, digits, '.', '_' or '-'", id)
@@ -253,7 +266,7 @@ func newPersistState(writerMap map[string]Writer, cfg config.WriterPersist, batc
 	owner := make(map[string]string, len(keys))
 	for _, key := range keys {
 		label := writerLabel(key)
-		d, err := queueDir(key, writerMap[key].Opts)
+		d, err := queueDir(key, writerMap[key].Opts, writerMap[key].tlsIdentity)
 		if err != nil {
 			return nil, fmt.Errorf("writer %s: %w", label, err)
 		}
@@ -341,7 +354,7 @@ func reportOrphanQueues(dataDir string, used map[string]bool) {
 			continue
 		}
 		log.Printf("W! writer queue dir %s (%d bytes of chunks) was written by %s and no configured writer uses it now, "+
-			"because the writer was removed or its url, basic auth or headers changed. Its data will not be sent. "+
+			"because the writer was removed or its url, basic auth, headers or TLS client certificate changed. Its data will not be sent. "+
 			"To send it with a writer, add persist_queue_id = %q to that writer only if the data belongs to the writer's current tenant; "+
 			"otherwise remove the directory",
 			dir, size, name, e.Name())

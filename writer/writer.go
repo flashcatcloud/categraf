@@ -3,10 +3,15 @@ package writer
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +27,12 @@ import (
 type Writer struct {
 	Opts   config.WriterOption
 	Client api.Client
+
+	// tlsIdentity describes the client identity presented over TLS (client
+	// certificate subject, issuer and SANs, and the SNI server name). It is
+	// part of the queue identity because a receiver may pick the tenant
+	// from the client certificate.
+	tlsIdentity string
 }
 
 // newWriter creates a new Writer from config.WriterOption
@@ -42,6 +53,10 @@ func newWriter(opt config.WriterOption) (Writer, error) {
 		}
 		tr.TLSClientConfig = tlsConfig
 	}
+	tlsID, err := tlsIdentity(tr.TLSClientConfig)
+	if err != nil {
+		return Writer{}, err
+	}
 	cli, err := api.NewClient(api.Config{
 		Address:      opt.Url,
 		RoundTripper: tr,
@@ -52,9 +67,64 @@ func newWriter(opt config.WriterOption) (Writer, error) {
 	}
 
 	return Writer{
-		Opts:   opt,
-		Client: cli,
+		Opts:        opt,
+		Client:      cli,
+		tlsIdentity: tlsID,
 	}, nil
+}
+
+// tlsIdentity returns a stable description of who the writer is over TLS. It
+// uses the subject, issuer and SANs of the client certificate rather than its
+// bytes, so renewing a certificate for the same identity keeps the queue,
+// while a certificate for another identity moves it.
+//
+// Every value is written as "tag" plus a length prefix, and each SAN type has
+// its own tag, so a DNS name and an IP address with the same text, or values
+// containing separators, never encode the same way.
+func tlsIdentity(c *tls.Config) (string, error) {
+	if c == nil {
+		return "", nil
+	}
+	var b strings.Builder
+	put := func(tag, v string) {
+		b.WriteString(tag)
+		b.WriteByte(' ')
+		b.WriteString(strconv.Itoa(len(v)))
+		b.WriteByte(':')
+		b.WriteString(v)
+		b.WriteByte(';')
+	}
+	putAll := func(tag string, vs []string) {
+		vs = append([]string(nil), vs...)
+		sort.Strings(vs)
+		for _, v := range vs {
+			put(tag, v)
+		}
+	}
+	if c.ServerName != "" {
+		put("sni", c.ServerName)
+	}
+	if len(c.Certificates) > 0 && len(c.Certificates[0].Certificate) > 0 {
+		leaf, err := x509.ParseCertificate(c.Certificates[0].Certificate[0])
+		if err != nil {
+			return "", fmt.Errorf("parse client certificate: %w", err)
+		}
+		put("subject", hex.EncodeToString(leaf.RawSubject))
+		put("issuer", hex.EncodeToString(leaf.RawIssuer))
+		putAll("san-dns", leaf.DNSNames)
+		putAll("san-email", leaf.EmailAddresses)
+		ips := make([]string, 0, len(leaf.IPAddresses))
+		for _, ip := range leaf.IPAddresses {
+			ips = append(ips, hex.EncodeToString(ip.To16()))
+		}
+		putAll("san-ip", ips)
+		uris := make([]string, 0, len(leaf.URIs))
+		for _, u := range leaf.URIs {
+			uris = append(uris, u.String())
+		}
+		putAll("san-uri", uris)
+	}
+	return b.String(), nil
 }
 
 func (w Writer) Write(items []prompb.TimeSeries) {
@@ -111,7 +181,9 @@ func (w Writer) postCtx(ctx context.Context, req []byte, verbose bool) error {
 
 	for i := 0; i < len(w.Opts.Headers); i += 2 {
 		httpReq.Header.Add(w.Opts.Headers[i], w.Opts.Headers[i+1])
-		if w.Opts.Headers[i] == "Host" {
+		// net/http ignores a "Host" entry in Header, so match the name the
+		// same way the queue identity does.
+		if strings.EqualFold(strings.TrimSpace(w.Opts.Headers[i]), "Host") {
 			httpReq.Host = w.Opts.Headers[i+1]
 		}
 	}
