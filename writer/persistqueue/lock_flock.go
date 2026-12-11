@@ -10,6 +10,10 @@ import (
 
 // lockDir takes an exclusive, non-blocking flock so two processes never share
 // one queue directory.
+// LockSupported reports whether a queue directory is locked against a second
+// process.
+const LockSupported = true
+
 func lockDir(path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {

@@ -7,6 +7,10 @@ import (
 	"os"
 )
 
+// LockSupported reports whether a queue directory is locked against a second
+// process.
+const LockSupported = false
+
 // lockDir only keeps the lock file open on platforms without flock; running
 // two processes on the same queue directory is not detected there.
 func lockDir(path string) (*os.File, error) {

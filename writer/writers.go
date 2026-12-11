@@ -36,15 +36,22 @@ type (
 
 var writers *Writers
 
+// newWriterFunc builds a writer; tests replace it.
+var newWriterFunc = newWriter
+
 func InitWriters() error {
 	writerMap := map[string]Writer{}
+	// list keeps every writer; writerMap keeps the last one per URL, which
+	// is what the synchronous path has always used.
+	var list []Writer
 	opts := config.Config.Writers
 	for _, opt := range opts {
-		writer, err := newWriter(opt)
+		writer, err := newWriterFunc(opt)
 		if err != nil {
 			return err
 		}
 		writerMap[opt.Url] = writer
+		list = append(list, writer)
 	}
 
 	writers = &Writers{
@@ -52,7 +59,7 @@ func InitWriters() error {
 		queue:     types.NewSafeListLimited[*prompb.TimeSeries](config.Config.WriterOpt.ChanSize),
 	}
 
-	p, err := setupPersist(writerMap)
+	p, err := setupPersist(list)
 	if err != nil {
 		return err
 	}
@@ -69,7 +76,7 @@ func InitWriters() error {
 // setupPersist opens the writer queues when writer_opt.persist is enabled.
 // Test mode (--test) only prints metrics, so it must not open, lock or replay
 // the queues of a running instance.
-func setupPersist(writerMap map[string]Writer) (*persistState, error) {
+func setupPersist(list []Writer) (*persistState, error) {
 	pc := config.Config.WriterOpt.Persist
 	if !pc.Enable {
 		return nil, nil
@@ -78,7 +85,7 @@ func setupPersist(writerMap map[string]Writer) (*persistState, error) {
 		log.Println("I! test mode: writer_opt.persist is ignored, the writer queues are not opened")
 		return nil, nil
 	}
-	return newPersistState(writerMap, pc, config.Config.WriterOpt.Batch)
+	return newPersistState(list, pc, config.Config.WriterOpt.Batch)
 }
 
 func (ws *Writers) LoopRead() {

@@ -64,6 +64,8 @@ type persistState struct {
 	intake       sync.RWMutex
 	intakeClosed bool
 
+	closeOnce sync.Once
+
 	droppedAfterClose atomic.Int64
 	lastCloseDropLog  atomic.Int64
 	encodeErrors      atomic.Int64
@@ -236,7 +238,10 @@ func requestTimeoutFor(opt config.WriterOption) time.Duration {
 	return d + 10*time.Second
 }
 
-func newPersistState(writerMap map[string]Writer, cfg config.WriterPersist, batch int) (*persistState, error) {
+// newPersistState opens one queue per writer. list holds every configured
+// writer in config order, including writers that share a URL (e.g. one per
+// tenant header), which the URL-keyed writer map would collapse.
+func newPersistState(list []Writer, cfg config.WriterPersist, batch int) (*persistState, error) {
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create writer queue dir %s: %w", cfg.DataDir, err)
 	}
@@ -249,12 +254,6 @@ func newPersistState(writerMap map[string]Writer, cfg config.WriterPersist, batc
 		interval = config.DefaultPersistFlushInterval
 	}
 
-	keys := make([]string, 0, len(writerMap))
-	for k := range writerMap {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-
 	p := &persistState{
 		batch:     batch,
 		interval:  interval,
@@ -262,24 +261,36 @@ func newPersistState(writerMap map[string]Writer, cfg config.WriterPersist, batc
 		flushDone: make(chan struct{}),
 		loopDone:  make(chan struct{}),
 	}
-	dirNames := make(map[string]string, len(keys))
-	owner := make(map[string]string, len(keys))
-	for _, key := range keys {
-		label := writerLabel(key)
-		d, err := queueDir(key, writerMap[key].Opts, writerMap[key].tlsIdentity)
+	type entry struct {
+		w   Writer
+		dir string
+	}
+	var entries []entry
+	owner := make(map[string]Writer, len(list))
+	for _, w := range list {
+		label := writerLabel(w.Opts.Url)
+		d, err := queueDir(w.Opts.Url, w.Opts, w.tlsIdentity)
 		if err != nil {
 			return nil, fmt.Errorf("writer %s: %w", label, err)
 		}
 		if other, dup := owner[d]; dup {
-			return nil, fmt.Errorf("writers %s and %s use the same queue dir %s, set a distinct persist_queue_id", other, label, d)
+			if other.Opts.PersistQueueID == "" && w.Opts.PersistQueueID == "" {
+				// Same url, basic auth, headers and TLS identity: the same
+				// destination configured twice. Send once, as without
+				// persistence.
+				log.Printf("W! writer %s is configured more than once with the same url, basic auth, headers and TLS identity; using one queue (dir %s)", label, d)
+				continue
+			}
+			return nil, fmt.Errorf("writers %s and %s use the same queue dir %s, set a distinct persist_queue_id", writerLabel(other.Opts.Url), label, d)
 		}
-		owner[d] = label
-		dirNames[key] = d
+		owner[d] = w
+		entries = append(entries, entry{w: w, dir: d})
 	}
 
-	used := make(map[string]bool, len(keys))
-	for _, key := range keys {
-		w := writerMap[key]
+	used := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		w := e.w
+		key := w.Opts.Url
 		label := writerLabel(key)
 		limit := cfg.MaxDiskUsageBytes
 		if w.Opts.PersistMaxDiskUsage != "" {
@@ -290,7 +301,7 @@ func newPersistState(writerMap map[string]Writer, cfg config.WriterPersist, batc
 			}
 			limit = n
 		}
-		dirName := dirNames[key]
+		dirName := e.dir
 		used[dirName] = true
 		dir := filepath.Join(cfg.DataDir, dirName)
 		name := fmt.Sprintf("%s [queue %s]", label, dirName)
@@ -572,6 +583,10 @@ func (p *persistState) stopLoopRead() {
 }
 
 func (p *persistState) close() {
+	p.closeOnce.Do(p.doClose)
+}
+
+func (p *persistState) doClose() {
 	p.intake.Lock()
 	p.intakeClosed = true
 	p.intake.Unlock()

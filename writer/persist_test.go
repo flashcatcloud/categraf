@@ -186,7 +186,7 @@ func newTestPersistOpts(t *testing.T, dataDir string, opts ...config.WriterOptio
 
 func tryTestPersist(t *testing.T, dataDir string, opts ...config.WriterOption) (*persistState, error) {
 	t.Helper()
-	m := map[string]Writer{}
+	var m []Writer
 	for _, o := range opts {
 		o.DialTimeout, o.Timeout, o.MaxIdleConnsPerHost = 500, 500, 2
 		w, err := newWriter(o)
@@ -194,7 +194,7 @@ func tryTestPersist(t *testing.T, dataDir string, opts ...config.WriterOption) (
 			t.Fatal(err)
 		}
 		isolateDial(t, &w)
-		m[o.Url] = w
+		m = append(m, w)
 	}
 	mem := 4
 	p, err := newPersistState(m, config.WriterPersist{
@@ -380,7 +380,7 @@ func TestPersistDirPermissionsAndNoSecrets(t *testing.T) {
 	r := newReceiver(t)
 	r.setStatus(func(int) int { return 503 })
 	u := strings.Replace(r.srv.URL, "http://", "http://alice:s3cr3t-pass@", 1)
-	m := map[string]Writer{}
+	var m []Writer
 	w, err := newWriter(config.WriterOption{
 		Url: u, BasicAuthUser: "bob", BasicAuthPass: "basic-pass-xyz",
 		Headers: []string{"Authorization-Token", "header-secret-123"}, DialTimeout: 500, Timeout: 500,
@@ -389,7 +389,7 @@ func TestPersistDirPermissionsAndNoSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	isolateDial(t, &w)
-	m[u] = w
+	m = append(m, w)
 	mem := 0
 	p, err := newPersistState(m, config.WriterPersist{
 		Enable: true, DataDir: dir, MaxDiskUsageBytes: 1 << 20, MaxInmemoryBlocks: &mem,
@@ -544,7 +544,7 @@ func TestPersistSendLogsHaveNoSecrets(t *testing.T) {
 	deadURL := "http://" + dead.Addr().String()
 	dead.Close()
 
-	m := map[string]Writer{}
+	var m []Writer
 	for _, u := range []string{
 		echo.URL + "/write?token=tok-secret-2",
 		strings.Replace(deadURL, "http://", "http://alice:pw-secret-1@", 1) + "/write?token=tok-secret-2",
@@ -557,7 +557,7 @@ func TestPersistSendLogsHaveNoSecrets(t *testing.T) {
 			t.Fatal(err)
 		}
 		isolateDial(t, &w)
-		m[u] = w
+		m = append(m, w)
 	}
 	mem := 2
 	p, err := newPersistState(m, config.WriterPersist{
@@ -767,7 +767,7 @@ func TestPersistSkippedInTestMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := r.reqs.Load()
-	got, err := setupPersist(map[string]Writer{r.srv.URL: w})
+	got, err := setupPersist([]Writer{w})
 	if err != nil || got != nil {
 		t.Fatalf("test mode opened the queues: %v %v", got, err)
 	}
@@ -779,9 +779,13 @@ func TestPersistSkippedInTestMode(t *testing.T) {
 		t.Fatal("test mode changed the backlog")
 	}
 
-	// Outside test mode the same setup reports the held lock.
+	// Outside test mode the same setup reports the held lock, on platforms
+	// that lock the queue directory.
+	if !persistqueue.LockSupported {
+		return
+	}
 	config.Config.TestMode = false
-	if _, err := setupPersist(map[string]Writer{r.srv.URL: w}); err == nil {
+	if _, err := setupPersist([]Writer{w}); err == nil {
 		t.Fatal("expected the lock held by the running instance to be reported")
 	}
 }
@@ -789,7 +793,7 @@ func TestPersistSkippedInTestMode(t *testing.T) {
 // Packing must be linear in the number of series even when one call carries
 // many batches.
 func TestPersistEnqueueLargeInputIsLinear(t *testing.T) {
-	p, err := newPersistState(map[string]Writer{}, config.WriterPersist{
+	p, err := newPersistState(nil, config.WriterPersist{
 		Enable: true, DataDir: t.TempDir(), MaxDiskUsageBytes: 1 << 20,
 	}, 1)
 	if err != nil {
@@ -807,7 +811,7 @@ func TestPersistEnqueueLargeInputIsLinear(t *testing.T) {
 }
 
 func BenchmarkPersistEnqueue(b *testing.B) {
-	p, err := newPersistState(map[string]Writer{}, config.WriterPersist{
+	p, err := newPersistState(nil, config.WriterPersist{
 		Enable: true, DataDir: b.TempDir(), MaxDiskUsageBytes: 1 << 20,
 	}, 1000)
 	if err != nil {

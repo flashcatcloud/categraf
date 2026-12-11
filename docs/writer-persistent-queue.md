@@ -108,9 +108,19 @@ writer 可达时，数据只经过内存，不写磁盘。只有内存中的块�
 - writer 的完整 URL，包括其中的账号、密码和查询参数
 - `basic_auth_user` 和 `basic_auth_pass`
 - 全部 `headers`
-- TLS 客户端身份：实际加载的客户端证书（`tls_cert`）的主题、签发者和 SAN，以及 `tls_server_name`
+- TLS 客户端身份：实际加载的客户端证书（`tls_cert`）的主题、签发者、签发密钥和 SAN，以及 `tls_server_name`
 
-header 名不区分大小写和顺序，发送时 `Host`、`host` 等写法也都会设置请求的目标主机，与目录计算一致。客户端证书按文件内容计算，同一路径下替换成另一个身份的证书，同样会切换目录。SAN 按类型（DNS、email、IP、URI）分别计入，文本相同但类型不同的 SAN 视为不同身份。为同一身份续期（主题、签发者和各类 SAN 不变，只换密钥和序列号）不会切换目录，同一类 SAN 的排列顺序也不影响目录。只配置了 URL 的 writer，以及上一版本中按 URL、basic auth 和 headers 计算的目录，目录名保持不变。
+header 名不区分大小写和顺序，发送时 `Host`、`host` 等写法也都会设置请求的目标主机，与目录计算一致。客户端证书按文件内容计算，同一路径下替换成另一个身份的证书，同样会切换目录。SAN 按类型（DNS、email、IP、URI）分别计入，文本相同但类型不同的 SAN 视为不同身份。同一类 SAN 的排列顺序不影响目录。
+
+签发者名称相同的两个独立 CA 也会得到不同的目录。categraf 按以下顺序确定签发密钥：
+
+1. 证书文件中附带的签发 CA 证书的公钥
+2. 自签名证书自身的公钥
+3. 证书的 Authority Key Identifier
+
+同一 CA 为同一身份续期时不会切换目录，续期指主题和各类 SAN 不变，只换密钥和序列号。三者都没有时，categraf 无法可靠判断签发者，每张新证书都使用新目录。续期后的旧积压按孤儿目录处理，可用 `persist_queue_id` 收养。
+
+只配置了 URL 的 writer，以及按 URL、basic auth 和 headers 计算的目录，目录名与之前的版本相同。
 
 很多接收端按 header（例如 `X-Scope-OrgID`）、认证信息或客户端证书区分租户。上述任一配置变化后，writer 使用新的子目录，旧目录中的积压不会发往新的租户或地址。轮换 token 或密码同样会切换目录。
 
@@ -121,15 +131,17 @@ header 名不区分大小写和顺序，发送时 `Host`、`host` 等写法也�
 
 设置了 `persist_queue_id` 后，目录名固定，修改 URL、认证信息、header 或客户端证书都不会切换目录，积压会发往修改后的目标。只在确认积压应该发往新目标时这样做。URL 变化时，categraf 启动日志会提示该目录上次由哪个 writer 使用。
 
+多个 `[[writers]]` 可以使用相同的 URL，例如每个租户一个 writer、用 `X-Scope-OrgID` 区分。开启落盘时，每个 writer 有自己的目录和发送协程。URL、basic auth、headers 和 TLS 身份完全相同的 writer 视为同一个目标，只保留一个队列并打印 `W!` 日志。两个 writer 显式设置了相同的 `persist_queue_id` 时，categraf 启动失败。
+
 ## 运维注意事项
 
-- 每个子目录由一个进程独占，第二个使用同一目录的 categraf 进程会启动失败。Windows 上不做该检查。
+- 每个子目录由一个进程独占，第二个使用同一目录的 categraf 进程会启动失败。Windows 等不支持 `flock` 的平台不做该检查。
 - 落盘目录权限为 `0700`，文件权限为 `0600`，属主为 categraf 运行用户。数据文件包含指标标签的明文，不做静态加密，能以运行用户或 root 登录主机的人可以读取。数据文件和 `metainfo.json` 不包含 `basic_auth_pass`、`headers` 等凭据，日志和自监控标签中的 writer 地址会去掉账号、密码和查询参数。发送失败的日志只记录状态码或去掉请求地址的网络错误，不打印远端响应体，并把配置中的 URL、查询参数值、密码和 header 值替换为 `<redacted>`。
 - 关闭落盘后，已有的落盘目录不会被删除，也不会被读取。
 
 ## 自监控指标
 
-开启落盘后，`self_metrics` 输入会采集以下指标。标签 `writer` 为去掉凭据和查询参数后的 writer 地址；标签 `queue` 为该 writer 的落盘子目录名，用于区分地址相同、只有凭据、header 或查询参数不同的 writer。日志中的 writer 也带同样的 `[queue <子目录名>]` 后缀。
+开启落盘后，`self_metrics` 输入会采集以下指标。标签 `writer` 为去掉凭据和查询参数后的 writer 地址；标签 `queue` 为该 writer 的落盘子目录名，用于区分地址相同、只有凭据、header、TLS 身份或查询参数不同的 writer。日志中的 writer 也带同样的 `[queue <子目录名>]` 后缀。
 
 | 指标 | 类型 | 含义 |
 | --- | --- | --- |

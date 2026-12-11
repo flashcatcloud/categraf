@@ -480,8 +480,10 @@ func TestPermissionsAndLock(t *testing.T) {
 	q := openQ(t, dir, 10<<20, 0, 0)
 	_ = q.Push(block(1, 10))
 
-	if _, err := Open(Options{Dir: dir, Name: "x", MaxDiskBytes: 1 << 20}); err == nil {
-		t.Fatal("second open of the same dir must fail")
+	if LockSupported {
+		if _, err := Open(Options{Dir: dir, Name: "x", MaxDiskBytes: 1 << 20}); err == nil {
+			t.Fatal("second open of the same dir must fail")
+		}
 	}
 
 	st, _ := os.Stat(dir)
