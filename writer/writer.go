@@ -3,6 +3,7 @@ package writer
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
@@ -73,10 +74,40 @@ func newWriter(opt config.WriterOption) (Writer, error) {
 	}, nil
 }
 
+// issuerKeyID identifies the key that signed the client certificate, because
+// two independent CAs may share a name. In order of preference: the public
+// key of the issuer certificate when the cert file carries the chain, the
+// certificate's own key when it is self-signed, its Authority Key Identifier.
+// Without any of them the certificate itself is used, so a new certificate
+// gets a new queue instead of possibly reusing another CA's backlog.
+func issuerKeyID(cert tls.Certificate, leaf *x509.Certificate) string {
+	for _, der := range cert.Certificate[1:] {
+		ca, err := x509.ParseCertificate(der)
+		if err != nil {
+			continue
+		}
+		if leaf.CheckSignatureFrom(ca) == nil {
+			sum := sha256.Sum256(ca.RawSubjectPublicKeyInfo)
+			return "spki:" + hex.EncodeToString(sum[:])
+		}
+	}
+	if bytes.Equal(leaf.RawIssuer, leaf.RawSubject) &&
+		leaf.CheckSignature(leaf.SignatureAlgorithm, leaf.RawTBSCertificate, leaf.Signature) == nil {
+		sum := sha256.Sum256(leaf.RawSubjectPublicKeyInfo)
+		return "spki:" + hex.EncodeToString(sum[:])
+	}
+	if len(leaf.AuthorityKeyId) > 0 {
+		return "aki:" + hex.EncodeToString(leaf.AuthorityKeyId)
+	}
+	sum := sha256.Sum256(leaf.Raw)
+	return "cert:" + hex.EncodeToString(sum[:])
+}
+
 // tlsIdentity returns a stable description of who the writer is over TLS. It
-// uses the subject, issuer and SANs of the client certificate rather than its
-// bytes, so renewing a certificate for the same identity keeps the queue,
-// while a certificate for another identity moves it.
+// uses the subject, issuer, issuer key (see issuerKeyID) and SANs of the
+// client certificate rather than its bytes, so renewing a certificate for the
+// same identity from the same CA keeps the queue, while a certificate for
+// another identity or from another CA moves it.
 //
 // Every value is written as "tag" plus a length prefix, and each SAN type has
 // its own tag, so a DNS name and an IP address with the same text, or values
@@ -111,6 +142,7 @@ func tlsIdentity(c *tls.Config) (string, error) {
 		}
 		put("subject", hex.EncodeToString(leaf.RawSubject))
 		put("issuer", hex.EncodeToString(leaf.RawIssuer))
+		put("issuer-key", issuerKeyID(c.Certificates[0], leaf))
 		putAll("san-dns", leaf.DNSNames)
 		putAll("san-email", leaf.EmailAddresses)
 		ips := make([]string, 0, len(leaf.IPAddresses))

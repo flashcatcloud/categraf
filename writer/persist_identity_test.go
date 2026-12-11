@@ -1,6 +1,7 @@
 package writer
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -35,6 +36,9 @@ import (
 type testCA struct {
 	cert *x509.Certificate
 	key  *ecdsa.PrivateKey
+
+	noAKI bool // issue certificates without Authority Key Identifier
+	chain bool // append the CA certificate to the cert file
 }
 
 var serial int64
@@ -82,12 +86,25 @@ func (ca *testCA) issueWith(t *testing.T, cn, certPath, keyPath string, sans fun
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 	}
 	sans(tmpl)
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, &key.PublicKey, ca.key)
+	parent := ca.cert
+	if ca.noAKI {
+		cp := *ca.cert
+		cp.SubjectKeyId = nil
+		parent = &cp
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, parent, &key.PublicKey, ca.key)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if leaf, _ := x509.ParseCertificate(der); ca.noAKI != (len(leaf.AuthorityKeyId) == 0) {
+		t.Fatalf("unexpected AuthorityKeyId %x", leaf.AuthorityKeyId)
+	}
 	kb, _ := x509.MarshalECPrivateKey(key)
-	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	if ca.chain {
+		certPEM = append(certPEM, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.cert.Raw})...)
+	}
+	if err := os.WriteFile(certPath, certPEM, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), 0o600); err != nil {
@@ -183,6 +200,66 @@ func TestTLSIdentitySANTypesAndBoundaries(t *testing.T) {
 	ca.issueWith(t, "same-cn", crt, key, func(c *x509.Certificate) { c.DNSNames = []string{"b", "a"} })
 	if ba := tlsIDOf(t, crt, key, ""); ab != ba {
 		t.Error("SAN order changed the identity")
+	}
+}
+
+// Two independent CAs with the same name sign certificates with the same
+// subject and SANs. The receiver tells them apart by the verified issuer, so
+// they must not share a queue; renewals from one CA still do.
+func TestTLSIdentitySameNameCAs(t *testing.T) {
+	dir := t.TempDir()
+	crt, key := filepath.Join(dir, "c.pem"), filepath.Join(dir, "k.pem")
+	for _, mode := range []struct {
+		name         string
+		noAKI, chain bool
+		renewKeeps   bool
+	}{
+		{name: "authority key id", renewKeeps: true},
+		{name: "chain in cert file", noAKI: true, chain: true, renewKeeps: true},
+		// Nothing identifies the issuer key: every certificate gets its own
+		// queue rather than risking another CA's backlog.
+		{name: "no issuer key information", noAKI: true, renewKeeps: false},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			a, b := newTestCA(t), newTestCA(t) // both named "test-ca"
+			if !bytes.Equal(a.cert.RawSubject, b.cert.RawSubject) {
+				t.Fatal("CAs should share a name")
+			}
+			for _, ca := range []*testCA{a, b} {
+				ca.noAKI, ca.chain = mode.noAKI, mode.chain
+			}
+			const u = "https://127.0.0.1:1/write"
+			dirOf := func(ca *testCA) string {
+				ca.issue(t, "tenant", crt, key)
+				return queueDirName(u, config.WriterOption{}, tlsIDOf(t, crt, key, ""))
+			}
+			fromA := dirOf(a)
+			if fromB := dirOf(b); fromA == fromB {
+				t.Fatal("certificates from two same-name CAs share a queue")
+			}
+			if renewed := dirOf(a); (renewed == fromA) != mode.renewKeeps {
+				t.Fatalf("renewal from the same CA keeps the queue: %v, want %v", renewed == fromA, mode.renewKeeps)
+			}
+		})
+	}
+}
+
+// A self-signed client certificate is identified by its own key.
+func TestTLSIdentitySelfSigned(t *testing.T) {
+	dir := t.TempDir()
+	crt, key := filepath.Join(dir, "c.pem"), filepath.Join(dir, "k.pem")
+	ca := newTestCA(t)
+	if err := os.WriteFile(crt, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.cert.Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	kb, _ := x509.MarshalECPrivateKey(ca.key)
+	if err := os.WriteFile(key, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	id := tlsIDOf(t, crt, key, "")
+	sum := sha256.Sum256(ca.cert.RawSubjectPublicKeyInfo)
+	if !strings.Contains(id, "spki:"+hex.EncodeToString(sum[:])) {
+		t.Fatalf("self-signed certificate not identified by its key: %q", id)
 	}
 }
 
