@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"io"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -105,6 +107,7 @@ type fileQueue struct {
 	droppedBytes   int64
 	droppedChunks  int64
 	corruptedBytes int64
+	readErrors     int64
 }
 
 func chunkSizeFor(maxBytes int64) int64 {
@@ -272,10 +275,6 @@ func (fq *fileQueue) pendingBytes() int64 {
 	return fq.diskBytes - fq.rOff
 }
 
-func (fq *fileQueue) empty() bool {
-	return len(fq.chunks) == 1 && fq.rOff >= fq.chunks[0].size
-}
-
 // append writes one block. When the disk usage limit would be exceeded, the
 // oldest chunks are deleted first, so disk usage never exceeds maxBytes.
 func (fq *fileQueue) append(data []byte) (position, error) {
@@ -333,12 +332,17 @@ func (fq *fileQueue) append(data []byte) (position, error) {
 
 // peek returns the oldest unread block without consuming it. ok is false when
 // the queue is empty.
-func (fq *fileQueue) peek() (data []byte, pos position, ok bool) {
+// peek returns the oldest block on disk. Only damage that is certain to be
+// permanent skips data: a missing chunk file, a block running past the end of
+// the file, an invalid length or a checksum mismatch. Any other open or read
+// error (permissions, EIO, too many open files) returns err and keeps the
+// read position, so the caller can retry later without losing the chunk.
+func (fq *fileQueue) peek() (data []byte, pos position, ok bool, err error) {
 	for {
 		c := fq.chunks[0]
 		if fq.rOff >= c.size {
 			if len(fq.chunks) == 1 {
-				return nil, position{}, false
+				return nil, position{}, false, nil
 			}
 			fq.dropFirstChunk()
 			continue
@@ -351,8 +355,11 @@ func (fq *fileQueue) peek() (data []byte, pos position, ok bool) {
 			}
 			f, err := os.Open(filepath.Join(fq.dir, chunkName(c.seq)))
 			if err != nil {
-				fq.skipCorrupted(fmt.Sprintf("open chunk: %v", err))
-				continue
+				if errors.Is(err, fs.ErrNotExist) {
+					fq.skipCorrupted(fmt.Sprintf("open chunk: %v", err))
+					continue
+				}
+				return nil, position{}, false, fq.readFailed(fmt.Errorf("open chunk %s: %w", chunkName(c.seq), err))
 			}
 			fq.rf, fq.rfSeq = f, c.seq
 		}
@@ -364,8 +371,11 @@ func (fq *fileQueue) peek() (data []byte, pos position, ok bool) {
 		}
 		var hdr [blockHeaderSize]byte
 		if _, err := fq.rf.ReadAt(hdr[:], fq.rOff); err != nil {
-			fq.skipCorrupted(fmt.Sprintf("read block header: %v", err))
-			continue
+			if isShortRead(err) {
+				fq.skipCorrupted(fmt.Sprintf("read block header: %v", err))
+				continue
+			}
+			return nil, position{}, false, fq.readFailed(fmt.Errorf("read chunk %s: %w", chunkName(c.seq), err))
 		}
 		n := int64(binary.LittleEndian.Uint32(hdr[0:4]))
 		sum := binary.LittleEndian.Uint32(hdr[4:8])
@@ -375,15 +385,35 @@ func (fq *fileQueue) peek() (data []byte, pos position, ok bool) {
 		}
 		buf := make([]byte, n)
 		if _, err := fq.rf.ReadAt(buf, fq.rOff+blockHeaderSize); err != nil {
-			fq.skipCorrupted(fmt.Sprintf("read block: %v", err))
-			continue
+			if isShortRead(err) {
+				fq.skipCorrupted(fmt.Sprintf("read block: %v", err))
+				continue
+			}
+			return nil, position{}, false, fq.readFailed(fmt.Errorf("read chunk %s: %w", chunkName(c.seq), err))
 		}
 		if crc32.Checksum(buf, crcTable) != sum {
 			fq.skipCorrupted("checksum mismatch")
 			continue
 		}
-		return buf, position{seq: c.seq, start: fq.rOff, end: fq.rOff + blockHeaderSize + n}, true
+		return buf, position{seq: c.seq, start: fq.rOff, end: fq.rOff + blockHeaderSize + n}, true, nil
 	}
+}
+
+// isShortRead reports whether a read stopped at the end of the file, i.e. the
+// file is shorter than the queue expects.
+func isShortRead(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
+// readFailed records a recoverable read error. The reader file is closed so
+// the next attempt reopens it, e.g. after its permissions are fixed.
+func (fq *fileQueue) readFailed(err error) error {
+	fq.readErrors++
+	if fq.rf != nil {
+		_ = fq.rf.Close()
+		fq.rf = nil
+	}
+	return err
 }
 
 // skipDrained removes leading chunks the reader has fully consumed, keeping
@@ -487,6 +517,28 @@ func (fq *fileQueue) close() error {
 	unlockDir(fq.lock)
 	fq.lock = nil
 	return err
+}
+
+// ChunkBytes returns the total size of the chunk files in a queue directory
+// without opening the queue.
+func ChunkBytes(dir string) int64 {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	var n int64
+	for _, e := range entries {
+		if e.IsDir() || len(e.Name()) != chunkNameLen {
+			continue
+		}
+		if _, err := strconv.ParseUint(e.Name(), 16, 64); err != nil {
+			continue
+		}
+		if info, err := e.Info(); err == nil {
+			n += info.Size()
+		}
+	}
+	return n
 }
 
 // ReadMetainfoWriter returns the writer name recorded in a queue directory,

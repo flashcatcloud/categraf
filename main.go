@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/chai2010/winsvc"
 	"github.com/kardianos/service"
@@ -112,9 +113,20 @@ func main() {
 		os.Exit(-1)
 	}
 	runAgent(ag)
-	// Persist buffered metrics of the writer queues before exiting.
-	writer.Close()
+	if writer.PersistEnabled() {
+		// Stop intake first, then let producers finish, then persist what they
+		// produced: requests answered with 2xx and gathers in progress must
+		// reach the writer queues before they are closed.
+		api.Shutdown(shutdownHTTPTimeout)
+		ag.WaitStopped(shutdownGatherTimeout)
+		writer.Close()
+	}
 }
+
+const (
+	shutdownHTTPTimeout   = 5 * time.Second
+	shutdownGatherTimeout = 10 * time.Second
+)
 
 func initWriters() {
 	if err := writer.InitWriters(); err != nil {

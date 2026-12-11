@@ -40,13 +40,20 @@ enable = true
 | `max_inmemory_blocks` | `100` | 每个 writer 在内存中保留的最新数据块数。设为 `0` 时每个块都直接写盘 |
 | `flush_interval` | `1s` | 不足 `batch` 条 series 时，最长等待多久打包成一个数据块 |
 
-单个 writer 需要不同的磁盘上限时，在对应的 `[[writers]]` 中设置 `persist_max_disk_usage`，例如 `persist_max_disk_usage = "100MiB"`。
+单个 writer 可以在对应的 `[[writers]]` 中覆盖以下两项：
+
+| 配置项 | 说明 |
+| --- | --- |
+| `persist_max_disk_usage` | 该 writer 的磁盘上限，例如 `"100MiB"` |
+| `persist_queue_id` | 显式指定该 writer 的落盘子目录名，只能包含字母、数字、`.`、`_`、`-`，长度 1 到 64，各 writer 之间不能重复。不设置时按 URL、basic auth 和 headers 计算，见[队列目录与租户](#队列目录与租户) |
+
+使用 `--test` 运行时只打印采集结果，不打开、不加锁、不补发落盘队列，可以在正式进程运行时执行。
 
 每个数据块最多包含 `writer_opt.batch` 条 series，内容是 snappy 压缩后的 remote write 请求，与发往远端的请求体相同。
 
 ## 发送与重试
 
-每个 writer 由一个协程按先进先出的顺序逐块发送。远端返回网络错误、`408`、`429` 或 `5xx` 时，该块保留在队列头部，间隔从 1 秒开始翻倍、最长 30 秒后重试。远端返回其他 `4xx`，例如 `400`、`409`，说明这个块永远不会被接受，categraf 丢弃该块、计数并继续发送后续数据。
+每个 writer 由一个协程按先进先出的顺序逐块发送。远端返回网络错误、`408`、`429` 或 `5xx` 时，该块保留在队列头部，间隔从 1 秒开始翻倍、最长 30 秒后重试。远端返回其他 `4xx`，例如 `400`、`409`，说明这个块永远不会被接受，categraf 丢弃该块、计数并继续发送后续数据。远端已返回状态码但响应体没读完（例如响应体短于 `Content-Length`）时，同样按状态码判断，`400` 不会被无限重试。
 
 补发严格按写入顺序进行，writer 恢复后新采集的数据排在积压数据之后发送，直到积压追平。这样做是为了兼容拒绝乱序样本的接收端，代价是恢复后的一段时间内实时数据有延迟。补发的样本带原始时间戳，远端如果拒绝过旧的样本并返回 `4xx`，按上面的规则丢弃。
 
@@ -60,26 +67,59 @@ writer 可达时，数据只经过内存，不写磁盘。只有内存中的块�
 
 ## 数据丢失边界
 
+数据从产生到写入磁盘要经过以下几处内存缓冲：
+
+1. 共享内存队列：`agent` 采集和 pushgateway 的样本先进入这个队列，上限为 `writer_opt.chan_size` 条 series，默认 1000000。后台协程每次取走最多 `batch` 条，平时接近 0，采集突增或写盘变慢时会堆积。remote write、falcon、opentsdb 接收入口不经过这个队列。
+2. 已从共享队列取出、尚未交给落盘队列的一批，最多 `batch` 条 series。
+3. 待打包的 series，不足 `batch` 条，最长等待 `flush_interval`。
+4. 每个 writer 内存中最新的数据块，最多 `max_inmemory_blocks` 个，每块最多 `batch` 条 series。
+
 以下情况仍会丢数据：
 
-- 进程被 `kill -9`、OOM 或主机掉电：内存中最多 `max_inmemory_blocks` 个块，加上尚未打包的不足一个 `batch` 的 series，会丢失。正常停止（`SIGTERM`、`SIGINT`、systemd stop）时，这部分数据会先写入磁盘。
-- 主机掉电还可能丢失操作系统尚未刷到磁盘的页缓存。categraf 不对每个块执行 `fsync`。
+- 进程被 `kill -9` 或 OOM 终止：上面 4 处缓冲中的数据全部丢失，上限约为 `chan_size + 2 × batch + max_inmemory_blocks × batch` 条 series。默认配置下约为 1000000 + 2000 + 100000 条，其中共享队列平时接近 0。`max_inmemory_blocks = 0` 时第 4 项为 0，前 3 项仍然存在，上限约为 `chan_size + 2 × batch`。已经写入磁盘的块不受 `kill -9` 影响。
+- 主机掉电：除上述数据外，还可能丢失操作系统尚未刷到磁盘的页缓存。categraf 不对每个块执行 `fsync`。
 - `kill -9` 后，读位置最多落后 1 秒，重启后这部分数据会重复发送一次。远端对相同时间戳的样本通常按覆盖或去重处理。
 - 达到磁盘上限时，最旧的数据被丢弃。
 - 远端返回 `400`、`409` 等不可重试的状态码时，对应的块被丢弃。
-- 数据文件被截断或损坏时，categraf 跳过该分段中损坏位置之后的数据，打印 `W!` 日志，累加 `categraf_writer_queue_corrupted_bytes_total`，然后继续发送后续分段。
+- 数据文件被截断、块长度非法或校验和不一致时，categraf 跳过该分段中损坏位置之后的数据，打印 `W!` 日志，累加 `categraf_writer_queue_corrupted_bytes_total`，然后继续发送后续分段。分段文件不存在时同样跳过。权限不足、I/O 错误、文件句柄耗尽等读失败不会跳过数据：categraf 保留读位置，打印 `W!` 日志，累加 `categraf_writer_queue_disk_read_errors_total`，间隔从 1 秒开始翻倍、最长 30 秒后重读，问题修复后从原位置继续发送。
 - 写盘失败（例如磁盘满）时，该块被丢弃并计入 `categraf_writer_queue_push_dropped_blocks_total`。
+
+正常停止（`SIGTERM`、`SIGINT`、systemd stop）时，categraf 按以下顺序退出，上面 4 处缓冲中的数据都会写入磁盘：
+
+1. HTTP 服务停止接收新请求，处理中的请求最多再给 5 秒完成。已返回 `2xx` 的请求，数据都已进入队列。
+2. 通知所有采集插件停止。当前这一轮采集最多再给 10 秒，结束后交出数据。
+3. 取空共享内存队列，打包剩余 series，把内存中的块写入磁盘，然后关闭队列。
+
+超过 10 秒仍未结束的采集，categraf 打印 `W!` 日志列出这些插件，它们之后产生的数据被丢弃，并打印 `writer queues are closed, dropped series written too late` 日志。使用 systemd 等进程管理工具时，停止超时应大于 15 秒加上写盘所需时间，否则进程会在写盘前被强制终止。
+
+## 队列目录与租户
+
+不设置 `persist_queue_id` 时，子目录名是以下配置的哈希值：
+
+- writer 的完整 URL，包括其中的账号、密码和查询参数
+- `basic_auth_user` 和 `basic_auth_pass`
+- 全部 `headers`
+
+header 名不区分大小写和顺序。只配置了 URL 的 writer，目录名与之前的版本相同。
+
+很多接收端按 header（例如 `X-Scope-OrgID`）或认证信息区分租户。上述任一配置变化后，writer 使用新的子目录，旧目录中的积压不会发往新的租户或地址。轮换 token 或密码同样会切换目录。
+
+旧目录中的数据保留在原处，不会发送。categraf 启动时对每个这样的目录打印一条 `W!` 日志，包含目录路径、数据大小、写入它的 writer 和处理方法：
+
+- 确认积压属于该 writer 当前的租户，例如只是轮换了 token：在该 writer 中设置 `persist_queue_id = "<旧目录名>"` 并重启，积压会按顺序补发。补发完成后可以保留这项配置。
+- 积压不属于当前租户，或不再需要：删除该目录。
+
+设置了 `persist_queue_id` 后，目录名固定，修改 URL、认证信息或 header 都不会切换目录，积压会发往修改后的目标。只在确认积压应该发往新目标时这样做。URL 变化时，categraf 启动日志会提示该目录上次由哪个 writer 使用。
 
 ## 运维注意事项
 
-- 子目录名是 writer 完整 URL 的哈希值，修改 URL（包括其中的账号、密码或查询参数）后会使用新的子目录。旧目录中的数据不会再发送，categraf 启动时会打印 `W!` 日志提示该目录对应的 writer，确认不需要后可手动删除。
 - 每个子目录由一个进程独占，第二个使用同一目录的 categraf 进程会启动失败。Windows 上不做该检查。
 - 落盘目录权限为 `0700`，文件权限为 `0600`，属主为 categraf 运行用户。数据文件包含指标标签的明文，不做静态加密，能以运行用户或 root 登录主机的人可以读取。数据文件和 `metainfo.json` 不包含 `basic_auth_pass`、`headers` 等凭据，日志和自监控标签中的 writer 地址会去掉账号、密码和查询参数。发送失败的日志只记录状态码或去掉请求地址的网络错误，不打印远端响应体，并把配置中的 URL、查询参数值、密码和 header 值替换为 `<redacted>`。
 - 关闭落盘后，已有的落盘目录不会被删除，也不会被读取。
 
 ## 自监控指标
 
-开启落盘后，`self_metrics` 输入会采集以下指标。标签 `writer` 为去掉凭据和查询参数后的 writer 地址；标签 `queue` 为该 writer 的落盘子目录名，用于区分只有凭据或查询参数不同的 writer。日志中的 writer 也带同样的 `[queue <子目录名>]` 后缀。
+开启落盘后，`self_metrics` 输入会采集以下指标。标签 `writer` 为去掉凭据和查询参数后的 writer 地址；标签 `queue` 为该 writer 的落盘子目录名，用于区分地址相同、只有凭据、header 或查询参数不同的 writer。日志中的 writer 也带同样的 `[queue <子目录名>]` 后缀。
 
 | 指标 | 类型 | 含义 |
 | --- | --- | --- |
@@ -89,6 +129,7 @@ writer 可达时，数据只经过内存，不写磁盘。只有内存中的块�
 | `categraf_writer_queue_memory_pending_bytes` | gauge | 内存中待发送的字节数 |
 | `categraf_writer_queue_disk_dropped_bytes_total` | counter | 因达到磁盘上限丢弃的未发送字节数 |
 | `categraf_writer_queue_corrupted_bytes_total` | counter | 因文件截断或损坏跳过的字节数 |
+| `categraf_writer_queue_disk_read_errors_total` | counter | 读磁盘失败、保留读位置等待重试的次数，持续增长说明需要检查目录权限或磁盘 |
 | `categraf_writer_queue_push_dropped_blocks_total` | counter | 写盘失败或进程退出后到达而丢弃的块数 |
 | `categraf_writer_send_blocks_total` | counter | 发送成功的块数 |
 | `categraf_writer_send_failures_total` | counter | 发送失败的次数，包含可重试和不可重试的失败 |

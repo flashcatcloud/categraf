@@ -14,6 +14,14 @@ import (
 	"log"
 	"sync"
 	"sync/atomic"
+	"time"
+)
+
+// Backoff after a recoverable disk read error. Variables so tests can shorten
+// them.
+var (
+	readRetryMin = time.Second
+	readRetryMax = 30 * time.Second
 )
 
 // ErrClosed is returned by Push after Close.
@@ -51,6 +59,7 @@ type Stats struct {
 	DiskDroppedBytes  int64
 	DiskDroppedChunks int64
 	CorruptedBytes    int64
+	DiskReadErrors    int64
 	PushDroppedBlocks int64
 	SpilledBlocks     int64
 	DiskWriteErrors   int64
@@ -166,39 +175,52 @@ func (q *Queue) spillOldestLocked() {
 	}
 }
 
-// tryPeekLocked returns the oldest block: disk first, then memory.
-func (q *Queue) tryPeekLocked() (Item, bool) {
-	if data, pos, ok := q.fq.peek(); ok {
-		return Item{Data: data, fromDisk: true, pos: pos}, true
+// tryPeekLocked returns the oldest block: disk first, then memory. A disk read
+// error returns err without falling back to memory, which would break the
+// order.
+func (q *Queue) tryPeekLocked() (Item, bool, error) {
+	data, pos, ok, err := q.fq.peek()
+	if err != nil {
+		return Item{}, false, err
+	}
+	if ok {
+		return Item{Data: data, fromDisk: true, pos: pos}, true, nil
 	}
 	if len(q.mem) > 0 {
 		q.inflight, q.inflightID, q.inflightOnDisk = true, q.memHeadID, false
-		return Item{Data: q.mem[0], memID: q.memHeadID}, true
+		return Item{Data: q.mem[0], memID: q.memHeadID}, true, nil
 	}
-	return Item{}, false
+	return Item{}, false, nil
 }
 
-// TryPeek returns the oldest block without blocking.
+// TryPeek returns the oldest block without blocking. It returns false when the
+// queue is empty or the oldest disk block cannot be read right now.
 func (q *Queue) TryPeek() (Item, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.closed {
 		return Item{}, false
 	}
-	return q.tryPeekLocked()
+	it, ok, _ := q.tryPeekLocked()
+	return it, ok
 }
 
 // Peek waits for the oldest block. It returns false once stop is closed or the
 // queue is closed.
+//
+// A recoverable disk read error keeps the read position: Peek logs it and
+// retries with backoff until the read succeeds, stop is closed or the queue is
+// closed.
 func (q *Queue) Peek(stop <-chan struct{}) (Item, bool) {
+	backoff := time.Duration(0)
 	for {
 		q.mu.Lock()
 		if q.closed {
 			q.mu.Unlock()
 			return Item{}, false
 		}
-		it, ok := q.tryPeekLocked()
-		if !ok {
+		it, ok, err := q.tryPeekLocked()
+		if !ok && err == nil {
 			// Idle: persist the reader position so a restart does not resend.
 			if err := q.fq.flushMeta(); err != nil {
 				log.Printf("W! writer queue %s: %v", q.name, err)
@@ -208,6 +230,23 @@ func (q *Queue) Peek(stop <-chan struct{}) (Item, bool) {
 		if ok {
 			return it, true
 		}
+		if err != nil {
+			if backoff == 0 {
+				backoff = readRetryMin
+			} else if backoff *= 2; backoff > readRetryMax {
+				backoff = readRetryMax
+			}
+			log.Printf("W! writer queue %s: read from disk failed, keep position and retry in %s: %v", q.name, backoff, err)
+			t := time.NewTimer(backoff)
+			select {
+			case <-stop:
+				t.Stop()
+				return Item{}, false
+			case <-t.C:
+			}
+			continue
+		}
+		backoff = 0
 		select {
 		case <-stop:
 			return Item{}, false
@@ -252,6 +291,7 @@ func (q *Queue) Stats() Stats {
 		DiskDroppedBytes:  q.fq.droppedBytes,
 		DiskDroppedChunks: q.fq.droppedChunks,
 		CorruptedBytes:    q.fq.corruptedBytes,
+		DiskReadErrors:    q.fq.readErrors,
 		PushDroppedBlocks: q.pushDropped.Load(),
 		SpilledBlocks:     q.spilled.Load(),
 		DiskWriteErrors:   q.diskWriteErrs.Load(),

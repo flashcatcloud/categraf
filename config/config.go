@@ -143,6 +143,10 @@ type WriterOption struct {
 	// PersistMaxDiskUsage overrides writer_opt.persist.max_disk_usage_per_writer
 	// for this writer.
 	PersistMaxDiskUsage string `toml:"persist_max_disk_usage"`
+	// PersistQueueID names this writer's queue directory explicitly instead
+	// of deriving it from the URL, basic auth and headers. Use it to keep or
+	// adopt a backlog when those settings change.
+	PersistQueueID string `toml:"persist_queue_id"`
 
 	tls.ClientConfig
 }

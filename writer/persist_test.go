@@ -2,6 +2,8 @@ package writer
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -26,6 +28,8 @@ import (
 	"github.com/prometheus/prometheus/prompb"
 
 	"flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/types"
+	"flashcat.cloud/categraf/writer/persistqueue"
 )
 
 // receiver is a remote write endpoint recording the "seq" label of every
@@ -35,6 +39,7 @@ type receiver struct {
 
 	mu   sync.Mutex
 	seqs []int
+	orgs []string // X-Scope-OrgID of each accepted series
 
 	// status returns the status code for the n-th request (0-based); set it
 	// with setStatus.
@@ -84,6 +89,7 @@ func newReceiver(t *testing.T) *receiver {
 				if l.Name == "seq" {
 					v, _ := strconv.Atoi(l.Value)
 					r.seqs = append(r.seqs, v)
+					r.orgs = append(r.orgs, req.Header.Get("X-Scope-OrgID"))
 				}
 			}
 		}
@@ -97,6 +103,12 @@ func (r *receiver) setStatus(f func(int) int) {
 	r.statusMu.Lock()
 	defer r.statusMu.Unlock()
 	r.status = f
+}
+
+func (r *receiver) gotOrgs() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.orgs...)
 }
 
 func (r *receiver) got() []int {
@@ -149,14 +161,33 @@ func noSleep(stop <-chan struct{}, _ time.Duration) bool {
 
 func newTestPersist(t *testing.T, dataDir string, urls ...string) *persistState {
 	t.Helper()
-	m := map[string]Writer{}
+	opts := make([]config.WriterOption, 0, len(urls))
 	for _, u := range urls {
-		w, err := newWriter(config.WriterOption{Url: u, DialTimeout: 500, Timeout: 500, MaxIdleConnsPerHost: 2})
+		opts = append(opts, config.WriterOption{Url: u})
+	}
+	return newTestPersistOpts(t, dataDir, opts...)
+}
+
+func newTestPersistOpts(t *testing.T, dataDir string, opts ...config.WriterOption) *persistState {
+	t.Helper()
+	p, err := tryTestPersist(t, dataDir, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func tryTestPersist(t *testing.T, dataDir string, opts ...config.WriterOption) (*persistState, error) {
+	t.Helper()
+	m := map[string]Writer{}
+	for _, o := range opts {
+		o.DialTimeout, o.Timeout, o.MaxIdleConnsPerHost = 500, 500, 2
+		w, err := newWriter(o)
 		if err != nil {
 			t.Fatal(err)
 		}
 		isolateDial(t, &w)
-		m[u] = w
+		m[o.Url] = w
 	}
 	mem := 4
 	p, err := newPersistState(m, config.WriterPersist{
@@ -167,12 +198,12 @@ func newTestPersist(t *testing.T, dataDir string, urls ...string) *persistState 
 		FlushInterval:     config.Duration(20 * time.Millisecond),
 	}, 10)
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	for _, s := range p.senders {
 		s.sleep = noSleep
 	}
-	return p
+	return p, nil
 }
 
 func waitFor(t *testing.T, d time.Duration, cond func() bool) {
@@ -223,7 +254,7 @@ func TestWriterLabelRedacts(t *testing.T) {
 	if got != "https://n9e.example.com:8443/prometheus/v1/write" {
 		t.Fatalf("got %q", got)
 	}
-	if strings.Contains(queueDirName("https://user:secret@h/"), "secret") {
+	if strings.Contains(queueDirName("https://user:secret@h/", config.WriterOption{BasicAuthPass: "secret"}), "secret") {
 		t.Fatal("dir name leaks credentials")
 	}
 	if writerLabel("::bad") == "" {
@@ -410,7 +441,7 @@ func TestPersistMetricsRegistered(t *testing.T) {
 	for _, mf := range mfs {
 		names[mf.GetName()] = true
 		for _, m := range mf.Metric {
-			if labelValue(m.GetLabel(), "writer") != writerLabel(r.srv.URL) || labelValue(m.GetLabel(), "queue") != queueDirName(r.srv.URL) {
+			if labelValue(m.GetLabel(), "writer") != writerLabel(r.srv.URL) || labelValue(m.GetLabel(), "queue") != queueDirName(r.srv.URL, config.WriterOption{}) {
 				t.Fatalf("bad labels %v", m.GetLabel())
 			}
 		}
@@ -418,6 +449,7 @@ func TestPersistMetricsRegistered(t *testing.T) {
 	for _, n := range []string{
 		"categraf_writer_queue_disk_pending_bytes",
 		"categraf_writer_queue_disk_dropped_bytes_total",
+		"categraf_writer_queue_disk_read_errors_total",
 		"categraf_writer_send_failures_total",
 		"categraf_writer_send_retries_total",
 		"categraf_writer_send_dropped_blocks_total",
@@ -582,10 +614,311 @@ func TestPersistMetricsDistinctForSameAddress(t *testing.T) {
 			}
 			queues[labelValue(m.GetLabel(), "queue")] = true
 		}
-		if len(queues) != 2 || !queues[queueDirName(u1)] || !queues[queueDirName(u2)] {
+		if len(queues) != 2 || !queues[queueDirName(u1, config.WriterOption{})] || !queues[queueDirName(u2, config.WriterOption{})] {
 			t.Fatalf("queues %v", queues)
 		}
 		return
 	}
 	t.Fatal("metric not found")
+}
+
+func TestQueueDirIdentity(t *testing.T) {
+	const u = "https://n9e.example.com/prometheus/v1/write"
+	sum := sha256.Sum256([]byte(u))
+	if got := queueDirName(u, config.WriterOption{}); got != hex.EncodeToString(sum[:8]) {
+		t.Fatalf("a writer with only a url must keep the url hash, got %s", got)
+	}
+	base := queueDirName(u, config.WriterOption{Headers: []string{"X-Scope-OrgID", "a"}})
+	differ := []config.WriterOption{
+		{Headers: []string{"X-Scope-OrgID", "b"}},
+		{Headers: []string{"X-Scope-OrgID", "a", "X-Extra", "1"}},
+		{Headers: []string{"X-Scope-OrgID", "a"}, BasicAuthUser: "tenant-a"},
+		{Headers: []string{"X-Scope-OrgID", "a"}, BasicAuthPass: "p"},
+		{},
+	}
+	for _, o := range differ {
+		if queueDirName(u, o) == base {
+			t.Errorf("%+v should get its own queue dir", o)
+		}
+	}
+	if queueDirName(u, config.WriterOption{BasicAuthUser: "ab", BasicAuthPass: "c"}) ==
+		queueDirName(u, config.WriterOption{BasicAuthUser: "a", BasicAuthPass: "bc"}) {
+		t.Error("basic auth fields must not be ambiguous")
+	}
+	// Header order and name case do not change where data is routed.
+	same := queueDirName(u, config.WriterOption{Headers: []string{"x-extra", "1", "x-scope-orgid", "a"}})
+	if same != queueDirName(u, config.WriterOption{Headers: []string{"X-Scope-OrgID", "a", "X-Extra", "1"}}) {
+		t.Error("header order or case changed the queue dir")
+	}
+
+	if d, err := queueDir(u, config.WriterOption{PersistQueueID: "tenant-a_1.q", Headers: []string{"X-Scope-OrgID", "b"}}); err != nil || d != "tenant-a_1.q" {
+		t.Fatalf("explicit id: %q %v", d, err)
+	}
+	for _, bad := range []string{".", "..", "a/b", "../x", "a b", strings.Repeat("x", 65)} {
+		if _, err := queueDir(u, config.WriterOption{PersistQueueID: bad}); err == nil {
+			t.Errorf("persist_queue_id %q should be rejected", bad)
+		}
+	}
+
+	_, err := tryTestPersist(t, t.TempDir(),
+		config.WriterOption{Url: "http://127.0.0.1:1/a", PersistQueueID: "same"},
+		config.WriterOption{Url: "http://127.0.0.1:1/b", PersistQueueID: "same"})
+	if err == nil || !strings.Contains(err.Error(), "same queue dir") {
+		t.Fatalf("duplicate persist_queue_id: %v", err)
+	}
+}
+
+// A backlog written for one tenant must not be sent after the tenant header
+// changes; it stays in its directory until persist_queue_id adopts it.
+func TestPersistTenantChangeIsolatesBacklog(t *testing.T) {
+	logs := captureLog(t)
+	dir := t.TempDir()
+	r := newReceiver(t)
+	r.setStatus(func(int) int { return 503 })
+	optA := config.WriterOption{Url: r.srv.URL, Headers: []string{"X-Scope-OrgID", "tenant-a"}}
+	p := newTestPersistOpts(t, dir, optA)
+	p.start()
+	p.enqueue(series(0, 50))
+	waitFor(t, 2*time.Second, func() bool { return p.senders[0].failures.Load() > 2 })
+	p.close()
+	dirA := queueDirName(optA.Url, optA)
+
+	r.setStatus(func(int) int { return 200 })
+	optB := config.WriterOption{Url: r.srv.URL, Headers: []string{"X-Scope-OrgID", "tenant-b"}}
+	p2 := newTestPersistOpts(t, dir, optB)
+	if p2.senders[0].queue == dirA {
+		t.Fatal("tenant b reuses the queue of tenant a")
+	}
+	p2.start()
+	p2.enqueue(series(50, 60))
+	waitFor(t, 2*time.Second, func() bool { return len(r.got()) >= 10 })
+	time.Sleep(100 * time.Millisecond)
+	p2.close()
+	if !isSeq(r.got(), 50, 60) {
+		t.Fatalf("tenant b got %v, the backlog of tenant a leaked", r.got())
+	}
+	want := fmt.Sprintf("persist_queue_id = %q", dirA)
+	if !strings.Contains(logs.String(), want) {
+		t.Fatalf("orphan warning should tell how to adopt the backlog (%s):\n%s", want, logs.String())
+	}
+	if persistqueue.ChunkBytes(filepath.Join(dir, dirA)) == 0 {
+		t.Fatal("backlog of tenant a was removed")
+	}
+
+	// The operator decides the backlog belongs to tenant b and adopts it.
+	optB.PersistQueueID = dirA
+	p3 := newTestPersistOpts(t, dir, optB)
+	p3.start()
+	waitFor(t, 2*time.Second, func() bool { return len(r.got()) >= 60 })
+	p3.close()
+	got := r.got()
+	if !isSeq(got[10:], 0, 50) {
+		t.Fatalf("adopted backlog: %v", got)
+	}
+	for _, org := range r.gotOrgs() {
+		if org != "tenant-b" {
+			t.Fatalf("data sent to %q", org)
+		}
+	}
+}
+
+// --test must neither replay an existing backlog nor fail because a running
+// instance holds the queue lock.
+func TestPersistSkippedInTestMode(t *testing.T) {
+	dataDir := t.TempDir()
+	r := newReceiver(t)
+	r.setStatus(func(int) int { return 503 })
+	p := newTestPersist(t, dataDir, r.srv.URL)
+	p.start()
+	p.enqueue(series(0, 30))
+	waitFor(t, 2*time.Second, func() bool { return p.senders[0].failures.Load() > 0 })
+	p.close()
+	qdir := filepath.Join(dataDir, queueDirName(r.srv.URL, config.WriterOption{}))
+	backlog := persistqueue.ChunkBytes(qdir)
+	if backlog == 0 {
+		t.Fatal("no backlog to protect")
+	}
+
+	// A running instance holds the lock.
+	running, err := persistqueue.Open(persistqueue.Options{Dir: qdir, Name: "running", MaxDiskBytes: 64 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer running.Close()
+
+	r.setStatus(func(int) int { return 200 })
+	prev := config.Config
+	t.Cleanup(func() { config.Config = prev })
+	config.Config = &config.ConfigType{
+		TestMode: true,
+		WriterOpt: config.WriterOpt{Batch: 10, ChanSize: 100, Persist: config.WriterPersist{
+			Enable: true, DataDir: dataDir, MaxDiskUsageBytes: 64 << 20,
+		}},
+	}
+	w, err := newWriter(config.WriterOption{Url: r.srv.URL, DialTimeout: 500, Timeout: 500})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := r.reqs.Load()
+	got, err := setupPersist(map[string]Writer{r.srv.URL: w})
+	if err != nil || got != nil {
+		t.Fatalf("test mode opened the queues: %v %v", got, err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if n := r.reqs.Load() - before; n != 0 {
+		t.Fatalf("test mode sent %d requests", n)
+	}
+	if persistqueue.ChunkBytes(qdir) != backlog {
+		t.Fatal("test mode changed the backlog")
+	}
+
+	// Outside test mode the same setup reports the held lock.
+	config.Config.TestMode = false
+	if _, err := setupPersist(map[string]Writer{r.srv.URL: w}); err == nil {
+		t.Fatal("expected the lock held by the running instance to be reported")
+	}
+}
+
+// Packing must be linear in the number of series even when one call carries
+// many batches.
+func TestPersistEnqueueLargeInputIsLinear(t *testing.T) {
+	p, err := newPersistState(map[string]Writer{}, config.WriterPersist{
+		Enable: true, DataDir: t.TempDir(), MaxDiskUsageBytes: 1 << 20,
+	}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.closeQueues()
+	start := time.Now()
+	p.enqueue(series(0, 200000))
+	if d := time.Since(start); d > 10*time.Second {
+		t.Fatalf("enqueue of 200000 series took %s", d)
+	}
+	if len(p.pending) != 0 {
+		t.Fatalf("%d series left pending", len(p.pending))
+	}
+}
+
+func BenchmarkPersistEnqueue(b *testing.B) {
+	p, err := newPersistState(map[string]Writer{}, config.WriterPersist{
+		Enable: true, DataDir: b.TempDir(), MaxDiskUsageBytes: 1 << 20,
+	}, 1000)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer p.closeQueues()
+	ts := series(0, 100000)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		in := append([]prompb.TimeSeries(nil), ts...)
+		p.enqueue(in)
+	}
+}
+
+// A status line followed by a body shorter than Content-Length still decides
+// retry: 400 is dropped, 429 and 503 are retried.
+func TestPersistShortBodyUsesStatus(t *testing.T) {
+	var n atomic.Int64
+	codes := []int{400, 429, 503, 200}
+	var got atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		_, _ = io.ReadAll(req.Body)
+		i := int(n.Add(1) - 1)
+		code := 200
+		if i < len(codes) {
+			code = codes[i]
+		}
+		if code == 200 {
+			got.Add(1)
+			return
+		}
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			t.Error("no hijacker")
+			return
+		}
+		conn, buf, err := hj.Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		fmt.Fprintf(buf, "HTTP/1.1 %d X\r\nContent-Length: 100\r\nConnection: close\r\n\r\nshort", code)
+		_ = buf.Flush()
+		_ = conn.Close()
+	}))
+	defer srv.Close()
+
+	p := newTestPersist(t, t.TempDir(), srv.URL)
+	p.start()
+	defer p.close()
+	p.enqueue(series(0, 20))
+	waitFor(t, 5*time.Second, func() bool { return got.Load() == 1 })
+	s := p.senders[0]
+	if d := s.droppedBlocks.Load(); d != 1 {
+		t.Fatalf("dropped %d blocks, want only the 400", d)
+	}
+	if r := s.retries.Load(); r != 2 {
+		t.Fatalf("retried %d times, want 429 and 503", r)
+	}
+}
+
+// Every sample written while the queues close is either persisted or counted
+// as dropped; none is left behind in the shared queue.
+func TestPersistCloseAccountsForConcurrentWriteSamples(t *testing.T) {
+	dir := t.TempDir()
+	r := newReceiver(t)
+	r.setStatus(func(int) int { return 503 })
+
+	prevW, prevP, prevC := writers, persist, config.Config
+	t.Cleanup(func() { writers, persist, config.Config = prevW, prevP, prevC })
+	config.Config = &config.ConfigType{WriterOpt: config.WriterOpt{Batch: 50, ChanSize: 1 << 20}}
+	config.Config.Global.Precision = "ms"
+	writers = &Writers{writerMap: map[string]Writer{}, queue: types.NewSafeListLimited[*prompb.TimeSeries](1 << 20)}
+	p := newTestPersist(t, dir, r.srv.URL)
+	persist = p
+	p.start()
+	go writers.LoopRead()
+
+	const producers, per = 8, 400
+	var wg sync.WaitGroup
+	for g := 0; g < producers; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := 0; i < per; i++ {
+				id := g*per + i
+				s := types.NewSample("", "m", id, map[string]string{"seq": strconv.Itoa(id)})
+				s.Timestamp = time.Now()
+				WriteSamples([]*types.Sample{s})
+			}
+		}(g)
+	}
+	time.Sleep(5 * time.Millisecond)
+	p.close()
+	wg.Wait()
+	dropped := int(p.droppedAfterClose.Load())
+	if n := writers.queue.Len(); n != 0 {
+		t.Fatalf("%d series stranded in the shared queue", n)
+	}
+	// wait for the snapshot goroutines spawned by WriteSamples
+	waitFor(t, 2*time.Second, func() bool { return int(QueueMetrics().TotalCount) == producers*per-dropped })
+	persist, writers = nil, nil
+
+	r.setStatus(func(int) int { return 200 })
+	p2 := newTestPersist(t, dir, r.srv.URL)
+	p2.start()
+	waitFor(t, 5*time.Second, func() bool { return len(r.got())+dropped >= producers*per })
+	time.Sleep(50 * time.Millisecond)
+	p2.close()
+	seen := map[int]bool{}
+	for _, id := range r.got() {
+		if seen[id] {
+			t.Fatalf("series %d sent twice", id)
+		}
+		seen[id] = true
+	}
+	if len(seen)+dropped != producers*per {
+		t.Fatalf("persisted %d + dropped %d != written %d", len(seen), dropped, producers*per)
+	}
+	t.Logf("persisted %d, dropped after close %d", len(seen), dropped)
 }

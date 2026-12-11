@@ -3,8 +3,10 @@ package agent
 import (
 	"errors"
 	"log"
+	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
@@ -113,6 +115,10 @@ type MetricsAgent struct {
 	InputFilters   map[string]struct{}
 	InputReaders   *Readers
 	InputProviders []inputs.Provider
+
+	// readers stopped by the last Stop, for WaitStopped
+	stoppedMu sync.Mutex
+	stopped   map[string]*InputReader
 }
 
 type Readers struct {
@@ -234,14 +240,52 @@ func (ma *MetricsAgent) Stop() error {
 	for idx := range ma.InputProviders {
 		ma.InputProviders[idx].StopReloader()
 	}
+	stopped := map[string]*InputReader{}
 	for name := range ma.InputReaders.Iter() {
 		inputs, _ := ma.InputReaders.GetInput(name)
 		for sum, r := range inputs {
 			r.Stop()
 			ma.InputReaders.Del(name, sum)
+			stopped[name+"/"+sum] = r
 		}
 	}
+	ma.stoppedMu.Lock()
+	ma.stopped = stopped
+	ma.stoppedMu.Unlock()
 	return nil
+}
+
+// WaitStopped waits until the readers stopped by the last Stop have finished
+// their current gather and forwarded its samples, or until timeout. Stop only
+// signals the readers, so a gather in progress could otherwise write after
+// the writer queues are closed.
+func (ma *MetricsAgent) WaitStopped(timeout time.Duration) {
+	if ma == nil {
+		return
+	}
+	ma.stoppedMu.Lock()
+	stopped := ma.stopped
+	ma.stoppedMu.Unlock()
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	for _, r := range stopped {
+		select {
+		case <-r.done:
+		case <-deadline.C:
+			var running []string
+			for k, r := range stopped {
+				select {
+				case <-r.done:
+				default:
+					running = append(running, k)
+				}
+			}
+			sort.Strings(running)
+			log.Printf("W! %d inputs are still gathering after %s, samples they produce from now on are dropped: %s",
+				len(running), timeout, strings.Join(running, ", "))
+			return
+		}
+	}
 }
 
 func (ma *MetricsAgent) RegisterInput(name string, configs []cfg.ConfigWithFormat) {
