@@ -79,9 +79,28 @@ func (w Writer) Write(items []prompb.TimeSeries) {
 }
 
 func (w Writer) post(req []byte) error {
-	httpReq, err := http.NewRequest("POST", w.Opts.Url, bytes.NewReader(req))
+	return w.postCtx(context.Background(), req, true)
+}
+
+// statusError is returned by postCtx when the remote answers with a status
+// code >= 400.
+type statusError struct {
+	code int
+	body string
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("push data with remote write request got status code: %v, response body: %s", e.code, e.body)
+}
+
+// postCtx sends one snappy encoded remote write request. verbose keeps the
+// historical per-request error logs; the persistent queue logs on its own.
+func (w Writer) postCtx(ctx context.Context, req []byte, verbose bool) error {
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", w.Opts.Url, bytes.NewReader(req))
 	if err != nil {
-		log.Println("W! create remote write request got error:", err)
+		if verbose {
+			log.Println("W! create remote write request got error:", err)
+		}
 		return err
 	}
 
@@ -101,15 +120,16 @@ func (w Writer) post(req []byte) error {
 		httpReq.SetBasicAuth(w.Opts.BasicAuthUser, w.Opts.BasicAuthPass)
 	}
 
-	resp, body, err := w.Client.Do(context.Background(), httpReq)
+	resp, body, err := w.Client.Do(ctx, httpReq)
 	if err != nil {
-		log.Println("W! push data with remote write request got error:", err, "response body:", string(body))
+		if verbose {
+			log.Println("W! push data with remote write request got error:", err, "response body:", string(body))
+		}
 		return err
 	}
 
 	if resp.StatusCode >= 400 {
-		err = fmt.Errorf("push data with remote write request got status code: %v, response body: %s", resp.StatusCode, string(body))
-		return err
+		return &statusError{code: resp.StatusCode, body: string(body)}
 	}
 
 	return nil

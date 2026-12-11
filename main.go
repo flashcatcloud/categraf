@@ -112,6 +112,8 @@ func main() {
 		os.Exit(-1)
 	}
 	runAgent(ag)
+	// Persist buffered metrics of the writer queues before exiting.
+	writer.Close()
 }
 
 func initWriters() {
