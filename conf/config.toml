@@ -53,6 +53,24 @@ compress = false
 batch = 1000
 chan_size = 1000000
 
+## On-disk queue for [[writers]], disabled by default.
+## When enabled, each writer gets its own queue and sender: the newest
+## max_inmemory_blocks blocks (each holds up to `batch` series) stay in memory,
+## older ones are written under data_dir while the writer is unreachable or slow.
+## Network errors, 408, 429 and 5xx are retried; other 4xx drop the block.
+## Queued data is sent in order after the writer recovers or categraf restarts.
+## See docs/writer-persistent-queue.md for disk usage and data loss boundaries.
+[writer_opt.persist]
+enable = false
+## one sub directory per writer, mode 0700, files 0600
+# data_dir = "./data/writer-queue"
+## disk usage limit of each writer queue; the oldest data is dropped when reached
+# max_disk_usage_per_writer = "5GiB"
+## newest blocks kept in memory per writer; lost on kill -9, written to disk on normal stop
+# max_inmemory_blocks = 100
+## longest time series wait before being packed into a block
+# flush_interval = "1s"
+
 [[writers]]
 # PREFER_IPV4_STACK=true restricts ordinary TCP/UDP connections to IPv4 for:
 # writers, heartbeat, outbound host-IP detection, remote configuration, Ibex,
@@ -94,6 +112,14 @@ basic_auth_pass = ""
 timeout = 5000
 dial_timeout = 2500
 max_idle_conns_per_host = 100
+
+## Overrides writer_opt.persist.max_disk_usage_per_writer for this writer
+# persist_max_disk_usage = "5GiB"
+## Queue directory name of this writer. By default it is a hash of url,
+## basic auth, headers and the TLS client certificate identity, so changing
+## the tenant (e.g. X-Scope-OrgID or the client certificate) never sends an
+## old backlog to the new tenant. Set it to keep or adopt a backlog.
+# persist_queue_id = "n9e-main"
 
 [http]
 enable = false
