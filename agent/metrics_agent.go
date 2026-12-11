@@ -116,9 +116,11 @@ type MetricsAgent struct {
 	InputReaders   *Readers
 	InputProviders []inputs.Provider
 
-	// readers stopped by the last Stop, for WaitStopped
+	// readers that were told to stop and may still be gathering, for
+	// WaitStopped. Entries are removed once the reader has exited, so readers
+	// stopped by an earlier Reload are still waited for at shutdown.
 	stoppedMu sync.Mutex
-	stopped   map[string]*InputReader
+	stopped   map[*InputReader]string
 }
 
 type Readers struct {
@@ -240,40 +242,57 @@ func (ma *MetricsAgent) Stop() error {
 	for idx := range ma.InputProviders {
 		ma.InputProviders[idx].StopReloader()
 	}
-	stopped := map[string]*InputReader{}
 	for name := range ma.InputReaders.Iter() {
 		inputs, _ := ma.InputReaders.GetInput(name)
 		for sum, r := range inputs {
 			r.Stop()
 			ma.InputReaders.Del(name, sum)
-			stopped[name+"/"+sum] = r
+			ma.trackStopped(r, name+"/"+sum)
 		}
 	}
-	ma.stoppedMu.Lock()
-	ma.stopped = stopped
-	ma.stoppedMu.Unlock()
 	return nil
 }
 
-// WaitStopped waits until the readers stopped by the last Stop have finished
-// their current gather and forwarded its samples, or until timeout. Stop only
-// signals the readers, so a gather in progress could otherwise write after
-// the writer queues are closed.
+// trackStopped records a reader that was told to stop until it has exited.
+func (ma *MetricsAgent) trackStopped(r *InputReader, key string) {
+	ma.stoppedMu.Lock()
+	defer ma.stoppedMu.Unlock()
+	if ma.stopped == nil {
+		ma.stopped = map[*InputReader]string{}
+	}
+	for old := range ma.stopped {
+		select {
+		case <-old.done:
+			delete(ma.stopped, old)
+		default:
+		}
+	}
+	ma.stopped[r] = key
+}
+
+// WaitStopped waits until every reader that was told to stop (by Stop, also
+// an earlier one from Reload, or by DeregisterInput) has finished its current
+// gather and forwarded its samples, or until timeout. Stop only signals the
+// readers, so a gather in progress could otherwise write after the writer
+// queues are closed.
 func (ma *MetricsAgent) WaitStopped(timeout time.Duration) {
 	if ma == nil {
 		return
 	}
 	ma.stoppedMu.Lock()
-	stopped := ma.stopped
+	stopped := make(map[*InputReader]string, len(ma.stopped))
+	for r, k := range ma.stopped {
+		stopped[r] = k
+	}
 	ma.stoppedMu.Unlock()
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
-	for _, r := range stopped {
+	for r := range stopped {
 		select {
 		case <-r.done:
 		case <-deadline.C:
 			var running []string
-			for k, r := range stopped {
+			for r, k := range stopped {
 				select {
 				case <-r.done:
 				default:
@@ -379,6 +398,7 @@ func (ma *MetricsAgent) DeregisterInput(name string, sum string) {
 		for isum, input := range inputs {
 			if len(sum) == 0 || sum == isum {
 				input.Stop()
+				ma.trackStopped(input, name+"/"+isum)
 			}
 		}
 		ma.InputReaders.Del(name, sum)

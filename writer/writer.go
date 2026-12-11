@@ -3,10 +3,14 @@ package writer
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -22,6 +26,12 @@ import (
 type Writer struct {
 	Opts   config.WriterOption
 	Client api.Client
+
+	// tlsIdentity describes the client identity presented over TLS (client
+	// certificate subject, issuer and SANs, and the SNI server name). It is
+	// part of the queue identity because a receiver may pick the tenant
+	// from the client certificate.
+	tlsIdentity string
 }
 
 // newWriter creates a new Writer from config.WriterOption
@@ -42,6 +52,10 @@ func newWriter(opt config.WriterOption) (Writer, error) {
 		}
 		tr.TLSClientConfig = tlsConfig
 	}
+	tlsID, err := tlsIdentity(tr.TLSClientConfig)
+	if err != nil {
+		return Writer{}, err
+	}
 	cli, err := api.NewClient(api.Config{
 		Address:      opt.Url,
 		RoundTripper: tr,
@@ -52,9 +66,44 @@ func newWriter(opt config.WriterOption) (Writer, error) {
 	}
 
 	return Writer{
-		Opts:   opt,
-		Client: cli,
+		Opts:        opt,
+		Client:      cli,
+		tlsIdentity: tlsID,
 	}, nil
+}
+
+// tlsIdentity returns a stable description of who the writer is over TLS. It
+// uses the subject, issuer and SANs of the client certificate rather than its
+// bytes, so renewing a certificate for the same identity keeps the queue,
+// while a certificate for another identity moves it.
+func tlsIdentity(c *tls.Config) (string, error) {
+	if c == nil {
+		return "", nil
+	}
+	var parts []string
+	if c.ServerName != "" {
+		parts = append(parts, "sni="+c.ServerName)
+	}
+	if len(c.Certificates) > 0 && len(c.Certificates[0].Certificate) > 0 {
+		leaf, err := x509.ParseCertificate(c.Certificates[0].Certificate[0])
+		if err != nil {
+			return "", fmt.Errorf("parse client certificate: %w", err)
+		}
+		sans := append([]string(nil), leaf.DNSNames...)
+		sans = append(sans, leaf.EmailAddresses...)
+		for _, ip := range leaf.IPAddresses {
+			sans = append(sans, ip.String())
+		}
+		for _, u := range leaf.URIs {
+			sans = append(sans, u.String())
+		}
+		sort.Strings(sans)
+		parts = append(parts,
+			"subject="+hex.EncodeToString(leaf.RawSubject),
+			"issuer="+hex.EncodeToString(leaf.RawIssuer),
+			"san="+strings.Join(sans, ","))
+	}
+	return strings.Join(parts, "\x00"), nil
 }
 
 func (w Writer) Write(items []prompb.TimeSeries) {
@@ -111,7 +160,9 @@ func (w Writer) postCtx(ctx context.Context, req []byte, verbose bool) error {
 
 	for i := 0; i < len(w.Opts.Headers); i += 2 {
 		httpReq.Header.Add(w.Opts.Headers[i], w.Opts.Headers[i+1])
-		if w.Opts.Headers[i] == "Host" {
+		// net/http ignores a "Host" entry in Header, so match the name the
+		// same way the queue identity does.
+		if strings.EqualFold(strings.TrimSpace(w.Opts.Headers[i]), "Host") {
 			httpReq.Host = w.Opts.Headers[i+1]
 		}
 	}

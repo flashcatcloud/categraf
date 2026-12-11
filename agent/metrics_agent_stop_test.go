@@ -99,3 +99,60 @@ func TestWaitStoppedNilAgent(t *testing.T) {
 	ma.WaitStopped(time.Millisecond)
 	(&Agent{agents: []AgentModule{nil}}).WaitStopped(time.Millisecond)
 }
+
+// Reload stops the readers once; the shutdown Stop that follows must not make
+// WaitStopped forget the old readers that are still gathering.
+func TestWaitStoppedAfterReload(t *testing.T) {
+	ma, in, _ := startSlowReader(t)
+	_ = ma.Stop() // from Reload
+	// Reload starts a fresh reader, which the shutdown Stop stops again.
+	fresh := &slowInput{started: make(chan struct{}), release: make(chan struct{})}
+	r2 := newInputReader("slow", fresh)
+	go r2.startInput()
+	ma.InputReaders.Add("slow", "sum2", r2)
+	<-fresh.started
+	close(fresh.release)
+	_ = ma.Stop() // shutdown
+
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		close(in.release)
+	}()
+	ma.WaitStopped(5 * time.Second)
+	if !in.processed.Load() {
+		t.Fatal("WaitStopped returned before the reader stopped by Reload forwarded its gather")
+	}
+	if !fresh.processed.Load() {
+		t.Fatal("WaitStopped returned before the fresh reader finished")
+	}
+}
+
+func TestWaitStoppedAfterDeregister(t *testing.T) {
+	ma, in, _ := startSlowReader(t)
+	ma.DeregisterInput("slow", "sum")
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		close(in.release)
+	}()
+	ma.WaitStopped(5 * time.Second)
+	if !in.processed.Load() {
+		t.Fatal("WaitStopped ignored a reader stopped by DeregisterInput")
+	}
+}
+
+// Readers that have exited are not kept forever.
+func TestStoppedReadersArePruned(t *testing.T) {
+	ma, in, r := startSlowReader(t)
+	_ = ma.Stop()
+	close(in.release)
+	<-r.done
+	r2 := newInputReader("other", in)
+	close(r2.done)
+	ma.trackStopped(r2, "other/x")
+	ma.stoppedMu.Lock()
+	n := len(ma.stopped)
+	ma.stoppedMu.Unlock()
+	if n != 1 {
+		t.Fatalf("%d readers tracked, want only the latest", n)
+	}
+}

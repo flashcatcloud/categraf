@@ -116,8 +116,9 @@ max_idle_conns_per_host = 100
 ## Overrides writer_opt.persist.max_disk_usage_per_writer for this writer
 # persist_max_disk_usage = "5GiB"
 ## Queue directory name of this writer. By default it is a hash of url,
-## basic auth and headers, so changing the tenant (e.g. X-Scope-OrgID) never
-## sends an old backlog to the new tenant. Set it to keep or adopt a backlog.
+## basic auth, headers and the TLS client certificate identity, so changing
+## the tenant (e.g. X-Scope-OrgID or the client certificate) never sends an
+## old backlog to the new tenant. Set it to keep or adopt a backlog.
 # persist_queue_id = "n9e-main"
 
 [http]
