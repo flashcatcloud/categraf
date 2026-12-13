@@ -444,13 +444,18 @@ func (fq *fileQueue) skipCorrupted(reason string) {
 	fq.dropFirstChunk()
 }
 
-// ack consumes the block at pos if it is still the oldest one.
-func (fq *fileQueue) ack(pos position) {
+// isHead reports whether pos is the oldest unread block.
+func (fq *fileQueue) isHead(pos position) bool {
 	// A block written after the reader drained its chunk lands in a later
 	// chunk; move past drained chunks first so its position can match.
 	// Positions in chunks dropped by the disk limit still never match.
 	fq.skipDrained()
-	if len(fq.chunks) == 0 || fq.chunks[0].seq != pos.seq || fq.rOff != pos.start {
+	return len(fq.chunks) > 0 && fq.chunks[0].seq == pos.seq && fq.rOff == pos.start
+}
+
+// ack consumes the block at pos if it is still the oldest one.
+func (fq *fileQueue) ack(pos position) {
+	if !fq.isHead(pos) {
 		return
 	}
 	fq.rOff = pos.end

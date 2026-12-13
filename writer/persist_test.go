@@ -45,14 +45,21 @@ type receiver struct {
 	// with setStatus.
 	statusMu sync.Mutex
 	status   func(n int) int
-	hang     atomic.Bool
-	reqs     atomic.Int64
-	auth     atomic.Value
+	// blockStatus, if set, returns the status code for a request by the
+	// "seq" label of its first series; set it with setBlockStatus.
+	blockStatus func(firstSeq int) int
+	hang        atomic.Bool
+	reqs        atomic.Int64
+	auth        atomic.Value
 }
 
 func newReceiver(t *testing.T) *receiver {
-	r := &receiver{status: func(int) int { return 200 }}
-	r.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	return startReceiver(t, httptest.NewUnstartedServer(nil))
+}
+
+func startReceiver(t *testing.T, srv *httptest.Server) *receiver {
+	r := &receiver{srv: srv, status: func(int) int { return 200 }}
+	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		n := int(r.reqs.Add(1) - 1)
 		if u, p, ok := req.BasicAuth(); ok {
 			r.auth.Store(u + ":" + p)
@@ -83,6 +90,21 @@ func newReceiver(t *testing.T) *receiver {
 			w.WriteHeader(400)
 			return
 		}
+		r.statusMu.Lock()
+		bs := r.blockStatus
+		r.statusMu.Unlock()
+		if bs != nil && len(wr.Timeseries) > 0 {
+			first := -1
+			for _, l := range wr.Timeseries[0].Labels {
+				if l.Name == "seq" {
+					first, _ = strconv.Atoi(l.Value)
+				}
+			}
+			if code := bs(first); code != 200 {
+				w.WriteHeader(code)
+				return
+			}
+		}
 		r.mu.Lock()
 		for _, ts := range wr.Timeseries {
 			for _, l := range ts.Labels {
@@ -94,15 +116,47 @@ func newReceiver(t *testing.T) *receiver {
 			}
 		}
 		r.mu.Unlock()
-	}))
-	t.Cleanup(r.srv.Close)
+	})
+	srv.Start()
+	t.Cleanup(srv.Close)
 	return r
+}
+
+// restart closes r once its in-flight requests have returned and starts a
+// fresh receiver on the same address, so the writer keeps its queue
+// directory. A request the previous sender gave up on is then never recorded
+// by the new receiver, whatever status it would have read.
+func (r *receiver) restart(t *testing.T) *receiver {
+	t.Helper()
+	addr := r.srv.Listener.Addr().String()
+	r.srv.Close()
+	var ln net.Listener
+	var err error
+	for i := 0; i < 50; i++ {
+		if ln, err = net.Listen("tcp", addr); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatalf("listen again on %s: %v", addr, err)
+	}
+	srv := httptest.NewUnstartedServer(nil)
+	srv.Listener.Close()
+	srv.Listener = ln
+	return startReceiver(t, srv)
 }
 
 func (r *receiver) setStatus(f func(int) int) {
 	r.statusMu.Lock()
 	defer r.statusMu.Unlock()
 	r.status = f
+}
+
+func (r *receiver) setBlockStatus(f func(firstSeq int) int) {
+	r.statusMu.Lock()
+	defer r.statusMu.Unlock()
+	r.blockStatus = f
 }
 
 func (r *receiver) gotOrgs() []string {
@@ -186,6 +240,22 @@ func newTestPersistOpts(t *testing.T, dataDir string, opts ...config.WriterOptio
 
 func tryTestPersist(t *testing.T, dataDir string, opts ...config.WriterOption) (*persistState, error) {
 	t.Helper()
+	return tryTestPersistCfg(t, testPersistConfig(dataDir), 10, opts...)
+}
+
+func testPersistConfig(dataDir string) config.WriterPersist {
+	mem := 4
+	return config.WriterPersist{
+		Enable:            true,
+		DataDir:           dataDir,
+		MaxDiskUsageBytes: 64 << 20,
+		MaxInmemoryBlocks: &mem,
+		FlushInterval:     config.Duration(20 * time.Millisecond),
+	}
+}
+
+func tryTestPersistCfg(t *testing.T, cfg config.WriterPersist, batch int, opts ...config.WriterOption) (*persistState, error) {
+	t.Helper()
 	var m []Writer
 	for _, o := range opts {
 		o.DialTimeout, o.Timeout, o.MaxIdleConnsPerHost = 500, 500, 2
@@ -196,14 +266,7 @@ func tryTestPersist(t *testing.T, dataDir string, opts ...config.WriterOption) (
 		isolateDial(t, &w)
 		m = append(m, w)
 	}
-	mem := 4
-	p, err := newPersistState(m, config.WriterPersist{
-		Enable:            true,
-		DataDir:           dataDir,
-		MaxDiskUsageBytes: 64 << 20,
-		MaxInmemoryBlocks: &mem,
-		FlushInterval:     config.Duration(20 * time.Millisecond),
-	}, 10)
+	p, err := newPersistState(m, cfg, batch)
 	if err != nil {
 		return nil, err
 	}
@@ -315,6 +378,59 @@ func TestPersistDropsNonRetryable(t *testing.T) {
 	p.close()
 }
 
+// A block the remote keeps rejecting with 429 is retried until the disk limit
+// drops it. The sender must then move on to the oldest remaining block instead
+// of retrying the dropped one until the process restarts.
+func TestPersistRetriedBlockDroppedByDiskLimit(t *testing.T) {
+	r := newReceiver(t)
+	var rejected atomic.Int64
+	r.setBlockStatus(func(first int) int {
+		if first == 0 {
+			rejected.Add(1)
+			return 429
+		}
+		return 200
+	})
+	cfg := testPersistConfig(t.TempDir())
+	cfg.MaxInmemoryBlocks = nil // default number of in-memory blocks
+	cfg.MaxDiskUsageBytes = 128 << 10
+	p, err := tryTestPersistCfg(t, cfg, 100, config.WriterOption{Url: r.srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.start()
+	defer p.close()
+
+	// The first block is in flight and being retried before the rest arrives.
+	p.enqueue(series(0, 100))
+	waitFor(t, 5*time.Second, func() bool { return rejected.Load() >= 2 })
+	const n = 60000
+	p.enqueue(series(100, n))
+
+	waitFor(t, 20*time.Second, func() bool {
+		got := r.got()
+		return len(got) > 0 && got[len(got)-1] == n-1
+	})
+	s := p.senders[0]
+	if st := s.q.Stats(); st.DiskDroppedChunks == 0 {
+		t.Fatalf("expected the disk limit to drop the oldest chunks: %+v", st)
+	}
+	got := r.got()
+	if got[0] < 100 {
+		t.Fatalf("the rejected first block was accepted: got %v...", got[:10])
+	}
+	for i := 1; i < len(got); i++ {
+		if got[i] <= got[i-1] {
+			t.Fatalf("out of order or duplicate at %d: %d after %d", i, got[i], got[i-1])
+		}
+	}
+	retried := rejected.Load()
+	time.Sleep(50 * time.Millisecond)
+	if rejected.Load() != retried {
+		t.Fatal("the dropped block is still being retried")
+	}
+}
+
 // One writer hangs; the other must keep receiving and enqueue must not block.
 func TestPersistWriterIsolation(t *testing.T) {
 	good := newReceiver(t)
@@ -364,7 +480,7 @@ func TestPersistCloseAndResume(t *testing.T) {
 		t.Fatal("nothing should have been accepted")
 	}
 
-	r.setStatus(func(int) int { return 200 })
+	r = r.restart(t)
 	p2 := newTestPersist(t, dir, r.srv.URL)
 	p2.start()
 	p2.enqueue(series(137, 150))
@@ -690,7 +806,7 @@ func TestPersistTenantChangeIsolatesBacklog(t *testing.T) {
 	p.close()
 	dirA := queueDirName(optA.Url, optA, "")
 
-	r.setStatus(func(int) int { return 200 })
+	r = r.restart(t)
 	optB := config.WriterOption{Url: r.srv.URL, Headers: []string{"X-Scope-OrgID", "tenant-b"}}
 	p2 := newTestPersistOpts(t, dir, optB)
 	if p2.senders[0].queue == dirA {
@@ -703,6 +819,11 @@ func TestPersistTenantChangeIsolatesBacklog(t *testing.T) {
 	p2.close()
 	if !isSeq(r.got(), 50, 60) {
 		t.Fatalf("tenant b got %v, the backlog of tenant a leaked", r.got())
+	}
+	for _, org := range r.gotOrgs() {
+		if org != "tenant-b" {
+			t.Fatalf("writer of tenant b sent as %q", org)
+		}
 	}
 	want := fmt.Sprintf("persist_queue_id = %q", dirA)
 	if !strings.Contains(logs.String(), want) {
@@ -753,7 +874,7 @@ func TestPersistSkippedInTestMode(t *testing.T) {
 	}
 	defer running.Close()
 
-	r.setStatus(func(int) int { return 200 })
+	r = r.restart(t)
 	prev := config.Config
 	t.Cleanup(func() { config.Config = prev })
 	config.Config = &config.ConfigType{
@@ -915,7 +1036,7 @@ func TestPersistCloseAccountsForConcurrentWriteSamples(t *testing.T) {
 	waitFor(t, 2*time.Second, func() bool { return int(QueueMetrics().TotalCount) == producers*per-dropped })
 	persist, writers = nil, nil
 
-	r.setStatus(func(int) int { return 200 })
+	r = r.restart(t)
 	p2 := newTestPersist(t, dir, r.srv.URL)
 	p2.start()
 	waitFor(t, 5*time.Second, func() bool { return len(r.got())+dropped >= producers*per })
