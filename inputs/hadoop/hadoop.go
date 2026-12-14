@@ -53,11 +53,6 @@ func (ins *Hadoop) Init() error {
 
 	ins.components = singlylinkedlist.New()
 	policy := ins.FamilyPolicy()
-	// With an empty saslUsername, gokrb5 derives the SPN from a CNAME lookup
-	// that queries both A and AAAA records. A configured family forbids it.
-	if ins.UseSASL && ins.SaslUsername == "" && policy.Fixed() && !policy.Compatibility() {
-		return fmt.Errorf("useSASL requires saslUsername when ip_family is %s", policy)
-	}
 
 	for _, componentOption := range ins.Components {
 		c := &Component{
