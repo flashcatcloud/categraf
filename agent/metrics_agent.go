@@ -3,8 +3,10 @@ package agent
 import (
 	"errors"
 	"log"
+	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
@@ -113,6 +115,12 @@ type MetricsAgent struct {
 	InputFilters   map[string]struct{}
 	InputReaders   *Readers
 	InputProviders []inputs.Provider
+
+	// readers that were told to stop and may still be gathering, for
+	// WaitStopped. Entries are removed once the reader has exited, so readers
+	// stopped by an earlier Reload are still waited for at shutdown.
+	stoppedMu sync.Mutex
+	stopped   map[*InputReader]string
 }
 
 type Readers struct {
@@ -239,9 +247,64 @@ func (ma *MetricsAgent) Stop() error {
 		for sum, r := range inputs {
 			r.Stop()
 			ma.InputReaders.Del(name, sum)
+			ma.trackStopped(r, name+"/"+sum)
 		}
 	}
 	return nil
+}
+
+// trackStopped records a reader that was told to stop until it has exited.
+func (ma *MetricsAgent) trackStopped(r *InputReader, key string) {
+	ma.stoppedMu.Lock()
+	defer ma.stoppedMu.Unlock()
+	if ma.stopped == nil {
+		ma.stopped = map[*InputReader]string{}
+	}
+	for old := range ma.stopped {
+		select {
+		case <-old.done:
+			delete(ma.stopped, old)
+		default:
+		}
+	}
+	ma.stopped[r] = key
+}
+
+// WaitStopped waits until every reader that was told to stop (by Stop, also
+// an earlier one from Reload, or by DeregisterInput) has finished its current
+// gather and forwarded its samples, or until timeout. Stop only signals the
+// readers, so a gather in progress could otherwise write after the writer
+// queues are closed.
+func (ma *MetricsAgent) WaitStopped(timeout time.Duration) {
+	if ma == nil {
+		return
+	}
+	ma.stoppedMu.Lock()
+	stopped := make(map[*InputReader]string, len(ma.stopped))
+	for r, k := range ma.stopped {
+		stopped[r] = k
+	}
+	ma.stoppedMu.Unlock()
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	for r := range stopped {
+		select {
+		case <-r.done:
+		case <-deadline.C:
+			var running []string
+			for r, k := range stopped {
+				select {
+				case <-r.done:
+				default:
+					running = append(running, k)
+				}
+			}
+			sort.Strings(running)
+			log.Printf("W! %d inputs are still gathering after %s, samples they produce from now on are dropped: %s",
+				len(running), timeout, strings.Join(running, ", "))
+			return
+		}
+	}
 }
 
 func (ma *MetricsAgent) RegisterInput(name string, configs []cfg.ConfigWithFormat) {
@@ -335,6 +398,7 @@ func (ma *MetricsAgent) DeregisterInput(name string, sum string) {
 		for isum, input := range inputs {
 			if len(sum) == 0 || sum == isum {
 				input.Stop()
+				ma.trackStopped(input, name+"/"+isum)
 			}
 		}
 		ma.InputReaders.Del(name, sum)

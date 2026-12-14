@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/prometheus/prompb"
 
 	"flashcat.cloud/categraf/config"
@@ -35,15 +36,22 @@ type (
 
 var writers *Writers
 
+// newWriterFunc builds a writer; tests replace it.
+var newWriterFunc = newWriter
+
 func InitWriters() error {
 	writerMap := map[string]Writer{}
+	// list keeps every writer; writerMap keeps the last one per URL, which
+	// is what the synchronous path has always used.
+	var list []Writer
 	opts := config.Config.Writers
 	for _, opt := range opts {
-		writer, err := newWriter(opt)
+		writer, err := newWriterFunc(opt)
 		if err != nil {
 			return err
 		}
 		writerMap[opt.Url] = writer
+		list = append(list, writer)
 	}
 
 	writers = &Writers{
@@ -51,12 +59,41 @@ func InitWriters() error {
 		queue:     types.NewSafeListLimited[*prompb.TimeSeries](config.Config.WriterOpt.ChanSize),
 	}
 
+	p, err := setupPersist(list)
+	if err != nil {
+		return err
+	}
+	if p != nil {
+		p.registerMetrics(prometheus.DefaultRegisterer)
+		persist = p
+		p.start()
+	}
+
 	go writers.LoopRead()
 	return nil
 }
 
+// setupPersist opens the writer queues when writer_opt.persist is enabled.
+// Test mode (--test) only prints metrics, so it must not open, lock or replay
+// the queues of a running instance.
+func setupPersist(list []Writer) (*persistState, error) {
+	pc := config.Config.WriterOpt.Persist
+	if !pc.Enable {
+		return nil, nil
+	}
+	if config.Config.TestMode {
+		log.Println("I! test mode: writer_opt.persist is ignored, the writer queues are not opened")
+		return nil, nil
+	}
+	return newPersistState(list, pc, config.Config.WriterOpt.Batch)
+}
+
 func (ws *Writers) LoopRead() {
 	for {
+		if persist != nil && persist.loopStop.Load() {
+			close(persist.loopDone)
+			return
+		}
 		series := ws.queue.PopBackN(config.Config.WriterOpt.Batch)
 		if len(series) == 0 {
 			time.Sleep(time.Millisecond * 100)
@@ -93,6 +130,14 @@ func WriteSamples(samples []*types.Sample) {
 		}
 		items = append(items, item)
 	}
+	if persist != nil {
+		persist.intake.RLock()
+		defer persist.intake.RUnlock()
+		if persist.intakeClosed {
+			persist.dropClosed(len(items))
+			return
+		}
+	}
 	success := writers.queue.PushFrontN(items)
 	l := writers.queue.Len()
 	if !success {
@@ -120,12 +165,21 @@ func QueueMetrics() *Snapshot {
 }
 
 // WriteTimeSeries normalizes labels in place and writes prompb.TimeSeries to all writers.
+// With writer_opt.persist enabled it takes ownership of timeSeries and only
+// enqueues them; otherwise it blocks until every writer has answered.
 func WriteTimeSeries(timeSeries []prompb.TimeSeries) {
 	if len(timeSeries) == 0 {
 		return
 	}
 
 	normalizeTimeSeriesLabels(timeSeries)
+
+	if persist != nil {
+		// Only buffer here: each writer's queue sends on its own goroutine, so
+		// callers such as the remote write API never wait for the network.
+		persist.enqueue(timeSeries)
+		return
+	}
 
 	now := time.Now()
 	wg := sync.WaitGroup{}

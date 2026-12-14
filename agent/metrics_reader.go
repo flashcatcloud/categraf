@@ -17,6 +17,7 @@ type InputReader struct {
 	inputName  string
 	input      inputs.Input
 	quitChan   chan struct{}
+	done       chan struct{} // closed when startInput returns
 	runCounter uint64
 	waitGroup  sync.WaitGroup
 }
@@ -26,6 +27,7 @@ func newInputReader(inputName string, in inputs.Input) *InputReader {
 		inputName: inputName,
 		input:     in,
 		quitChan:  make(chan struct{}, 1),
+		done:      make(chan struct{}),
 	}
 }
 
@@ -35,6 +37,7 @@ func (r *InputReader) Stop() {
 }
 
 func (r *InputReader) startInput() {
+	defer close(r.done)
 	interval := config.GetInterval()
 	if r.input.GetInterval() > 0 {
 		interval = time.Duration(r.input.GetInterval())
