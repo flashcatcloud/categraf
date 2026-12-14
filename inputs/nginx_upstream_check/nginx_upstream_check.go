@@ -116,7 +116,7 @@ func (ins *Instance) createHTTPClient() (*http.Client, error) {
 	dialer := &net.Dialer{}
 
 	if ins.Interface != "" {
-		dialer.LocalAddr, err = localAddress(policy, ins.Interface)
+		dialer.LocalAddr, err = policy.LocalAddressByInterfaceName(ins.Interface)
 		if err != nil {
 			return nil, err
 		}

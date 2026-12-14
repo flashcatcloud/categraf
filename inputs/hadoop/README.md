@@ -38,6 +38,8 @@ realm = "EXAMPLE.COM"
 - `kerberosConfigPath`：Kerberos 配置文件路径。
 - `realm`：Kerberos 域。
 
+这些字段也可以直接写在配置文件根部（不放在 `[common]` 下）。两处都写时以 `[common]` 为准，`[common]` 中没写的字段沿用根部的值或默认值。
+
 ---
 
 ## 组件配置

@@ -23,7 +23,6 @@ import (
 	"github.com/pion/dtls/v3"
 
 	"golang.org/x/crypto/ocsp"
-	netproxy "golang.org/x/net/proxy"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
@@ -357,45 +356,14 @@ func (ins *Instance) serverName(u *url.URL) string {
 	return u.Hostname()
 }
 
-// tcpDialer returns the dialer of TCP targets. Under a fixed family policy
-// the direct connection, or the connection to the proxy, follows the policy;
-// otherwise the shared proxy dialer is used unchanged.
+// tcpDialer returns the dialer of TCP targets. The direct connection, or the
+// connection to the proxy, follows the family policy.
 func (ins *Instance) tcpDialer(policy netx.FamilyPolicy) (func(network, addr string, timeout time.Duration) (net.Conn, error), error) {
-	if !policy.Fixed() {
-		dialer, err := ins.Proxy()
-		if err != nil {
-			return nil, err
-		}
-		return dialer.DialTimeout, nil
+	dialer, err := ins.ProxyWithPolicy(policy)
+	if err != nil {
+		return nil, err
 	}
-	direct := policy.Dialer(&net.Dialer{})
-	var dialer netproxy.Dialer = direct
-	if ins.UseProxy {
-		var err error
-		if len(ins.ProxyURL) > 0 {
-			parsed, perr := url.Parse(ins.ProxyURL)
-			if perr != nil {
-				return nil, fmt.Errorf("error parsing proxy url %q: %w", ins.ProxyURL, perr)
-			}
-			if dialer, err = netproxy.FromURL(parsed, direct); err != nil {
-				return nil, err
-			}
-		} else {
-			dialer = netproxy.FromEnvironmentUsing(direct)
-		}
-	}
-	return func(network, addr string, timeout time.Duration) (net.Conn, error) {
-		ctx := context.Background()
-		if timeout != 0 {
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(ctx, timeout)
-			defer cancel()
-		}
-		if d, ok := dialer.(netproxy.ContextDialer); ok {
-			return d.DialContext(ctx, network, addr)
-		}
-		return dialer.Dial(network, addr)
-	}, nil
+	return dialer.DialTimeout, nil
 }
 
 func (ins *Instance) getCert(u *url.URL, timeout time.Duration) ([]*x509.Certificate, *[]byte, error) {
