@@ -12,6 +12,8 @@ func TestOutboundIPDNSAddressFamily(t *testing.T) {
 	t.Cleanup(func() { Config = original })
 	for _, value := range []string{"", "false", "TRUE", "true"} {
 		t.Run("env="+value, func(t *testing.T) {
+			// InitConfig in other tests freezes the environment; capture it afresh.
+			resetNetworkFamily(t)
 			t.Setenv("PREFER_IPV4_STACK", value)
 			counts := nettest.ObserveDNS(t, "probe.invalid.", net.IPv4(127, 0, 0, 1), nil)
 			Config = &ConfigType{Writers: []WriterOption{{Url: "http://probe.invalid.:18080/write"}}}

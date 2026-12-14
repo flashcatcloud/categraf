@@ -11,24 +11,13 @@ import (
 // of replacing the transport. Call it before the first request, never on a
 // shared transport or concurrently with requests.
 func ConfigureHTTPTransportFromEnv(transport *http.Transport) {
-	configureHTTPTransport(transport, PreferIPv4())
+	EnvPolicy().ConfigureHTTPTransport(transport)
 }
 
 // HTTPTransportConfigurerFromEnv captures the policy for SDKs which construct
 // or clone their final transport lazily, including credential refresh clients.
 func HTTPTransportConfigurerFromEnv() func(*http.Transport) {
-	enabled := PreferIPv4()
-	return func(transport *http.Transport) { configureHTTPTransport(transport, enabled) }
-}
-
-func configureHTTPTransport(transport *http.Transport, enabled bool) {
-	if !enabled {
-		return
-	}
-	configured := httpTransportWithPolicy(transport, true)
-	transport.DialContext = configured.DialContext
-	transport.DialTLSContext = configured.DialTLSContext
-	transport.ForceAttemptHTTP2 = configured.ForceAttemptHTTP2
+	return EnvPolicy().HTTPTransportConfigurer()
 }
 
 // HTTPTransportFromEnv returns a private transport when IPv4 mode is enabled,
@@ -36,11 +25,11 @@ func configureHTTPTransport(transport *http.Transport, enabled bool) {
 // source unchanged. The source may have been used already, but must not be
 // reconfigured concurrently with this call.
 func HTTPTransportFromEnv(transport *http.Transport) *http.Transport {
-	return httpTransportWithPolicy(transport, PreferIPv4())
+	return EnvPolicy().HTTPTransport(transport)
 }
 
-func httpTransportWithPolicy(transport *http.Transport, enabled bool) *http.Transport {
-	if !enabled {
+func httpTransportWithPolicy(transport *http.Transport, policy FamilyPolicy) *http.Transport {
+	if !policy.Fixed() {
 		return transport
 	}
 	t := transport.Clone()
@@ -61,9 +50,7 @@ func httpTransportWithPolicy(transport *http.Transport, enabled bool) *http.Tran
 			dial = (&net.Dialer{}).DialContext
 		}
 	}
-	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		return dial(ctx, networkForIPv4(network, true), addr)
-	}
+	t.DialContext = policy.WrapDial(dial)
 	dialTLS := t.DialTLSContext
 	if dialTLS == nil {
 		legacyDialTLS := t.DialTLS //nolint:staticcheck // Preserve caller-provided legacy TLS callbacks when DialTLSContext is absent.
@@ -74,9 +61,7 @@ func httpTransportWithPolicy(transport *http.Transport, enabled bool) *http.Tran
 		}
 	}
 	if dialTLS != nil {
-		t.DialTLSContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return dialTLS(ctx, networkForIPv4(network, true), addr)
-		}
+		t.DialTLSContext = policy.WrapDial(dialTLS)
 	}
 	return t
 }
@@ -84,22 +69,11 @@ func httpTransportWithPolicy(transport *http.Transport, enabled bool) *http.Tran
 // HTTPClientFromEnv preserves client settings and wraps standard transports.
 // Custom RoundTrippers must apply the policy to their underlying dialer instead.
 func HTTPClientFromEnv(client *http.Client) *http.Client {
-	if !PreferIPv4() {
-		return client
-	}
-	c := *client
-	transport := c.Transport
-	if transport == nil {
-		transport = http.DefaultTransport
-	}
-	if t, ok := transport.(*http.Transport); ok {
-		c.Transport = HTTPTransportFromEnv(t)
-	}
-	return &c
+	return EnvPolicy().HTTPClient(client)
 }
 
 // HTTPTransportConfigurerFromIPv4 returns a fixed IPv4 configurer for a policy
 // that has already been captured by an owning SDK client.
 func HTTPTransportConfigurerFromIPv4() func(*http.Transport) {
-	return func(t *http.Transport) { configureHTTPTransport(t, true) }
+	return IPv4Policy().HTTPTransportConfigurer()
 }
