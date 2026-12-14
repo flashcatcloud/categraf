@@ -18,7 +18,6 @@ import (
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/httpx"
-	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -179,10 +178,11 @@ func (ins *Instance) createHTTPClient() (*http.Client, error) {
 		return nil, err
 	}
 
+	policy := ins.FamilyPolicy()
 	dialer := &net.Dialer{}
 
 	if ins.Interface != "" {
-		dialer.LocalAddr, err = netx.LocalAddressByInterfaceName(ins.Interface)
+		dialer.LocalAddr, err = localAddress(policy, ins.Interface)
 		if err != nil {
 			return nil, err
 		}
@@ -193,8 +193,8 @@ func (ins *Instance) createHTTPClient() (*http.Client, error) {
 		return nil, err
 	}
 
-	client := httpx.CreateHTTPClient(httpx.TlsConfig(tlsCfg),
-		httpx.NetDialer(dialer), httpx.Proxy(proxy),
+	client := httpx.CreateHTTPClientWithPolicy(policy, httpx.TlsConfig(tlsCfg),
+		httpx.NetDialerWithPolicy(dialer, policy), httpx.Proxy(proxy),
 
 		httpx.DisableKeepAlives(*ins.DisableKeepAlives),
 		httpx.Timeout(time.Duration(ins.Timeout)),

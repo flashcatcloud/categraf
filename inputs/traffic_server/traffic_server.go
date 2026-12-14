@@ -14,7 +14,6 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
-	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -73,7 +72,7 @@ func (ins *Instance) Init() error {
 		ins.Method = "GET"
 	}
 
-	ins.client = netx.HTTPClientFromEnv(&http.Client{
+	ins.client = ins.FamilyPolicy().HTTPClient(&http.Client{
 		Timeout: time.Duration(ins.Timeout),
 	})
 

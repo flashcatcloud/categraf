@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/netip"
 	"os"
 	"sort"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/types"
 	"github.com/miekg/dns"
 )
@@ -78,9 +80,44 @@ type Instance struct {
 	Timeout int `toml:"timeout"`
 
 	ExpectQueryIps map[string][]string `toml:"expect_query_ips"`
+
+	// policy is the address-family policy captured at Init. It constrains
+	// only the transport to the DNS servers, never the queried record type.
+	policy netx.FamilyPolicy
+}
+
+// serverIP parses a server IP literal, including an IPv6 zone.
+func serverIP(server string) net.IP {
+	addr, err := netip.ParseAddr(server)
+	if err != nil {
+		return nil
+	}
+	return net.IP(addr.Unmap().AsSlice())
+}
+
+// strictFamily reports whether a configured ip_family restricts the servers.
+func (ins *Instance) strictFamily() bool {
+	return ins.policy.Fixed() && !ins.policy.Compatibility()
+}
+
+// serverNetwork returns the client network for a server: udp, tcp and
+// tcp-tls follow the family policy. Under the PREFER_IPV4_STACK
+// compatibility source an IP literal keeps its own family.
+func (ins *Instance) serverNetwork(server string) string {
+	if ins.policy.Compatibility() && serverIP(server) != nil {
+		return ins.Network
+	}
+	base, tls := strings.CutSuffix(ins.Network, "-tls")
+	network := ins.policy.Network(base)
+	if tls {
+		network += "-tls"
+	}
+	return network
 }
 
 func (ins *Instance) Init() error {
+	ins.policy = ins.FamilyPolicy()
+	autoDetected := false
 	if len(ins.Servers) == 0 && ins.EnableAutoDetectDnsServer {
 		resolvPath := "/etc/resolv.conf"
 		if _, err := os.Stat(resolvPath); os.IsNotExist(err) {
@@ -94,6 +131,7 @@ func (ins *Instance) Init() error {
 		}
 
 		ins.Servers = config.Servers
+		autoDetected = true
 	}
 
 	if len(ins.Servers) == 0 {
@@ -102,6 +140,28 @@ func (ins *Instance) Init() error {
 
 	if ins.Network == "" {
 		ins.Network = "udp"
+	}
+
+	if err := ins.policy.CheckNetwork(strings.TrimSuffix(ins.Network, "-tls")); err != nil {
+		return fmt.Errorf("network: %w", err)
+	}
+
+	if ins.strictFamily() {
+		servers := make([]string, 0, len(ins.Servers))
+		for _, server := range ins.Servers {
+			if ip := serverIP(server); ip != nil && !ins.policy.AllowsIP(ip) {
+				if !autoDetected {
+					return fmt.Errorf("server %s conflicts with ip_family %s", server, ins.policy)
+				}
+				log.Printf("W! dns_query: skipping auto-detected server %s, it conflicts with ip_family %s", server, ins.policy)
+				continue
+			}
+			servers = append(servers, server)
+		}
+		if len(servers) == 0 {
+			return fmt.Errorf("no auto-detected DNS server matches ip_family %s", ins.policy)
+		}
+		ins.Servers = servers
 	}
 
 	if len(ins.RecordType) == 0 {
@@ -210,7 +270,7 @@ func (ins *Instance) getDNSQueryTime(domain string, server string) (float64, int
 
 	c := new(dns.Client)
 	c.ReadTimeout = time.Duration(ins.Timeout) * time.Second
-	c.Net = ins.Network
+	c.Net = ins.serverNetwork(server)
 
 	m := new(dns.Msg)
 	recordType, err := ins.parseRecordType()

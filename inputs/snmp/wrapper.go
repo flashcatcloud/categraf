@@ -4,6 +4,8 @@ import (
 	"flashcat.cloud/categraf/pkg/netx"
 	"fmt"
 	"log"
+	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -167,12 +169,11 @@ func NewWrapper(s ClientConfig) (GosnmpWrapper, error) {
 // GoSNMP struct's corresponding fields.  This shouldn't be called
 // after using the wrapped GoSNMP struct, for example after
 // connecting.
-func (gs *GosnmpWrapper) SetAgent(agent string) error {
-	if !strings.Contains(agent, "://") {
-		agent = "udp://" + agent
-	}
-
-	u, err := url.Parse(agent)
+//
+// The transport follows the address-family policy; explicit udp4/udp6 and
+// tcp4/tcp6 schemes are kept, and conflicts are rejected by checkAgentFamily.
+func (gs *GosnmpWrapper) SetAgent(agent string, policy netx.FamilyPolicy) error {
+	u, err := parseAgent(agent)
 	if err != nil {
 		return err
 	}
@@ -184,7 +185,7 @@ func (gs *GosnmpWrapper) SetAgent(agent string) error {
 	// they can result in cryptic errors by net.Dial.
 	switch u.Scheme {
 	case "tcp", "tcp4", "tcp6", "udp", "udp4", "udp6":
-		gs.Transport = netx.NetworkFromEnv(u.Scheme)
+		gs.Transport = policy.Network(u.Scheme)
 	default:
 		return fmt.Errorf("unsupported scheme: %v", u.Scheme)
 	}
@@ -200,5 +201,33 @@ func (gs *GosnmpWrapper) SetAgent(agent string) error {
 		return fmt.Errorf("parsing port: %w", err)
 	}
 	gs.Port = uint16(port)
+	return nil
+}
+
+// parseAgent parses an agent address, defaulting the scheme to udp.
+func parseAgent(agent string) (*url.URL, error) {
+	if !strings.Contains(agent, "://") {
+		agent = "udp://" + agent
+	}
+	return url.Parse(agent)
+}
+
+// checkAgentFamily rejects, under a configured ip_family, an explicit
+// scheme or an IP literal of the other family. The PREFER_IPV4_STACK
+// compatibility source keeps them.
+func checkAgentFamily(policy netx.FamilyPolicy, agent string) error {
+	if !policy.Fixed() || policy.Compatibility() {
+		return nil
+	}
+	u, err := parseAgent(agent)
+	if err != nil {
+		return nil // reported when connecting
+	}
+	if err := policy.CheckNetwork(u.Scheme); err != nil {
+		return fmt.Errorf("agent %s: %w", agent, err)
+	}
+	if addr, err := netip.ParseAddr(u.Hostname()); err == nil && !policy.AllowsIP(net.IP(addr.Unmap().AsSlice())) {
+		return fmt.Errorf("agent %s conflicts with ip_family %s", agent, policy)
+	}
 	return nil
 }

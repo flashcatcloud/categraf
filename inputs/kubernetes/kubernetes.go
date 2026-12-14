@@ -12,7 +12,6 @@ import (
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/filter"
-	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
 )
@@ -103,7 +102,7 @@ func (ins *Instance) Init() error {
 	}
 	ins.labelFilter = labelFilter
 	if transport, ok := ins.RoundTripper.(*http.Transport); ok {
-		ins.RoundTripper = netx.HTTPTransportFromEnv(transport)
+		ins.RoundTripper = ins.FamilyPolicy().HTTPTransport(transport)
 	}
 	if ins.RoundTripper == nil {
 		if err := ins.initHTTPTransport(); err != nil {
@@ -325,7 +324,7 @@ func (ins *Instance) initHTTPTransport() error {
 	if ins.ResponseTimeout < config.Duration(time.Second) {
 		ins.ResponseTimeout = config.Duration(time.Second * 5)
 	}
-	ins.RoundTripper = netx.HTTPTransportFromEnv(&http.Transport{
+	ins.RoundTripper = ins.FamilyPolicy().HTTPTransport(&http.Transport{
 		TLSHandshakeTimeout:   5 * time.Second,
 		TLSClientConfig:       tlsCfg,
 		ResponseHeaderTimeout: time.Duration(ins.ResponseTimeout),

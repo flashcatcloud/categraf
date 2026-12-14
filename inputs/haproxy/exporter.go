@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	_ "net/http/pprof"
 	"net/url"
@@ -241,8 +242,9 @@ type Exporter struct {
 	excludedServerStates           map[string]struct{}
 }
 
-// NewExporter returns an initialized Exporter.
-func NewExporter(uri string, sslVerify, proxyFromEnv bool, selectedServerMetrics map[int]metricInfo, excludedServerStates string, timeout time.Duration) (*Exporter, error) {
+// NewExporter returns an initialized Exporter whose HTTP and stats socket
+// connections follow policy.
+func NewExporter(uri string, sslVerify, proxyFromEnv bool, selectedServerMetrics map[int]metricInfo, excludedServerStates string, timeout time.Duration, policy netx.FamilyPolicy) (*Exporter, error) {
 	u, err := url.Parse(uri)
 	if err != nil {
 		return nil, err
@@ -252,13 +254,13 @@ func NewExporter(uri string, sslVerify, proxyFromEnv bool, selectedServerMetrics
 	var fetchStat func() (io.ReadCloser, error)
 	switch u.Scheme {
 	case "http", "https", "file":
-		fetchStat = fetchHTTP(uri, sslVerify, proxyFromEnv, timeout)
+		fetchStat = fetchHTTP(uri, sslVerify, proxyFromEnv, timeout, policy)
 	case "unix":
-		fetchInfo = fetchUnix("unix", u.Path, showInfoCmd, timeout)
-		fetchStat = fetchUnix("unix", u.Path, showStatCmd, timeout)
+		fetchInfo = fetchUnix("unix", u.Path, showInfoCmd, timeout, policy)
+		fetchStat = fetchUnix("unix", u.Path, showStatCmd, timeout, policy)
 	case "tcp":
-		fetchInfo = fetchUnix("tcp", u.Host, showInfoCmd, timeout)
-		fetchStat = fetchUnix("tcp", u.Host, showStatCmd, timeout)
+		fetchInfo = fetchUnix("tcp", u.Host, showInfoCmd, timeout, policy)
+		fetchStat = fetchUnix("tcp", u.Host, showStatCmd, timeout, policy)
 	default:
 		return nil, fmt.Errorf("unsupported scheme: %q", u.Scheme)
 	}
@@ -323,8 +325,8 @@ func (e *Exporter) Collect(ch chan<- prometheus.Metric) {
 	ch <- e.csvParseFailures
 }
 
-func fetchHTTP(uri string, sslVerify, proxyFromEnv bool, timeout time.Duration) func() (io.ReadCloser, error) {
-	client := newHTTPClient(sslVerify, proxyFromEnv, timeout)
+func fetchHTTP(uri string, sslVerify, proxyFromEnv bool, timeout time.Duration, policy netx.FamilyPolicy) func() (io.ReadCloser, error) {
+	client := newHTTPClient(sslVerify, proxyFromEnv, timeout, policy)
 	return func() (io.ReadCloser, error) {
 		resp, err := client.Get(uri)
 		if err != nil {
@@ -338,20 +340,21 @@ func fetchHTTP(uri string, sslVerify, proxyFromEnv bool, timeout time.Duration) 
 	}
 }
 
-func newHTTPClient(sslVerify, proxyFromEnv bool, timeout time.Duration) *http.Client {
+func newHTTPClient(sslVerify, proxyFromEnv bool, timeout time.Duration, policy netx.FamilyPolicy) *http.Client {
 	tr := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: !sslVerify}}
 	if proxyFromEnv {
 		tr.Proxy = http.ProxyFromEnvironment
 	}
 	return &http.Client{
 		Timeout:   timeout,
-		Transport: netx.HTTPTransportFromEnv(tr),
+		Transport: policy.HTTPTransport(tr),
 	}
 }
 
-func fetchUnix(scheme, address, cmd string, timeout time.Duration) func() (io.ReadCloser, error) {
+func fetchUnix(scheme, address, cmd string, timeout time.Duration, policy netx.FamilyPolicy) func() (io.ReadCloser, error) {
+	dialer := policy.Dialer(&net.Dialer{Timeout: timeout})
 	return func() (io.ReadCloser, error) {
-		f, err := netx.DialTimeout(scheme, address, timeout)
+		f, err := dialer.Dial(scheme, address)
 		if err != nil {
 			return nil, err
 		}

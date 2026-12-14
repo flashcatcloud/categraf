@@ -2,12 +2,15 @@ package cfg
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"path"
 	"strings"
 
+	"github.com/BurntSushi/toml"
 	"github.com/koding/multiconfig"
 	"github.com/toolkits/pkg/file"
+	"gopkg.in/yaml.v3"
 )
 
 type ConfigFormat string
@@ -142,4 +145,19 @@ func LoadSingleConfig(c ConfigWithFormat, configPtr interface{}) error {
 		Validator: multiconfig.MultiValidator(&multiconfig.RequiredValidator{}),
 	}
 	return m.Load(configPtr)
+}
+
+// RootKeys decodes only the top-level keys of a single configuration.
+func RootKeys(c ConfigWithFormat) (map[string]interface{}, error) {
+	keys := make(map[string]interface{})
+	var err error
+	switch c.Format {
+	case YamlFormat:
+		err = yaml.Unmarshal([]byte(c.Config), &keys)
+	case JsonFormat:
+		err = json.Unmarshal([]byte(c.Config), &keys)
+	default:
+		_, err = toml.Decode(c.Config, &keys)
+	}
+	return keys, err
 }

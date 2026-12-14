@@ -14,7 +14,6 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
-	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -81,7 +80,7 @@ func (i *Instance) Init() error {
 		jar, _ := cookiejar.New(nil)
 		i.Addresses[idx].baseURL = base
 		i.Addresses[idx].InitHTTPClientConfig()
-		i.Addresses[idx].client = netx.HTTPClientFromEnv(&http.Client{
+		i.Addresses[idx].client = i.FamilyPolicy().HTTPClient(&http.Client{
 			Transport: &http.Transport{
 				TLSClientConfig: &tls.Config{
 					InsecureSkipVerify: true,

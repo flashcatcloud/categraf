@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"flashcat.cloud/categraf/internal/nettest"
+	"flashcat.cloud/categraf/pkg/netx"
 	"fmt"
 	"io"
 	"net"
@@ -28,7 +29,7 @@ func TestDriverPreloginIPv4(t *testing.T) {
 			})
 			_, port, _ := net.SplitHostPort(addr)
 			dsn := fmt.Sprintf("server=example.com.;port=%s;user id=fixture;password=fixture;connection timeout=1;encrypt=disable", port)
-			db, err := openPoolFromEnv(dsn)
+			db, err := openPool(dsn, netx.EnvPolicy())
 			if err != nil {
 				t.Fatal(err)
 			}

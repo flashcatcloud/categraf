@@ -132,5 +132,5 @@ func (ins *Instance) createClient(url string) (*jolokia.Client, error) {
 		ResponseTimeout: time.Duration(ins.ResponseTimeout),
 		ClientConfig:    ins.ClientConfig,
 		ProxyConfig:     proxyConfig,
-	})
+	}, ins.FamilyPolicy())
 }

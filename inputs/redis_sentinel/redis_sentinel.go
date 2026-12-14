@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/url"
 	"strconv"
 	"strings"
@@ -13,7 +14,6 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
-	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
 	"github.com/go-redis/redis/v8"
@@ -70,6 +70,7 @@ func (ins *Instance) Init() error {
 		return types.ErrInstancesEmpty
 	}
 
+	policy := ins.FamilyPolicy()
 	ins.clients = make([]*RedisSentinelClient, len(ins.Servers))
 	tlsConfig, err := ins.ClientConfig.TLSConfig()
 	if err != nil {
@@ -95,6 +96,9 @@ func (ins *Instance) Init() error {
 			address = u.Host
 			tags["source"] = u.Hostname()
 			tags["port"] = u.Port()
+			if ip := net.ParseIP(u.Hostname()); ip != nil && policy.Fixed() && !policy.Compatibility() && !policy.AllowsIP(ip) {
+				return fmt.Errorf("server %s conflicts with ip_family %s", u.Host, policy)
+			}
 		case "unix":
 			address = u.Path
 			tags["socket"] = u.Path
@@ -106,7 +110,7 @@ func (ins *Instance) Init() error {
 			&redis.Options{
 				Addr:      address,
 				Password:  password,
-				Network:   netx.NetworkFromEnv(u.Scheme),
+				Network:   policy.Network(u.Scheme),
 				PoolSize:  1,
 				TLSConfig: tlsConfig,
 			},

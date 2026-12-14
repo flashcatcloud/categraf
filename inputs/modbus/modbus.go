@@ -214,6 +214,18 @@ func (ins *Instance) Init() error {
 	return nil
 }
 
+// familyDial applies a fixed family policy to the TCP handler's dial
+// callback, keeping its timeout; otherwise the callback is unchanged.
+func familyDial(policy netx.FamilyPolicy, dial func(context.Context, string, string) (net.Conn, error), timeout time.Duration) func(context.Context, string, string) (net.Conn, error) {
+	if !policy.Fixed() {
+		return dial
+	}
+	if dial == nil {
+		dial = (&net.Dialer{Timeout: timeout}).DialContext
+	}
+	return policy.WrapDial(dial)
+}
+
 func (ins *Instance) initClient() error {
 	u, err := url.Parse(ins.Controller)
 	if err != nil {
@@ -231,38 +243,27 @@ func (ins *Instance) initClient() error {
 		if err != nil {
 			return err
 		}
+		policy := ins.FamilyPolicy()
+		if ip := net.ParseIP(host); ip != nil && policy.Fixed() && !policy.Compatibility() && !policy.AllowsIP(ip) {
+			return fmt.Errorf("controller %s conflicts with ip_family %s", ins.Controller, policy)
+		}
 		switch ins.TransmissionMode {
 		case "", "auto", "TCP":
 			handler := mb.NewTCPClientHandler(host + ":" + port)
 			handler.Timeout = time.Duration(ins.Timeout)
-			if netx.PreferIPv4() {
-				if handler.Dial == nil {
-					handler.Dial = (&net.Dialer{Timeout: handler.Timeout}).DialContext
-				}
-				handler.Dial = netx.DialFuncFromEnv(handler.Dial)
-			}
+			handler.Dial = familyDial(policy, handler.Dial, handler.Timeout)
 			handler.Logger = tracelog
 			ins.handler = handler
 		case "RTUoverTCP":
 			handler := mb.NewRTUOverTCPClientHandler(host + ":" + port)
 			handler.Timeout = time.Duration(ins.Timeout)
-			if netx.PreferIPv4() {
-				if handler.Dial == nil {
-					handler.Dial = (&net.Dialer{Timeout: handler.Timeout}).DialContext
-				}
-				handler.Dial = netx.DialFuncFromEnv(handler.Dial)
-			}
+			handler.Dial = familyDial(policy, handler.Dial, handler.Timeout)
 			handler.Logger = tracelog
 			ins.handler = handler
 		case "ASCIIoverTCP":
 			handler := mb.NewASCIIOverTCPClientHandler(host + ":" + port)
 			handler.Timeout = time.Duration(ins.Timeout)
-			if netx.PreferIPv4() {
-				if handler.Dial == nil {
-					handler.Dial = (&net.Dialer{Timeout: handler.Timeout}).DialContext
-				}
-				handler.Dial = netx.DialFuncFromEnv(handler.Dial)
-			}
+			handler.Dial = familyDial(policy, handler.Dial, handler.Timeout)
 			handler.Logger = tracelog
 			ins.handler = handler
 		default:

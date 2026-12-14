@@ -37,6 +37,8 @@ type Component struct {
 	ComponentOption
 	httpClient       *http.Client
 	metricsWhiteList *singlylinkedlist.List
+	// policy is the plugin ip_family, captured by Initialize for HTTP and KDC.
+	policy netx.FamilyPolicy
 }
 
 type MetricsData struct {
@@ -188,10 +190,11 @@ func (c *Component) filterMetricsValue(clearedMetricsKey string, metricsValue in
 	return metricsData, nil
 }
 
-func (c *Component) Initialize(commonConfig CommonConfig) error {
+func (c *Component) Initialize(commonConfig CommonConfig, policy netx.FamilyPolicy) error {
 	c.metricsWhiteList = singlylinkedlist.New()
 	c.CommonConfig = commonConfig
-	c.httpClient = netx.HTTPClientFromEnv(&http.Client{Timeout: 5 * time.Second})
+	c.policy = policy
+	c.httpClient = policy.HTTPClient(&http.Client{Timeout: 5 * time.Second})
 	// 使用配置的白名单
 	if len(c.ComponentOption.WhiteList) > 0 {
 		for _, metricsKey := range c.ComponentOption.WhiteList {
@@ -243,7 +246,7 @@ func (e *Component) getDataWithSpnego(requestURL string) (map[string]interface{}
 		errInfo := fmt.Sprintf("could not load krb5.conf %s", err)
 		return nil, errors.New(errInfo)
 	}
-	cl := client.NewWithKeytab(SaslUsername, krb5Conf.Realms[0].Realm, kt, krb5Conf, client.DisablePAFXFAST(e.SaslDisablePAFXFast), client.NetworkPolicy(netx.NetworkPolicyFromEnv()))
+	cl := client.NewWithKeytab(SaslUsername, krb5Conf.Realms[0].Realm, kt, krb5Conf, client.DisablePAFXFAST(e.SaslDisablePAFXFast), client.NetworkPolicy(e.policy.Network))
 	// Log in the client
 	err = cl.Login()
 	if err != nil {

@@ -98,6 +98,14 @@ func NetDialer(dialer *net.Dialer) Option {
 		client.Transport.(*http.Transport).DialContext = netx.DialContextFromEnv(dialer)
 	}
 }
+
+// NetDialerWithPolicy installs dialer with a resolved address-family policy.
+func NetDialerWithPolicy(dialer *net.Dialer, policy netx.FamilyPolicy) Option {
+	return func(client *http.Client) {
+		client.Transport.(*http.Transport).DialContext = policy.DialContext(dialer)
+	}
+}
+
 func FollowRedirects(followRedirects bool) Option {
 	return func(client *http.Client) {
 		if !followRedirects {
@@ -122,4 +130,16 @@ func CreateHTTPClient(opts ...Option) *http.Client {
 		opt(client)
 	}
 	return netx.HTTPClientFromEnv(client)
+}
+
+// CreateHTTPClientWithPolicy is CreateHTTPClient for a resolved policy. Use
+// NetDialerWithPolicy rather than NetDialer for a custom dialer.
+func CreateHTTPClientWithPolicy(policy netx.FamilyPolicy, opts ...Option) *http.Client {
+	client := &http.Client{
+		Transport: &http.Transport{},
+	}
+	for _, opt := range opts {
+		opt(client)
+	}
+	return policy.HTTPClient(client)
 }

@@ -13,7 +13,6 @@ import (
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/conv"
-	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
 	"github.com/go-redis/redis/v8"
@@ -56,9 +55,9 @@ func (ins *Instance) Init() error {
 		Password: ins.Password,
 		PoolSize: ins.PoolSize,
 	}
-	if netx.PreferIPv4() {
+	if policy := ins.FamilyPolicy(); policy.Fixed() {
 		// Match the SDK's default network inference before choosing a family.
-		redisOptions.Network = "tcp4"
+		redisOptions.Network = policy.Network("tcp")
 		if strings.HasPrefix(redisOptions.Addr, "/") {
 			redisOptions.Network = "unix"
 		}

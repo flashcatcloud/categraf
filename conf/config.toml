@@ -27,6 +27,26 @@ providers = ["local"]
 # However, utilizing the concurrency setting can help mitigate this issue and optimize the response time.
 concurrency = -1
 
+# Address family of outbound connections: "auto" | "ipv4" | "ipv6". Unset keeps
+# PREFER_IPV4_STACK=true (IPv4) or the original dual-stack behavior. A fixed
+# family queries only A or AAAA records and never retries over the other family.
+# Global and module settings require a restart.
+# ip_family = "ipv4"
+# Reject components that cannot apply a global fixed family (default true).
+# Set false to keep their original behavior with a warning instead.
+# ip_family_strict = true
+
+# Per-module ip_family. Valid modules: agent.writer, agent.heartbeat,
+# agent.http_provider, agent.ibex, agent.upgrade, agent.prometheus, logs.http,
+# logs.tcp, logs.kafka, logs.docker, logs.kubelet
+# [global.network_overrides]
+# "agent.writer" = "ipv4"
+#
+# Plugins accept ip_family at the root of a single-file plugin configuration
+# or in each [[instances]]: instance -> plugin -> global.ip_family ->
+# PREFER_IPV4_STACK. With several files in one plugin directory, set it per
+# instance.
+
 # Setting http.ignore_global_labels = true if disabled report custom labels
 [global.labels]
 # region = "shanghai"

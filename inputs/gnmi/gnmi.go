@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +20,7 @@ import (
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/choice"
+	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
 )
@@ -54,6 +57,8 @@ type (
 
 	Instance struct {
 		config.InstanceConfig
+		// policy is the address-family policy captured at Init.
+		policy netx.FamilyPolicy
 
 		Addresses           []string          `toml:"addresses"`
 		Subscriptions       []Subscription    `toml:"subscription"`
@@ -142,6 +147,18 @@ type TagSubscription struct {
 func (c *Instance) Init() error {
 	if len(c.Addresses) == 0 {
 		return types.ErrInstancesEmpty
+	}
+	c.policy = c.FamilyPolicy()
+	if c.policy.Fixed() && !c.policy.Compatibility() {
+		for _, address := range c.Addresses {
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				continue
+			}
+			if addr, err := netip.ParseAddr(host); err == nil && !c.policy.AllowsIP(net.IP(addr.Unmap().AsSlice())) {
+				return fmt.Errorf("address %s conflicts with ip_family %s", address, c.policy)
+			}
+		}
 	}
 	if len(c.Encoding) == 0 {
 		c.Encoding = "proto"
@@ -291,6 +308,7 @@ func (c *Instance) run(ctx context.Context) {
 
 			h := handler{
 				address:             addr,
+				policy:              c.policy,
 				aliases:             c.internalAliases,
 				tagsubs:             c.TagSubscriptions,
 				subs:                c.Subscriptions,

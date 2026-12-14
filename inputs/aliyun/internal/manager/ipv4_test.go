@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"flashcat.cloud/categraf/internal/nettest"
+	"flashcat.cloud/categraf/pkg/netx"
 	cms "github.com/alibabacloud-go/cms-20190101/v8/client"
 	cmsv2 "github.com/alibabacloud-go/cms-export-20211101/v2/client"
 	"github.com/alibabacloud-go/tea/tea"
@@ -46,7 +47,7 @@ func TestCMSPrivatePoolsAndClose(t *testing.T) {
 	endpoint := strings.TrimPrefix(strings.Replace(server.URL, "127.0.0.1", "example.com.", 1), "http://")
 	for rebuild := 0; rebuild < 2; rebuild++ {
 		t.Setenv("PREFER_IPV4_STACK", "true")
-		m, err := New(NewCmsClient("fixture-key", "fixture-secret", "fixture-region", endpoint), NewCmsV2Client("fixture-key", "fixture-secret", "fixture-region", endpoint))
+		m, err := New(NewCmsClient("fixture-key", "fixture-secret", "fixture-region", endpoint, netx.EnvPolicy()), NewCmsV2Client("fixture-key", "fixture-secret", "fixture-region", endpoint, netx.EnvPolicy()))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -136,7 +137,7 @@ func TestCMSSOCKSFirstHopPolicy(t *testing.T) {
 		<-done
 	})
 	_, port, _ := net.SplitHostPort(proxyAddress)
-	m, err := New(NewCmsClient("fixture", "fixture", "fixture", "remote-only.invalid:8080"))
+	m, err := New(NewCmsClient("fixture", "fixture", "fixture", "remote-only.invalid:8080", netx.EnvPolicy()))
 	if err != nil {
 		t.Fatal(err)
 	}

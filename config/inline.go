@@ -7,6 +7,7 @@ import (
 	"github.com/prometheus/common/model"
 
 	"flashcat.cloud/categraf/pkg/filter"
+	"flashcat.cloud/categraf/pkg/netx"
 	modelLabel "flashcat.cloud/categraf/pkg/prom/labels"
 	"flashcat.cloud/categraf/pkg/relabel"
 	"flashcat.cloud/categraf/types"
@@ -44,7 +45,39 @@ type InternalConfig struct {
 
 	// whether debug
 	DebugMod bool `toml:"-"`
+
+	// IPFamily selects the address family of this plugin or instance:
+	// auto, ipv4 or ipv6. nil inherits; see docs/ip-family.md.
+	IPFamily *string `toml:"ip_family"`
+	// familyPolicy is resolved by inputs.PrepareInputFamily before Init.
+	familyPolicy   netx.FamilyPolicy `toml:"-"`
+	familyResolved bool              `toml:"-"`
 }
+
+// FamilyValue returns the configured ip_family of this scope, nil if unset.
+func (ic *InternalConfig) FamilyValue() *string { return ic.IPFamily }
+
+// SetFamilyPolicy records the policy resolved for this plugin or instance.
+func (ic *InternalConfig) SetFamilyPolicy(p netx.FamilyPolicy) {
+	ic.familyPolicy = p
+	ic.familyResolved = true
+}
+
+// FamilyPolicy returns the resolved address-family policy. Inputs started
+// by the agent are resolved with their plugin and instance settings before
+// Init; others fall back to their own setting, global.ip_family and
+// PREFER_IPV4_STACK.
+func (ic *InternalConfig) FamilyPolicy() netx.FamilyPolicy {
+	if ic.familyResolved {
+		return ic.familyPolicy
+	}
+	p, err := ResolveFamily(netx.FamilyScope{Source: netx.SourcePlugin, Value: ic.IPFamily})
+	if err != nil {
+		p, _ = ResolveFamily()
+	}
+	return p
+}
+
 type RelabelConfig struct {
 	// A list of labels from which values are taken and concatenated
 	// with the configured separator in order.

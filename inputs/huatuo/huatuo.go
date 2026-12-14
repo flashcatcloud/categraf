@@ -21,7 +21,6 @@ import (
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/parser"
 	"flashcat.cloud/categraf/parser/prometheus"
-	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -108,7 +107,7 @@ func (ins *Instance) Init() error {
 	if ins.Timeout > 0 {
 		timeout = time.Duration(ins.Timeout)
 	}
-	ins.client = netx.HTTPClientFromEnv(&http.Client{Timeout: timeout})
+	ins.client = ins.FamilyPolicy().HTTPClient(&http.Client{Timeout: timeout})
 
 	if ins.InstallPath != "" {
 		// Local Managed Mode

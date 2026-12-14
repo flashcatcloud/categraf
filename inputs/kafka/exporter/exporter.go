@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"flashcat.cloud/categraf/pkg/kafkax"
+	"flashcat.cloud/categraf/pkg/netx"
 	"fmt"
 	"os"
 	"regexp"
@@ -104,6 +105,10 @@ type Options struct {
 	DialTimeout  time.Duration
 	ReadTimeout  time.Duration
 	WriteTimeout time.Duration
+
+	// FamilyPolicy is the owning instance's address-family policy, captured
+	// by the Kafka client factory (including rebuilds) and ZooKeeper client.
+	FamilyPolicy netx.FamilyPolicy
 }
 
 // CanReadCertAndKey returns true if the certificate and key files already exists,
@@ -218,7 +223,7 @@ func New(logger log.Logger, opts Options, topicFilter, topicExclude, groupFilter
 	}
 
 	if opts.UseZooKeeperLag {
-		zookeeperClient, err = kafkax.NewKazooFromEnv(opts.UriZookeeper, nil)
+		zookeeperClient, err = kafkax.NewKazoo(opts.UriZookeeper, nil, opts.FamilyPolicy)
 		if err != nil {
 			level.Error(logger).Log("msg", "Error connecting to ZooKeeper", "err", err.Error())
 			return nil, err
@@ -233,7 +238,7 @@ func New(logger log.Logger, opts Options, topicFilter, topicExclude, groupFilter
 
 	config.Metadata.RefreshFrequency = interval
 
-	newClient := kafkax.NewClientFactory(config, opts.Uri)
+	newClient := kafkax.NewClientFactoryWithPolicy(config, opts.Uri, opts.FamilyPolicy)
 	client, err := newClient()
 
 	if err != nil {

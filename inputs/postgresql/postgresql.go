@@ -120,7 +120,7 @@ func (ins *Instance) Init() error {
 		ins.Address = localhost
 	}
 
-	connConfig, err := parseConnectionConfig(ins.Address)
+	connConfig, err := parseConnectionConfig(ins.Address, ins.FamilyPolicy())
 	if err != nil {
 		log.Println("E! can't parse address :", err)
 		return err

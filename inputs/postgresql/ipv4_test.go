@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"flashcat.cloud/categraf/internal/nettest"
+	"flashcat.cloud/categraf/pkg/netx"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgproto3"
 )
@@ -94,7 +95,7 @@ func TestPostgreSQLIPv4DNSAndFallback(t *testing.T) {
 				if secure {
 					dsn = fmt.Sprintf("host=example.com.,example.com. port=%s,%s user=test sslmode=verify-full sslrootcert=%s connect_timeout=2", closedPort, port, caFile)
 				}
-				cfg, err := parseConnectionConfig(dsn)
+				cfg, err := parseConnectionConfig(dsn, netx.EnvPolicy())
 				if err != nil {
 					t.Fatal(err)
 				}

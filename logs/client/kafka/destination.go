@@ -166,9 +166,9 @@ func newDestination(endpoint logsconfig.Endpoint, contentType string, destinatio
 	}
 
 	brokers := strings.Split(endpoint.Addr, ",")
-	producerConfig, brokers, err := kafkax.PrepareIPv4Config(coreconfig.Config.Logs.Config, brokers)
+	producerConfig, brokers, err := kafkax.PrepareConfig(coreconfig.Config.Logs.Config, brokers, coreconfig.MustModuleFamily(coreconfig.ModuleLogsKafka))
 	if err != nil {
-		return nil, fmt.Errorf("kafka IPv4 policy: %w", err)
+		return nil, fmt.Errorf("kafka ip_family policy: %w", err)
 	}
 	c, err := New(typ, brokers, producerConfig)
 	if err != nil {

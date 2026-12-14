@@ -14,7 +14,6 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
-	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
 )
@@ -113,10 +112,11 @@ func (ins *Instance) createHTTPClient() (*http.Client, error) {
 		return nil, err
 	}
 
+	policy := ins.FamilyPolicy()
 	dialer := &net.Dialer{}
 
 	if ins.Interface != "" {
-		dialer.LocalAddr, err = netx.LocalAddressByInterfaceName(ins.Interface)
+		dialer.LocalAddr, err = localAddress(policy, ins.Interface)
 		if err != nil {
 			return nil, err
 		}
@@ -137,7 +137,7 @@ func (ins *Instance) createHTTPClient() (*http.Client, error) {
 		trans.TLSClientConfig = tlsCfg
 	}
 
-	client := netx.HTTPClientFromEnv(&http.Client{
+	client := policy.HTTPClient(&http.Client{
 		Transport: trans,
 		Timeout:   time.Duration(ins.Timeout),
 	})

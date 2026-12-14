@@ -2,7 +2,6 @@ package snmp_zabbix
 
 import (
 	"context"
-	"flashcat.cloud/categraf/pkg/netx"
 	"fmt"
 	"log"
 	"net"
@@ -513,7 +512,7 @@ func (m *SNMPClientManager) createClient(agent string) (*gosnmp.GoSNMP, error) {
 		Retries:                 m.config.Retries,
 		MaxRepetitions:          uint32(m.config.MaxRepetitions),
 		MaxOids:                 gosnmp.MaxOids, // 默认值
-		Transport:               netx.NetworkFromEnv(network),
+		Transport:               m.config.FamilyPolicy().Network(network),
 		UseUnconnectedUDPSocket: m.config.UnconnectedUDPSocket,
 	}
 	if m.config.DebugMode {

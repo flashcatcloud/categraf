@@ -19,6 +19,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	internalaws "flashcat.cloud/categraf/pkg/aws"
+	"flashcat.cloud/categraf/pkg/netx"
 	"io"
 	"log"
 	"net/http"
@@ -41,9 +42,11 @@ type AWSSigningTransport struct {
 	region string
 }
 
-func NewAWSSigningTransport(transport http.RoundTripper, region string, roleArn string) (*AWSSigningTransport, error) {
+// NewAWSSigningTransport signs requests sent through transport. The AWS
+// credential clients (IMDS, endpoint, SSO and STS) follow policy.
+func NewAWSSigningTransport(transport http.RoundTripper, region string, roleArn string, policy netx.FamilyPolicy) (*AWSSigningTransport, error) {
 	// Only set region explicitly when provided; otherwise allow env/IMDS resolution
-	opts := internalaws.HTTPClientOptionsFromEnv()
+	opts := internalaws.HTTPClientOptions(policy)
 	if region != "" {
 		opts = append(opts, config.WithRegion(region))
 	}

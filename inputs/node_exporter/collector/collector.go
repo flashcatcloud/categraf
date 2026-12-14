@@ -23,6 +23,8 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+
+	"flashcat.cloud/categraf/pkg/netx"
 )
 
 // Namespace defines the common namespace to be used by all metrics.
@@ -119,8 +121,11 @@ func (nc *NodeCollector) Init(filters ...string) {
 	paramsInit(params)
 }
 
-// NewNodeCollector creates a new NodeCollector.
-func NewNodeCollector(debugMode bool, filters ...string) (*NodeCollector, error) {
+// NewNodeCollector creates a new NodeCollector. Collectors opening network
+// connections capture policy while they are created.
+func NewNodeCollector(debugMode bool, policy netx.FamilyPolicy, filters ...string) (*NodeCollector, error) {
+	familyPolicy.Store(&policy)
+	defer familyPolicy.Store(nil)
 	nc := &NodeCollector{}
 	nc.Init(filters...)
 	f := make(map[string]bool)

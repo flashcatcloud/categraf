@@ -14,17 +14,23 @@ import (
 // Policy owns only cloned credential transports. SDK defaults, redirects,
 // certificates and metadata-specific timeouts are retained on each clone.
 type Policy struct {
+	family      netx.FamilyPolicy
 	mu          sync.Mutex
 	clients     map[*http.Client]*http.Client
 	dialOptions []option.ClientOption
 }
 
 func FromEnv() *Policy {
-	if !netx.PreferIPv4() {
+	return FromPolicy(netx.EnvPolicy())
+}
+
+// FromPolicy returns nil, the SDK defaults, unless the policy fixes a family.
+func FromPolicy(family netx.FamilyPolicy) *Policy {
+	if !family.Fixed() {
 		return nil
 	}
-	p := &Policy{clients: make(map[*http.Client]*http.Client)}
-	for _, dial := range grpcx.DialOptionsFromEnv() {
+	p := &Policy{family: family, clients: make(map[*http.Client]*http.Client)}
+	for _, dial := range grpcx.DialOptions(family) {
 		p.dialOptions = append(p.dialOptions, option.WithGRPCDialOption(dial))
 	}
 	return p
@@ -48,8 +54,8 @@ func (p *Policy) Client(source *http.Client) *http.Client {
 	}
 	if original, ok := transport.(*http.Transport); ok {
 		private := original.Clone()
-		// Capture IPv4 at policy creation, including lazy token refreshes.
-		netx.HTTPTransportConfigurerFromIPv4()(private)
+		// Capture the family at policy creation, including lazy token refreshes.
+		p.family.ConfigureHTTPTransport(private)
 		copy.Transport = private
 	} else {
 		copy.Transport = unsupportedTransport{}
@@ -61,7 +67,7 @@ func (p *Policy) Options() []option.ClientOption {
 	if p == nil {
 		return nil
 	}
-	opts := []option.ClientOption{option.WithAuthHTTPPolicy(p.Client, netx.LookupHostIPv4(net.DefaultResolver))}
+	opts := []option.ClientOption{option.WithAuthHTTPPolicy(p.Client, p.family.LookupHost(net.DefaultResolver))}
 	opts = append(opts, p.dialOptions...)
 	return opts
 }
@@ -79,5 +85,5 @@ func (p *Policy) Close() {
 type unsupportedTransport struct{}
 
 func (unsupportedTransport) RoundTrip(*http.Request) (*http.Response, error) {
-	return nil, fmt.Errorf("IPv4 credential policy requires an adapted custom HTTP transport")
+	return nil, fmt.Errorf("ip_family credential policy requires an adapted custom HTTP transport")
 }

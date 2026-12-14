@@ -8,6 +8,8 @@ import (
 	credentialsV2 "github.com/aws/aws-sdk-go-v2/credentials"
 	stscredsV2 "github.com/aws/aws-sdk-go-v2/credentials/stscreds"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
+
+	"flashcat.cloud/categraf/pkg/netx"
 )
 
 // The endpoint_url supplied here is used for specific AWS service (Cloudwatch / Timestream / etc.)
@@ -24,19 +26,27 @@ type CredentialConfig struct {
 	WebIdentityTokenFile string `toml:"web_identity_token_file"`
 }
 
+// Credentials captures PREFER_IPV4_STACK; see CredentialsWithPolicy.
 func (c *CredentialConfig) Credentials() (awsV2.Config, error) {
-	if c.RoleARN != "" {
-		return c.configWithAssumeCredentials()
-	}
-	return c.configWithRootCredentials()
+	return c.CredentialsWithPolicy(netx.EnvPolicy())
 }
 
-func (c *CredentialConfig) configWithRootCredentials() (awsV2.Config, error) {
+// CredentialsWithPolicy applies an address-family policy to the root
+// configuration, and therefore to IMDS, endpoint, SSO and STS credential
+// clients as well as service clients created from it.
+func (c *CredentialConfig) CredentialsWithPolicy(policy netx.FamilyPolicy) (awsV2.Config, error) {
+	if c.RoleARN != "" {
+		return c.configWithAssumeCredentials(policy)
+	}
+	return c.configWithRootCredentials(policy)
+}
+
+func (c *CredentialConfig) configWithRootCredentials(policy netx.FamilyPolicy) (awsV2.Config, error) {
 	options := []func(*configV2.LoadOptions) error{
 		configV2.WithRegion(c.Region),
 	}
 
-	options = append(options, HTTPClientOptionsFromEnv()...)
+	options = append(options, HTTPClientOptions(policy)...)
 	if c.Profile != "" {
 		options = append(options, configV2.WithSharedConfigProfile(c.Profile))
 	}
@@ -52,9 +62,9 @@ func (c *CredentialConfig) configWithRootCredentials() (awsV2.Config, error) {
 	return configV2.LoadDefaultConfig(context.Background(), options...)
 }
 
-func (c *CredentialConfig) configWithAssumeCredentials() (awsV2.Config, error) {
+func (c *CredentialConfig) configWithAssumeCredentials(policy netx.FamilyPolicy) (awsV2.Config, error) {
 	// To generate credentials using assumeRole, we need to create AWS STS client with the default AWS endpoint,
-	defaultConfig, err := c.configWithRootCredentials()
+	defaultConfig, err := c.configWithRootCredentials(policy)
 	if err != nil {
 		return awsV2.Config{}, err
 	}

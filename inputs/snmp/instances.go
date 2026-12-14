@@ -20,6 +20,8 @@ import (
 
 type Instance struct {
 	config.InstanceConfig
+	// policy is the address-family policy captured at Init.
+	policy netx.FamilyPolicy
 	// The SNMP agent to query. Format is [SCHEME://]ADDR[:PORT] (e.g.
 	// udp://1.2.3.4:161).  If the scheme is not specified then "udp" is used.
 	Agents []string `toml:"agents"`
@@ -68,6 +70,13 @@ func (ins *Instance) Init() error {
 
 	if len(ins.Agents) == 0 {
 		return types.ErrInstancesEmpty
+	}
+
+	ins.policy = ins.FamilyPolicy()
+	for _, agent := range ins.Agents {
+		if err := checkAgentFamily(ins.policy, agent); err != nil {
+			return err
+		}
 	}
 
 	var err error
@@ -184,7 +193,7 @@ func (ins *Instance) up(slist *types.SampleList, i int, topTags map[string]strin
 				family = "ip4"
 			}
 		}
-		up, rtt, loss := Ping(host, 250, family)
+		up, rtt, loss := Ping(host, 250, ins.policy, family)
 		slist.PushSample(inputName, "icmp_up", up, etags)
 		slist.PushSample(inputName, "icmp_rtt", rtt, etags)
 		slist.PushSample(inputName, "icmp_packet_loss", loss, etags)
@@ -551,7 +560,7 @@ func (ins *Instance) getConnection(idx int) (snmpConnection, error) {
 	}
 	gs.setStats(&rt.stats)
 
-	err = gs.SetAgent(agent)
+	err = gs.SetAgent(agent, ins.policy)
 	if err != nil {
 		return nil, err
 	}
@@ -569,13 +578,13 @@ func (ins *Instance) getConnection(idx int) (snmpConnection, error) {
 	return &runtimeConnection{rt: rt, conn: gs}, nil
 }
 
-func Ping(ip string, timeout int, networks ...string) (up, rttAvg, loss float64) {
+func Ping(ip string, timeout int, policy netx.FamilyPolicy, networks ...string) (up, rttAvg, loss float64) {
 	var (
 		total = 4
 		lost  = 0
 	)
 	for i := 0; i < total; i++ {
-		rtt, err := fastPingRtt(ip, timeout, networks...)
+		rtt, err := fastPingRtt(ip, timeout, policy, networks...)
 		if err != nil {
 			lost++
 			log.Printf("W! snmp ping %s error:%s", ip, err)
@@ -599,7 +608,7 @@ func Ping(ip string, timeout int, networks ...string) (up, rttAvg, loss float64)
 	return
 }
 
-func fastPingRtt(ip string, timeout int, networks ...string) (float64, error) {
+func fastPingRtt(ip string, timeout int, policy netx.FamilyPolicy, networks ...string) (float64, error) {
 	var rt float64
 	rt = -1
 	p := fastping.NewPinger()
@@ -609,7 +618,7 @@ func fastPingRtt(ip string, timeout int, networks ...string) (float64, error) {
 	if len(networks) > 0 {
 		family = networks[0]
 	}
-	ra, err := resolvePingTarget(host, family)
+	ra, err := resolvePingTarget(policy, host, family)
 	if err != nil {
 		return -1, err
 	}
@@ -639,9 +648,9 @@ func (ins *Instance) Drop() {
 
 // Address literals and explicit SNMP families are also explicit ICMP probes.
 // Ordinary hostnames select the policy before their first lookup.
-func resolvePingTarget(host, network string) (*net.IPAddr, error) {
+func resolvePingTarget(policy netx.FamilyPolicy, host, network string) (*net.IPAddr, error) {
 	if _, err := netip.ParseAddr(host); err != nil {
-		network = netx.NetworkFromEnv(network)
+		network = policy.Network(network)
 	}
 	return net.ResolveIPAddr(network, host)
 }

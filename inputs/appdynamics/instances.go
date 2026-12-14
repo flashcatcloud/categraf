@@ -16,7 +16,6 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
-	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/pkg/stringx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
@@ -183,7 +182,7 @@ func (ins *Instance) createHTTPClient() (*http.Client, error) {
 		trans.TLSClientConfig = tlsCfg
 	}
 
-	client := netx.HTTPClientFromEnv(&http.Client{
+	client := ins.FamilyPolicy().HTTPClient(&http.Client{
 		Transport: trans,
 		Timeout:   time.Duration(ins.Timeout),
 	})

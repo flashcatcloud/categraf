@@ -52,12 +52,13 @@ func (ins *Hadoop) Init() error {
 	}
 
 	ins.components = singlylinkedlist.New()
+	policy := ins.FamilyPolicy()
 
 	for _, componentOption := range ins.Components {
 		c := &Component{
 			ComponentOption: componentOption,
 		}
-		if err := c.Initialize(ins.CommonConfig); err != nil {
+		if err := c.Initialize(ins.CommonConfig, policy); err != nil {
 			return fmt.Errorf("failed to initialize component %s: %v", componentOption.Name, err)
 		}
 		ins.components.Add(c)

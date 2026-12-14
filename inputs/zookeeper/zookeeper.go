@@ -2,7 +2,6 @@ package zookeeper
 
 import (
 	crypto_tls "crypto/tls"
-	"flashcat.cloud/categraf/pkg/netx"
 	"fmt"
 	"io"
 	"log"
@@ -38,6 +37,18 @@ type Instance struct {
 	Timeout     int    `toml:"timeout"`
 	ClusterName string `toml:"cluster_name"`
 	tls.ClientConfig
+
+	// network is the TCP network following the family policy, set at Init.
+	network string
+}
+
+// tcpNetwork returns the network captured at Init, or resolves it for an
+// instance used without Init.
+func (ins *Instance) tcpNetwork() string {
+	if ins.network != "" {
+		return ins.network
+	}
+	return ins.FamilyPolicy().Network("tcp")
 }
 
 func (ins *Instance) ZkHosts() []string {
@@ -46,13 +57,14 @@ func (ins *Instance) ZkHosts() []string {
 
 func (ins *Instance) ZkConnect(host string) (net.Conn, error) {
 	dialer := net.Dialer{Timeout: time.Duration(ins.Timeout) * time.Second}
-	tcpaddr, err := net.ResolveTCPAddr(netx.NetworkFromEnv("tcp"), host)
+	network := ins.tcpNetwork()
+	tcpaddr, err := net.ResolveTCPAddr(network, host)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve zookeeper(cluster: %s) address: %s: %v", ins.ClusterName, host, err)
 	}
 
 	if !ins.UseTLS {
-		return dialer.Dial(netx.NetworkFromEnv("tcp"), tcpaddr.String())
+		return dialer.Dial(network, tcpaddr.String())
 	}
 	tlsConfig, err := ins.TLSConfig()
 	if err != nil {
@@ -65,7 +77,7 @@ func (ins *Instance) ZkConnect(host string) (net.Conn, error) {
 		}
 		tlsConfig.ServerName = serverName
 	}
-	return crypto_tls.DialWithDialer(&dialer, netx.NetworkFromEnv("tcp"), tcpaddr.String(), tlsConfig)
+	return crypto_tls.DialWithDialer(&dialer, network, tcpaddr.String(), tlsConfig)
 }
 
 type Zookeeper struct {
@@ -103,6 +115,19 @@ func (ins *Instance) Init() error {
 	if ins.Timeout == 0 {
 		ins.Timeout = 10
 	}
+	policy := ins.FamilyPolicy()
+	if policy.Fixed() && !policy.Compatibility() {
+		for _, host := range ins.ZkHosts() {
+			h, _, err := net.SplitHostPort(host)
+			if err != nil {
+				h = host
+			}
+			if ip := net.ParseIP(h); ip != nil && !policy.AllowsIP(ip) {
+				return fmt.Errorf("address %s conflicts with ip_family %s", host, policy)
+			}
+		}
+	}
+	ins.network = policy.Network("tcp")
 	return nil
 }
 

@@ -191,7 +191,9 @@ func (m *Manager) GetEcsHosts() ([]*cms20190101.DescribeMonitoringAgentHostsResp
 	return result, nil
 }
 
-func NewCmsClient(key, secret, region, endpoint string) Option {
+// NewCmsClient creates a CMS client. A fixed policy gives the client a private
+// HTTP pool capturing that policy, so instances never share connections.
+func NewCmsClient(key, secret, region, endpoint string, policy netx.FamilyPolicy) Option {
 	if len(key) == 0 {
 		panic("accessKey for cms is required")
 	}
@@ -218,8 +220,8 @@ func NewCmsClient(key, secret, region, endpoint string) Option {
 			Endpoint:        &m.cms.endpoint,
 		}
 
-		if netx.PreferIPv4() {
-			config.HTTPClientPool = tea.NewClientPool(netx.HTTPTransportConfigurerFromEnv(), netx.NetworkPolicyFromEnv())
+		if policy.Fixed() {
+			config.HTTPClientPool = tea.NewClientPool(policy.HTTPTransportConfigurer(), policy.Network)
 		}
 		cms, err := cms20190101.NewClient(config)
 
@@ -231,7 +233,8 @@ func NewCmsClient(key, secret, region, endpoint string) Option {
 	}
 }
 
-func NewCmsV2Client(key, secret, region, endpoint string) Option {
+// NewCmsV2Client creates a CMS batch export client; see NewCmsClient.
+func NewCmsV2Client(key, secret, region, endpoint string, policy netx.FamilyPolicy) Option {
 	if len(key) == 0 {
 		panic("accessKey for cms batch exporter is required")
 	}
@@ -259,8 +262,8 @@ func NewCmsV2Client(key, secret, region, endpoint string) Option {
 		}
 
 		// 批量导出接口
-		if netx.PreferIPv4() {
-			config.HTTPClientPool = tea.NewClientPool(netx.HTTPTransportConfigurerFromEnv(), netx.NetworkPolicyFromEnv())
+		if policy.Fixed() {
+			config.HTTPClientPool = tea.NewClientPool(policy.HTTPTransportConfigurer(), policy.Network)
 		}
 		cmsv2, err := cms2021101.NewClient(config)
 		if err != nil {

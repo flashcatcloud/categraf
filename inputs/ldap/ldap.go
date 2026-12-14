@@ -3,9 +3,9 @@ package ldap
 import (
 	"crypto/tls"
 	"errors"
-	"flashcat.cloud/categraf/pkg/netx"
 	"fmt"
 	"log"
+	"net"
 	"net/url"
 	"time"
 
@@ -38,6 +38,8 @@ type Instance struct {
 	mode     string
 	host     string
 	port     string
+	// network is the TCP network following the family policy, set at Init.
+	network string
 }
 
 type request struct {
@@ -79,6 +81,12 @@ func (ins *Instance) Init() error {
 	ins.mode = u.Scheme
 	ins.Server = u.Host
 	ins.host, ins.port = u.Hostname(), u.Port()
+
+	policy := ins.FamilyPolicy()
+	if ip := net.ParseIP(ins.host); ip != nil && policy.Fixed() && !policy.Compatibility() && !policy.AllowsIP(ip) {
+		return fmt.Errorf("server %s conflicts with ip_family %s", ins.Server, policy)
+	}
+	ins.network = policy.Network("tcp")
 
 	// Setup TLS configuration
 	tlsCfg, err := ins.ClientConfig.TLSConfig()
@@ -144,22 +152,26 @@ func (ins *Instance) gather(req request, result *ldap.SearchResult) ([]*types.Sa
 
 func (ins *Instance) connect() (*ldap.Conn, error) {
 	var conn *ldap.Conn
+	network := ins.network
+	if network == "" {
+		network = ins.FamilyPolicy().Network("tcp")
+	}
 	switch ins.mode {
 	case "ldap":
 		var err error
-		conn, err = ldap.Dial(netx.NetworkFromEnv("tcp"), ins.Server)
+		conn, err = ldap.Dial(network, ins.Server)
 		if err != nil {
 			return nil, err
 		}
 	case "ldaps":
 		var err error
-		conn, err = ldap.DialTLS(netx.NetworkFromEnv("tcp"), ins.Server, ins.tlsCfg)
+		conn, err = ldap.DialTLS(network, ins.Server, ins.tlsCfg)
 		if err != nil {
 			return nil, err
 		}
 	case "starttls":
 		var err error
-		conn, err = ldap.Dial(netx.NetworkFromEnv("tcp"), ins.Server)
+		conn, err = ldap.Dial(network, ins.Server)
 		if err != nil {
 			return nil, err
 		}

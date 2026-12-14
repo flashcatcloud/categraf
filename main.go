@@ -24,6 +24,7 @@ import (
 	"flashcat.cloud/categraf/api"
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/heartbeat"
+	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/pkg/osx"
 	"flashcat.cloud/categraf/writer"
 )
@@ -44,6 +45,7 @@ var (
 	status       = flag.Bool("status", false, "Show categraf service status")
 	update       = flag.Bool("update", false, "Update categraf binary")
 	updateFile   = flag.String("update_url", "", "new version for categraf to download")
+	updateFamily = flag.String("ip-family", "", "address family for --update downloads: auto, ipv4 or ipv6; unset follows PREFER_IPV4_STACK")
 	userMode     = flag.Bool("user", false, "Install categraf service with user mode")
 )
 
@@ -310,7 +312,11 @@ func serviceProcess() error {
 				log.Println("I! categraf service status: unknown, version:", config.Version)
 			}
 		}
-		err := agentUpdate.Update(*updateFile)
+		policy, err := updatePolicy()
+		if err != nil {
+			return err
+		}
+		err = agentUpdate.Update(*updateFile, policy)
 		if err != nil {
 			log.Println("E! update categraf failed:", err)
 			return nil
@@ -323,4 +329,20 @@ func serviceProcess() error {
 		log.Println("I! update categraf success")
 	}
 	return nil
+}
+
+// updatePolicy resolves the agent.upgrade policy for --update, which runs
+// without loading config.toml: --ip-family, then PREFER_IPV4_STACK.
+func updatePolicy() (netx.FamilyPolicy, error) {
+	var value *string
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "ip-family" {
+			value = updateFamily
+		}
+	})
+	policy, err := netx.ResolveFamily(netx.EnvPolicy(), netx.FamilyScope{Source: netx.SourceModule, Value: value})
+	if err != nil {
+		return policy, fmt.Errorf("--ip-family: %w", err)
+	}
+	return policy, nil
 }

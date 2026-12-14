@@ -225,6 +225,7 @@ func (ins *Instance) Init() error {
 		DialTimeout:                time.Duration(ins.DialTimeout) * time.Second,
 		ReadTimeout:                time.Duration(ins.ReadTimeout) * time.Second,
 		WriteTimeout:               time.Duration(ins.WriteTimeout) * time.Second,
+		FamilyPolicy:               ins.FamilyPolicy(),
 	}
 
 	ins.l = level.NewFilter(klog.NewLogfmtLogger(klog.NewSyncWriter(os.Stderr)), levelFilter(ins.LogLevel))

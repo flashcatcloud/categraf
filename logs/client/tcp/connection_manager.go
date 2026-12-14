@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	"flashcat.cloud/categraf/pkg/netx"
+	coreconfig "flashcat.cloud/categraf/config"
 
 	"golang.org/x/net/proxy"
 
@@ -91,7 +91,7 @@ func (cm *ConnectionManager) NewConnection(ctx context.Context) (net.Conn, error
 		var conn net.Conn
 		if cm.endpoint.ProxyAddress != "" {
 			var dialer proxy.Dialer
-			dialer, err = proxy.SOCKS5("tcp", cm.endpoint.ProxyAddress, nil, netx.NewDialer(&net.Dialer{}))
+			dialer, err = proxy.SOCKS5("tcp", cm.endpoint.ProxyAddress, nil, coreconfig.MustModuleFamily(coreconfig.ModuleLogsTCP).Dialer(&net.Dialer{}))
 			if err != nil {
 				log.Println("E!", err)
 				continue
@@ -102,7 +102,7 @@ func (cm *ConnectionManager) NewConnection(ctx context.Context) (net.Conn, error
 			var dialer net.Dialer
 			dctx, cancel := context.WithTimeout(ctx, connectionTimeout)
 			defer cancel()
-			conn, err = netx.DialContextFromEnv(&dialer)(dctx, "tcp", cm.address())
+			conn, err = coreconfig.MustModuleFamily(coreconfig.ModuleLogsTCP).DialContext(&dialer)(dctx, "tcp", cm.address())
 		}
 		if err != nil {
 			log.Println("W!", err)

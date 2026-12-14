@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
-	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/types"
 	gnatsd "github.com/nats-io/nats-server/v2/server"
 	"io"
@@ -126,7 +125,7 @@ func (ins *Instance) createHTTPClient() (*http.Client, error) {
 		ResponseHeaderTimeout: time.Duration(ins.ResponseTimeout),
 	}
 
-	client := netx.HTTPClientFromEnv(&http.Client{
+	client := ins.FamilyPolicy().HTTPClient(&http.Client{
 		Transport: tr,
 		Timeout:   time.Duration(ins.ResponseTimeout),
 	})

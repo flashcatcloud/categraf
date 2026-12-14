@@ -22,7 +22,6 @@ import (
 	"github.com/prometheus/prometheus/prompb"
 
 	"flashcat.cloud/categraf/config"
-	"flashcat.cloud/categraf/pkg/netx"
 )
 
 type Writer struct {
@@ -40,7 +39,7 @@ type Writer struct {
 func newWriter(opt config.WriterOption) (Writer, error) {
 	tr := &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
-		DialContext: netx.DialContextFromEnv(&net.Dialer{
+		DialContext: config.MustModuleFamily(config.ModuleAgentWriter).DialContext(&net.Dialer{
 			Timeout: time.Duration(opt.DialTimeout) * time.Millisecond,
 		}),
 		ResponseHeaderTimeout: time.Duration(opt.Timeout) * time.Millisecond,

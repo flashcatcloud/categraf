@@ -123,5 +123,5 @@ func (ins *Instance) createClient(url string) (*jolokia.Client, error) {
 		Password:        ins.Password,
 		ResponseTimeout: time.Duration(ins.ResponseTimeout),
 		ClientConfig:    ins.ClientConfig,
-	})
+	}, ins.FamilyPolicy())
 }

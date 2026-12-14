@@ -20,3 +20,13 @@ func TestExecFamilyFlags(t *testing.T) {
 		t.Fatalf("explicit IPv6 args=%v", args)
 	}
 }
+
+func TestExecConfiguredFamilyFlags(t *testing.T) {
+	ins := &Instance{ipv6Only: true, Count: 1}
+	if args := ins.args("::1", "linux"); !slices.Contains(args, "-6") || slices.Contains(args, "-4") {
+		t.Fatalf("linux args=%v", args)
+	}
+	if args := ins.args("::1", "darwin"); slices.Contains(args, "-6") {
+		t.Fatalf("darwin args=%v", args)
+	}
+}

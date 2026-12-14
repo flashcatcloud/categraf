@@ -15,10 +15,10 @@ import (
 	"flashcat.cloud/categraf/pkg/netx"
 )
 
-func download(file string) (string, error) {
+func download(file string, policy netx.FamilyPolicy) (string, error) {
 	fname := filepath.Base(file)
 	log.Println("downloading file:", file, "save to:", fname)
-	client := netx.HTTPClientFromEnv(http.DefaultClient)
+	client := policy.HTTPClient(http.DefaultClient)
 	if client != http.DefaultClient {
 		defer client.CloseIdleConnections()
 	}
@@ -46,9 +46,11 @@ func download(file string) (string, error) {
 	return fname, nil
 }
 
-func Update(tar string) error {
+// Update downloads and installs tar using the agent.upgrade address-family
+// policy, which the --update command resolves from --ip-family.
+func Update(tar string, policy netx.FamilyPolicy) error {
 	// download
-	fname, err := download(tar)
+	fname, err := download(tar, policy)
 	if err != nil {
 		return err
 	}

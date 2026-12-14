@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"flashcat.cloud/categraf/internal/dockertest"
+	"flashcat.cloud/categraf/pkg/netx"
 	"github.com/Microsoft/go-winio"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
@@ -55,9 +56,9 @@ func TestMobyNamedPipe(t *testing.T) {
 				t.Setenv("DOCKER_API_VERSION", "")
 				t.Setenv("DOCKER_CERT_PATH", "")
 				t.Setenv("DOCKER_TLS_VERIFY", "")
-				cli, err = NewEnvClient()
+				cli, err = NewEnvClient(netx.EnvPolicy())
 			} else {
-				cli, err = NewClient(host, nil)
+				cli, err = NewClient(host, nil, netx.EnvPolicy())
 			}
 			if err != nil {
 				t.Fatal(err)

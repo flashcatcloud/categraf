@@ -3,6 +3,7 @@ package oracle
 import (
 	"context"
 	"flashcat.cloud/categraf/internal/nettest"
+	"flashcat.cloud/categraf/pkg/netx"
 	"fmt"
 	"io"
 	"net"
@@ -24,7 +25,7 @@ func TestTNSConnectIPv4(t *testing.T) {
 				}
 			})
 			_, port, _ := net.SplitHostPort(addr)
-			db, err := openPoolFromEnv(fmt.Sprintf("oracle://fixture:fixture@example.com.:%s/service?CONNECTION%%20TIMEOUT=1", port))
+			db, err := openPool(fmt.Sprintf("oracle://fixture:fixture@example.com.:%s/service?CONNECTION%%20TIMEOUT=1", port), netx.EnvPolicy())
 			if err != nil {
 				t.Fatal(err)
 			}

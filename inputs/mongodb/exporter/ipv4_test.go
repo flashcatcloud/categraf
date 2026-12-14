@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"flashcat.cloud/categraf/internal/nettest"
+	"flashcat.cloud/categraf/pkg/netx"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo/options"
 	"golang.org/x/crypto/ocsp"
@@ -62,7 +63,7 @@ func TestMongoDBIPv4TLSOCSP(t *testing.T) {
 				}
 				for rebuilt := 0; rebuilt < 2; rebuilt++ {
 					ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-					client, httpClient, err := connect(ctx, dsn, "", "", true)
+					client, httpClient, err := connect(ctx, dsn, "", "", true, netx.EnvPolicy())
 					if status == ocsp.Revoked {
 						if err == nil || !strings.Contains(err.Error(), "revoked") {
 							t.Errorf("expected revoked certificate error, got %v", err)
@@ -114,7 +115,7 @@ func TestMongoDBPolicyCapturesBothClients(t *testing.T) {
 	counts := nettest.ObserveDNS(t, "example.com.", net.IPv4(127, 0, 0, 1), nil)
 	opts := options.Client()
 	source := opts.HTTPClient
-	owned, err := configureIPv4(opts)
+	owned, err := configureFamily(opts, netx.EnvPolicy())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,18 +226,18 @@ func TestMongoDBOpaqueHTTPTransportBoundary(t *testing.T) {
 	source := &http.Client{Transport: opaqueTransport{}}
 	opts := options.Client().SetHTTPClient(source)
 	t.Setenv("PREFER_IPV4_STACK", "false")
-	if owned, err := configureIPv4(opts); err != nil || owned != nil || opts.HTTPClient != source || opts.Dialer != nil {
+	if owned, err := configureFamily(opts, netx.EnvPolicy()); err != nil || owned != nil || opts.HTTPClient != source || opts.Dialer != nil {
 		t.Fatal("disabled policy changed custom options")
 	}
 	t.Setenv("PREFER_IPV4_STACK", "true")
-	if _, err := configureIPv4(opts); err == nil || opts.HTTPClient != source || opts.Dialer != nil {
+	if _, err := configureFamily(opts, netx.EnvPolicy()); err == nil || opts.HTTPClient != source || opts.Dialer != nil {
 		t.Fatal("opaque transport was silently accepted or options were partially changed")
 	}
 	previous := http.DefaultTransport
 	http.DefaultTransport = opaqueTransport{}
 	t.Cleanup(func() { http.DefaultTransport = previous })
 	opts = options.Client().SetHTTPClient(&http.Client{})
-	if _, err := configureIPv4(opts); err == nil {
+	if _, err := configureFamily(opts, netx.EnvPolicy()); err == nil {
 		t.Fatal("opaque default transport was silently accepted")
 	}
 }

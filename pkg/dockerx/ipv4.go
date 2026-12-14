@@ -9,10 +9,15 @@ import (
 	"github.com/moby/moby/client"
 )
 
-// IPv4Options must be appended after host and TLS options: WithHost replaces
-// the dial callback. Local sockets keep Docker's platform-specific transport.
+// IPv4Options captures PREFER_IPV4_STACK; see Options.
 func IPv4Options(host string) ([]client.Opt, error) {
-	if !netx.PreferIPv4() || host == "" {
+	return Options(netx.EnvPolicy(), host)
+}
+
+// Options must be appended after host and TLS options: WithHost replaces
+// the dial callback. Local sockets keep Docker's platform-specific transport.
+func Options(policy netx.FamilyPolicy, host string) ([]client.Opt, error) {
+	if !policy.Fixed() || host == "" {
 		return nil, nil
 	}
 	u, err := client.ParseHostURL(host)
@@ -26,5 +31,5 @@ func IPv4Options(host string) ([]client.Opt, error) {
 	if err := sockets.ConfigureTransport(transport, u.Scheme, u.Host); err != nil {
 		return nil, err
 	}
-	return []client.Opt{client.WithDialContext(netx.HTTPTransportFromEnv(transport).DialContext)}, nil
+	return []client.Opt{client.WithDialContext(policy.HTTPTransport(transport).DialContext)}, nil
 }

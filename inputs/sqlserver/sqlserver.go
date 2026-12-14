@@ -127,7 +127,7 @@ func (s *Instance) Init() error {
 			// empty username/password causes use of Windows
 			// integrated authentication.
 			var err error
-			pool, err = openPoolFromEnv(serv)
+			pool, err = openPool(serv, s.FamilyPolicy())
 			if err != nil {
 				log.Println("E! open mssql error:", err)
 				continue
@@ -438,9 +438,11 @@ func (s *Instance) Drop() {
 	}
 }
 
-func openPoolFromEnv(dsn string) (*sql.DB, error) {
+// openPool captures the instance's address-family policy in a private
+// connector, so it applies to every reconnect of this pool only.
+func openPool(dsn string, policy netx.FamilyPolicy) (*sql.DB, error) {
 	pool, err := sql.Open("mssql", dsn)
-	if err != nil || !netx.PreferIPv4() {
+	if err != nil || !policy.Fixed() {
 		return pool, err
 	}
 	// Reuse the registered mssql driver, including its query-text processing mode.
@@ -450,7 +452,18 @@ func openPoolFromEnv(dsn string) (*sql.DB, error) {
 		return nil, err
 	}
 	resolver := net.DefaultResolver
-	connector.LookupIP = func(ctx context.Context, host string) ([]net.IP, error) { return resolver.LookupIP(ctx, "ip4", host) }
-	connector.NetworkPolicy = netx.NetworkPolicyFromEnv()
+	connector.LookupIP = func(ctx context.Context, host string) ([]net.IP, error) {
+		addrs, err := policy.LookupIPAddr(ctx, resolver, host)
+		if err != nil {
+			return nil, err
+		}
+		ips := make([]net.IP, len(addrs))
+		for i, addr := range addrs {
+			ips[i] = addr.IP
+		}
+		return ips, nil
+	}
+	// Also covers the UDP SQL Browser query for named instances.
+	connector.NetworkPolicy = policy.Network
 	return sql.OpenDB(connector), nil
 }

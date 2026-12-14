@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"flashcat.cloud/categraf/pkg/dockerx"
+	"flashcat.cloud/categraf/pkg/netx"
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/swarm"
@@ -30,8 +31,10 @@ type Client interface {
 	Close() error
 }
 
-func NewEnvClient() (Client, error) {
-	opts, err := dockerx.IPv4Options(os.Getenv(dockerClient.EnvOverrideHost))
+// NewEnvClient creates a client from the DOCKER_* environment. The policy is
+// captured in this client's private dialer.
+func NewEnvClient(policy netx.FamilyPolicy) (Client, error) {
+	opts, err := dockerx.Options(policy, os.Getenv(dockerClient.EnvOverrideHost))
 	if err != nil {
 		return nil, err
 	}
@@ -42,7 +45,9 @@ func NewEnvClient() (Client, error) {
 	return &SocketClient{client}, nil
 }
 
-func NewClient(host string, tlsConfig *tls.Config) (Client, error) {
+// NewClient creates a client for host. The policy is captured in this
+// client's private dialer.
+func NewClient(host string, tlsConfig *tls.Config, policy netx.FamilyPolicy) (Client, error) {
 	transport := &http.Transport{}
 	scheme := "http"
 
@@ -59,11 +64,11 @@ func NewClient(host string, tlsConfig *tls.Config) (Client, error) {
 		dockerClient.WithHTTPClient(httpClient),
 		dockerClient.WithHost(host),
 	}
-	ipv4, err := dockerx.IPv4Options(host)
+	family, err := dockerx.Options(policy, host)
 	if err != nil {
 		return nil, err
 	}
-	client, err := dockerClient.New(append(opts, ipv4...)...)
+	client, err := dockerClient.New(append(opts, family...)...)
 	if err != nil {
 		return nil, err
 	}

@@ -13,27 +13,38 @@ import (
 
 // PrepareIPv4Config keeps shared configuration intact: each destination must
 // canonicalize its own bootstrap addresses, including after a client rebuild.
+// It captures PREFER_IPV4_STACK; PrepareConfig accepts a resolved policy.
 func PrepareIPv4Config(cfg *sarama.Config, brokers []string) (*sarama.Config, []string, error) {
-	if !netx.PreferIPv4() {
+	return PrepareConfig(cfg, brokers, netx.EnvPolicy())
+}
+
+// PrepareConfig applies an address-family policy to a private copy of cfg.
+// Policies which do not fix a family return cfg and brokers unchanged.
+func PrepareConfig(cfg *sarama.Config, brokers []string, policy netx.FamilyPolicy) (*sarama.Config, []string, error) {
+	if !policy.Fixed() {
 		return cfg, brokers, nil
 	}
 	if cfg == nil {
 		cfg = sarama.NewConfig()
 	}
-	return prepareIPv4Config(cfg, brokers, netx.PreferIPv4(), newDialer(cfg))
+	return prepareConfig(cfg, brokers, policy, newDialer(cfg, policy))
 }
 
 // NewClientFactory captures the policy once and repeats bootstrap discovery for
 // each rebuilt client without modifying the SDK's shared configuration.
 func NewClientFactory(cfg *sarama.Config, brokers []string) func() (sarama.Client, error) {
-	enabled := netx.PreferIPv4()
+	return NewClientFactoryWithPolicy(cfg, brokers, netx.EnvPolicy())
+}
+
+// NewClientFactoryWithPolicy is NewClientFactory for a resolved policy.
+func NewClientFactoryWithPolicy(cfg *sarama.Config, brokers []string, policy netx.FamilyPolicy) func() (sarama.Client, error) {
 	if cfg == nil {
 		cfg = sarama.NewConfig()
 	}
-	dialer := newDialer(cfg)
+	dialer := newDialer(cfg, policy)
 	brokers = append([]string(nil), brokers...)
 	return func() (sarama.Client, error) {
-		prepared, addresses, err := prepareIPv4Config(cfg, brokers, enabled, dialer)
+		prepared, addresses, err := prepareConfig(cfg, brokers, policy, dialer)
 		if err != nil {
 			return nil, err
 		}
@@ -41,29 +52,21 @@ func NewClientFactory(cfg *sarama.Config, brokers []string) func() (sarama.Clien
 	}
 }
 
-func newDialer(cfg *sarama.Config) *netx.Dialer {
-	return netx.NewDialer(&net.Dialer{Timeout: cfg.Net.DialTimeout, KeepAlive: cfg.Net.KeepAlive, LocalAddr: cfg.Net.LocalAddr})
+func newDialer(cfg *sarama.Config, policy netx.FamilyPolicy) *netx.Dialer {
+	return policy.Dialer(&net.Dialer{Timeout: cfg.Net.DialTimeout, KeepAlive: cfg.Net.KeepAlive, LocalAddr: cfg.Net.LocalAddr})
 }
 
-func prepareIPv4Config(cfg *sarama.Config, brokers []string, enabled bool, dialer *netx.Dialer) (*sarama.Config, []string, error) {
-	if !enabled {
+func prepareConfig(cfg *sarama.Config, brokers []string, policy netx.FamilyPolicy, dialer *netx.Dialer) (*sarama.Config, []string, error) {
+	if !policy.Fixed() {
 		return cfg, brokers, nil
 	}
 	copy := *cfg
-	copy.Net.SASL.GSSAPI.NetworkPolicy = func(network string) string {
-		switch network {
-		case "tcp":
-			return "tcp4"
-		case "udp":
-			return "udp4"
-		}
-		return network
-	}
+	copy.Net.SASL.GSSAPI.NetworkPolicy = policy.Network
 	if copy.Net.ResolveCanonicalBootstrapServers {
 		// A custom proxy may own remote DNS resolution. Do not replace that
 		// policy with local lookups or silently fall back to Sarama's LookupHost.
 		if copy.Net.Proxy.Enable {
-			return nil, nil, fmt.Errorf("PREFER_IPV4_STACK=true with ResolveCanonicalBootstrapServers and a custom proxy dialer is unsupported")
+			return nil, nil, fmt.Errorf("ip_family %s with ResolveCanonicalBootstrapServers and a custom proxy dialer is unsupported", policy)
 		}
 		ctx := context.Background()
 		if cfg.Net.DialTimeout > 0 {
@@ -72,7 +75,7 @@ func prepareIPv4Config(cfg *sarama.Config, brokers []string, enabled bool, diale
 			defer cancel()
 		}
 		var err error
-		brokers, err = canonicalIPv4Brokers(ctx, brokers)
+		brokers, err = canonicalBrokers(ctx, brokers, policy)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -80,11 +83,11 @@ func prepareIPv4Config(cfg *sarama.Config, brokers []string, enabled bool, diale
 		// Sarama for TLS/GSSAPI. Disable only its duplicate, dual-stack lookup.
 		copy.Net.ResolveCanonicalBootstrapServers = false
 	}
-	configureIPv4Dialer(&copy, dialer)
+	configureDialer(&copy, dialer)
 	return &copy, brokers, nil
 }
 
-func canonicalIPv4Brokers(ctx context.Context, brokers []string) ([]string, error) {
+func canonicalBrokers(ctx context.Context, brokers []string, policy netx.FamilyPolicy) ([]string, error) {
 	var canonical []string
 	seen := make(map[string]bool)
 	for _, broker := range brokers {
@@ -95,12 +98,12 @@ func canonicalIPv4Brokers(ctx context.Context, brokers []string) ([]string, erro
 		if err != nil {
 			return nil, fmt.Errorf("bootstrap broker %q: %w", broker, err)
 		}
-		ips, err := net.DefaultResolver.LookupIP(ctx, "ip4", host)
+		ips, err := policy.LookupIPAddr(ctx, net.DefaultResolver, host)
 		if err != nil {
 			return nil, fmt.Errorf("bootstrap broker %q: %w", broker, err)
 		}
 		for _, ip := range ips {
-			names, err := net.DefaultResolver.LookupAddr(ctx, ip.String())
+			names, err := net.DefaultResolver.LookupAddr(ctx, ip.IP.String())
 			if err != nil {
 				return nil, fmt.Errorf("canonical name for %s: %w", ip, err)
 			}
@@ -115,14 +118,14 @@ func canonicalIPv4Brokers(ctx context.Context, brokers []string) ([]string, erro
 		}
 	}
 	if len(canonical) == 0 {
-		return nil, fmt.Errorf("no IPv4 bootstrap brokers")
+		return nil, fmt.Errorf("no %s bootstrap brokers", policy.Family())
 	}
 	return canonical, nil
 }
 
-// configureIPv4Dialer uses Sarama's dialer hook without changing its TCP options
+// configureDialer uses Sarama's dialer hook without changing its TCP options
 // or TLS setup. Existing custom proxy dialers retain their own policy.
-func configureIPv4Dialer(cfg *sarama.Config, dialer *netx.Dialer) {
+func configureDialer(cfg *sarama.Config, dialer *netx.Dialer) {
 	if cfg.Net.Proxy.Enable {
 		return
 	}

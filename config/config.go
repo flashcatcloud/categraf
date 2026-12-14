@@ -24,7 +24,8 @@ import (
 )
 
 const (
-	defaultProbeAddr = "223.5.5.5:80"
+	defaultProbeAddr     = "223.5.5.5:80"
+	defaultProbeAddrIPv6 = "[2400:3200::1]:80"
 )
 
 var envVarEscaper = strings.NewReplacer(
@@ -41,6 +42,17 @@ type Global struct {
 	Interval     Duration          `toml:"interval"`
 	Providers    []string          `toml:"providers"`
 	Concurrency  int               `toml:"concurrency"`
+
+	// IPFamily selects the address family of outbound connections: auto,
+	// ipv4 or ipv6. nil means unset, so PREFER_IPV4_STACK and the original
+	// behavior still apply. See docs/ip-family.md.
+	IPFamily *string `toml:"ip_family" json:"ip_family,omitempty"`
+	// IPFamilyStrict defaults to true: a global fixed family rejects
+	// components that cannot apply it instead of only warning.
+	IPFamilyStrict *bool `toml:"ip_family_strict" json:"ip_family_strict,omitempty"`
+	// NetworkOverrides sets ip_family for standalone modules such as
+	// agent.writer or logs.kafka. Unknown module names are rejected.
+	NetworkOverrides map[string]string `toml:"network_overrides" json:"network_overrides,omitempty"`
 }
 
 type Log struct {
@@ -258,6 +270,13 @@ func InitConfig(configDir string, debugLevel int, debugMode, testMode bool, inte
 
 	Config.Global.Hostname = strings.TrimSpace(Config.Global.Hostname)
 
+	// Capture PREFER_IPV4_STACK and the global address-family settings before
+	// host identity probing or any client creation.
+	if err := FreezeNetworkFamily(Config.Global); err != nil {
+		return err
+	}
+	LogNetworkFamilies()
+
 	if err := InitHostInfo(); err != nil {
 		return err
 	}
@@ -327,69 +346,109 @@ func GetConcurrency() int {
 	return Config.Global.Concurrency
 }
 
-func getLocalIP() (net.IP, error) {
+// getLocalIP returns a local interface address of the policy's family:
+// the first global unicast IPv6 address for ipv6, otherwise the first
+// non-loopback, non-link-local IPv4 address as before.
+func getLocalIP(policy netx.FamilyPolicy) (net.IP, error) {
 	ifs, err := net.Interfaces()
 	if err != nil {
 		return nil, err
 	}
-
-	for _, iface := range ifs {
-		if (iface.Flags & net.FlagUp) == 0 {
-			continue
-		}
-		addrs, err := iface.Addrs()
-		if err != nil {
-			log.Println("W! iface address error", err)
-			continue
-		}
-		for _, addr := range addrs {
-			if ip, ok := addr.(*net.IPNet); ok && ip.IP.IsLoopback() {
+	return pickLocalIP(policy, func(yield func(net.Addr) bool) {
+		for _, iface := range ifs {
+			if (iface.Flags & net.FlagUp) == 0 {
 				continue
-			} else {
-				ip4 := ip.IP.To4()
-				if ip4 == nil {
-					continue
+			}
+			addrs, err := iface.Addrs()
+			if err != nil {
+				log.Println("W! iface address error", err)
+				continue
+			}
+			for _, addr := range addrs {
+				if !yield(addr) {
+					return
 				}
-				return ip4, nil
 			}
 		}
-	}
-	return nil, fmt.Errorf("no local ip found")
+	})
 }
 
-// Get preferred outbound ip of this machine
-func GetOutboundIP() (net.IP, error) {
+func pickLocalIP(policy netx.FamilyPolicy, addrs func(func(net.Addr) bool)) (net.IP, error) {
+	ipv6 := policy.Family() == netx.FamilyIPv6
+	var found net.IP
+	addrs(func(addr net.Addr) bool {
+		ipnet, ok := addr.(*net.IPNet)
+		if !ok || ipnet.IP.IsLoopback() || ipnet.IP.IsLinkLocalUnicast() {
+			return true
+		}
+		if ip4 := ipnet.IP.To4(); ip4 != nil {
+			if !ipv6 {
+				found = ip4
+				return false
+			}
+			return true
+		}
+		if ipv6 && ipnet.IP.IsGlobalUnicast() {
+			found = ipnet.IP
+			return false
+		}
+		return true
+	})
+	if found == nil {
+		if ipv6 {
+			return nil, fmt.Errorf("no global unicast ipv6 address found")
+		}
+		return nil, fmt.Errorf("no local ip found")
+	}
+	return found, nil
+}
+
+// outboundProbeAddr returns the first usable writer address, or a public
+// resolver address of the policy's family when no writer is configured.
+func outboundProbeAddr(policy netx.FamilyPolicy) string {
 	addr := defaultProbeAddr
+	if policy.Family() == netx.FamilyIPv6 {
+		addr = defaultProbeAddrIPv6
+	}
 	if len(Config.Writers) == 0 {
-		log.Printf("E! writers is not configured, use %s as default probe address", defaultProbeAddr)
+		log.Printf("E! writers is not configured, use %s as default probe address", addr)
 	}
 	for _, v := range Config.Writers {
-		if len(v.Url) != 0 {
-			u, err := url.Parse(v.Url)
-			if err != nil {
-				log.Printf("W! parse writers url %s error %s", v.Url, err)
-				continue
-			} else {
-				if strings.Contains(u.Host, "localhost") || strings.Contains(u.Host, "127.0.0.1") {
-					continue
-				}
-				if len(u.Port()) == 0 {
-					if u.Scheme == "http" {
-						u.Host = u.Host + ":80"
-					}
-					if u.Scheme == "https" {
-						u.Host = u.Host + ":443"
-					}
-				}
-				addr = u.Host
-				break
+		if len(v.Url) == 0 {
+			continue
+		}
+		u, err := url.Parse(v.Url)
+		if err != nil {
+			log.Printf("W! parse writers url %s error %s", v.Url, err)
+			continue
+		}
+		if strings.Contains(u.Host, "localhost") || strings.Contains(u.Host, "127.0.0.1") || u.Hostname() == "::1" {
+			continue
+		}
+		if len(u.Port()) == 0 {
+			if u.Scheme == "http" {
+				u.Host = u.Host + ":80"
+			}
+			if u.Scheme == "https" {
+				u.Host = u.Host + ":443"
 			}
 		}
+		return u.Host
 	}
+	return addr
+}
 
-	conn, err := netx.Dial("udp", addr)
+// GetOutboundIP returns the preferred outbound IP of this machine. It probes
+// with the effective agent.writer address family and, on failure, falls back
+// to a local interface address of the same family without retrying over the
+// other family or a dual-stack lookup.
+func GetOutboundIP() (net.IP, error) {
+	policy := MustModuleFamily(ModuleAgentWriter)
+	addr := outboundProbeAddr(policy)
+
+	conn, err := policy.Dialer(&net.Dialer{}).Dial("udp", addr)
 	if err != nil {
-		ip, err := getLocalIP()
+		ip, err := getLocalIP(policy)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get local ip: %v", err)
 		}

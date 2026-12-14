@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"flashcat.cloud/categraf/internal/nettest"
+	"flashcat.cloud/categraf/pkg/netx"
 	"github.com/IBM/sarama"
 	"github.com/go-kit/log"
 )
@@ -23,7 +24,7 @@ func TestMetricsKafkaIPv4CreationAndRebuild(t *testing.T) {
 				"ApiVersionsRequest": sarama.NewMockApiVersionsResponse(t),
 				"MetadataRequest":    sarama.NewMockMetadataResponse(t).SetBroker(address, 0).SetLeader("metrics", 0, 0),
 			})
-			opts := Options{Uri: []string{address}, KafkaVersion: "2.5.0", MetadataRefreshInterval: "1m", DisableCalculateLagRate: true, DialTimeout: time.Second, ReadTimeout: time.Second, WriteTimeout: time.Second}
+			opts := Options{Uri: []string{address}, KafkaVersion: "2.5.0", MetadataRefreshInterval: "1m", DisableCalculateLagRate: true, DialTimeout: time.Second, ReadTimeout: time.Second, WriteTimeout: time.Second, FamilyPolicy: netx.EnvPolicy()}
 			exporter, err := New(log.NewNopLogger(), opts, ".*", "", ".*", "")
 			if err != nil {
 				t.Fatal(err)

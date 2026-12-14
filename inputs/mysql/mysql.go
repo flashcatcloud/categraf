@@ -12,7 +12,6 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
-	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
 )
@@ -99,9 +98,11 @@ func (ins *Instance) Init() error {
 
 	ins.dsn = conf.FormatDSN()
 	ins.connector = nil
-	if netx.PreferIPv4() {
+	// The connector is private to this instance, so instances with different
+	// policies never share a dialer or connection pool.
+	if policy := ins.FamilyPolicy(); policy.Fixed() {
 		// ParseDSN has already filled the tcp defaults and TLS server name.
-		conf.Net = netx.NetworkFromEnv(conf.Net)
+		conf.Net = policy.Network(conf.Net)
 		ins.connector, err = mysql.NewConnector(conf)
 		if err != nil {
 			return err
