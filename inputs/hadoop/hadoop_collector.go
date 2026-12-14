@@ -222,6 +222,21 @@ func getHostName() string {
 	return hostName
 }
 
+// kerberosRealm returns the configured realm, then krb5.conf default_realm,
+// then the first realm of [realms].
+func kerberosRealm(configured string, conf *kconfig.Config) (string, error) {
+	if configured != "" {
+		return configured, nil
+	}
+	if conf.LibDefaults.DefaultRealm != "" {
+		return conf.LibDefaults.DefaultRealm, nil
+	}
+	if len(conf.Realms) > 0 && conf.Realms[0].Realm != "" {
+		return conf.Realms[0].Realm, nil
+	}
+	return "", errors.New("no Kerberos realm: set realm, or default_realm or [realms] in krb5.conf")
+}
+
 func (e *Component) getDataWithSpnego(requestURL string) (map[string]interface{}, error) {
 	SaslUsername := e.SaslUsername
 	if SaslUsername == "HTTP/_HOST" {
@@ -246,7 +261,11 @@ func (e *Component) getDataWithSpnego(requestURL string) (map[string]interface{}
 		errInfo := fmt.Sprintf("could not load krb5.conf %s", err)
 		return nil, errors.New(errInfo)
 	}
-	cl := client.NewWithKeytab(SaslUsername, krb5Conf.Realms[0].Realm, kt, krb5Conf, client.DisablePAFXFAST(e.SaslDisablePAFXFast), client.NetworkPolicy(e.policy.Network))
+	realm, err := kerberosRealm(e.Realm, krb5Conf)
+	if err != nil {
+		return nil, err
+	}
+	cl := client.NewWithKeytab(SaslUsername, realm, kt, krb5Conf, client.DisablePAFXFAST(e.SaslDisablePAFXFast), client.NetworkPolicy(e.policy.Network))
 	// Log in the client
 	err = cl.Login()
 	if err != nil {
