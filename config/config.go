@@ -45,7 +45,7 @@ type Global struct {
 
 	// IPFamily selects the address family of outbound connections: auto,
 	// ipv4 or ipv6. nil means unset, so PREFER_IPV4_STACK and the original
-	// behavior still apply. See docs/ip-family-plan.md.
+	// behavior still apply. See docs/ip-family.md.
 	IPFamily *string `toml:"ip_family" json:"ip_family,omitempty"`
 	// IPFamilyStrict defaults to true: a global fixed family rejects
 	// components that cannot apply it instead of only warning.

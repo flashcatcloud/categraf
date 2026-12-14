@@ -1,6 +1,6 @@
 # 出站连接地址族（ip_family）
 
-用 `ip_family` 把 Categraf 的出站连接固定为 IPv4 或 IPv6。固定后，本机只查询对应的记录类型（A 或 AAAA），只建立对应地址族的连接，失败时不改用另一族重试。设计方案见上游 [#1535](https://github.com/flashcatcloud/categraf/pull/1535)。
+用 `ip_family` 把 Categraf 的出站连接固定为 IPv4 或 IPv6。固定后，本机只查询对应的记录类型（A 或 AAAA），只建立对应地址族的连接，失败时不改用另一族重试。设计方案见 [#1535](https://github.com/flashcatcloud/categraf/pull/1535)。
 
 ## 配置
 

@@ -134,7 +134,7 @@ func PrepareInputFamily(name string, input Input) error {
 	return nil
 }
 
-// familyAction applies the strict table of docs/ip-family-plan.md section 3.
+// familyAction applies the rules in the strict section of docs/ip-family.md.
 func familyAction(c FamilyCapability, p netx.FamilyPolicy) netx.UnsupportedAction {
 	switch c.Mode {
 	case FamilyLocal, FamilySupported:

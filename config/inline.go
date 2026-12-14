@@ -47,7 +47,7 @@ type InternalConfig struct {
 	DebugMod bool `toml:"-"`
 
 	// IPFamily selects the address family of this plugin or instance:
-	// auto, ipv4 or ipv6. nil inherits; see docs/ip-family-plan.md.
+	// auto, ipv4 or ipv6. nil inherits; see docs/ip-family.md.
 	IPFamily *string `toml:"ip_family"`
 	// familyPolicy is resolved by inputs.PrepareInputFamily before Init.
 	familyPolicy   netx.FamilyPolicy `toml:"-"`
