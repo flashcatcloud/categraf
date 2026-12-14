@@ -71,8 +71,12 @@ func TestAzureADCredentialRefreshAndCleanup(t *testing.T) {
 					t.Fatal("no owned credential client")
 				}
 				tr := credentialClient.Transport.(*http.Transport)
-				if tr.MaxIdleConnsPerHost != 10 || tr.IdleConnTimeout != 90*time.Second || tr.TLSClientConfig.MinVersion != tls.VersionTLS12 || tr.TLSClientConfig.Renegotiation != tls.RenegotiateFreelyAsClient || tr.TLSNextProto["h2"] == nil {
+				if tr.MaxIdleConnsPerHost != 10 || tr.IdleConnTimeout != 90*time.Second || tr.TLSClientConfig.MinVersion != tls.VersionTLS12 || tr.TLSClientConfig.Renegotiation != tls.RenegotiateFreelyAsClient {
 					t.Fatal("native Azure transport defaults lost")
+				}
+				// x/net/http2 uses Transport.Protocols on Go 1.27 and TLSNextProto on older Go versions.
+				if tr.TLSNextProto["h2"] == nil && (tr.Protocols == nil || !tr.Protocols.HTTP2()) {
+					t.Fatal("Azure credential transport lost HTTP/2 support")
 				}
 				t.Setenv("PREFER_IPV4_STACK", "false")
 			}
