@@ -562,8 +562,12 @@ func (s *persistSender) run() {
 			if !s.q.IsHead(it) {
 				// The disk limit (or a failed spill) removed the block while it
 				// was being retried. Its loss is already logged and counted by
-				// the queue; move on to the oldest remaining block.
-				log.Printf("I! writer %s: block being retried was dropped from the queue, continue with the oldest remaining block", s.name)
+				// the queue; move on to the oldest remaining block. The failed
+				// attempts belong to that block, so the next block starts a
+				// new streak and a later "recovered" log does not count them.
+				log.Printf("I! writer %s: block being retried was dropped from the queue after %d failed attempts in %s, continue with the oldest remaining block",
+					s.name, streak, time.Since(failingSince).Round(time.Second))
+				streak = 0
 				break
 			}
 			s.retries.Add(1)

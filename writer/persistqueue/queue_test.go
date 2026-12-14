@@ -817,3 +817,106 @@ func TestCloseCountsOnlyBlocksWrittenToDisk(t *testing.T) {
 		t.Fatalf("close did not report the dropped block:\n%s", out)
 	}
 }
+
+// When the disk limit must drop the oldest chunk but its file cannot be
+// deleted, the new block is refused and the queue is left as it was: disk
+// usage stays within the limit, the stats match the files, and the unsent
+// chunk survives a restart instead of being counted as dropped.
+func TestDiskLimitWhenChunkCannotBeRemoved(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs POSIX directory permissions and a non-root user")
+	}
+	dir := t.TempDir()
+	const limit = 64 << 10
+	q := openQ(t, dir, limit, 0, 0)
+	if err := q.Push(block(0, 40000)); err != nil {
+		t.Fatal(err)
+	}
+	_ = q.Close()
+
+	// Reopening starts an empty writer chunk, so the next block needs no new
+	// file, only the removal of the chunk holding block 0.
+	q = openQ(t, dir, limit, 0, 0)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if err := q.Push(block(1, 32000)); err == nil {
+		t.Fatal("push must fail when no disk space can be freed")
+	}
+	if n := dirChunkBytes(t, dir); n > limit {
+		t.Fatalf("disk usage %d exceeds limit %d", n, limit)
+	}
+	st := q.Stats()
+	if st.DiskBytes != dirChunkBytes(t, dir) {
+		t.Fatalf("stats report %d bytes, files hold %d", st.DiskBytes, dirChunkBytes(t, dir))
+	}
+	if st.DiskDroppedBytes != 0 || st.PushDroppedBlocks != 1 {
+		t.Fatalf("only the new block may be dropped: %+v", st)
+	}
+	_ = q.Close() // metainfo cannot be written either
+
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	q = openQ(t, dir, limit, 0, 0)
+	if n := dirChunkBytes(t, dir); n > limit {
+		t.Fatalf("disk usage %d exceeds limit %d after restart", n, limit)
+	}
+	if got := drain(t, q); !equalInts(got, []int{0}) {
+		t.Fatalf("got %v, want the unsent block 0", got)
+	}
+	_ = q.Close()
+}
+
+// A chunk the reader finished but could not delete stays counted towards the
+// limit, and is deleted before unsent data is dropped for space.
+func TestReadChunkThatCannotBeRemoved(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs POSIX directory permissions and a non-root user")
+	}
+	dir := t.TempDir()
+	const limit = 64 << 10
+	q := openQ(t, dir, limit, 0, 8<<10) // two 3000-byte blocks per chunk
+	for i := 0; i < 4; i++ {
+		if err := q.Push(block(i, 3000)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := chunkFiles(t, dir)[0]
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if got := drain(t, q); !equalInts(got, seq(0, 4)) {
+		t.Fatalf("got %v", got)
+	}
+	st := q.Stats()
+	if st.DiskBytes != dirChunkBytes(t, dir) || st.DiskPendingBytes != 0 {
+		t.Fatalf("stats %+v, files hold %d bytes", st, dirChunkBytes(t, dir))
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// The garbage chunk and 20 new blocks exceed the limit by one block: the
+	// read chunk must go before any unsent one.
+	for i := 4; i < 24; i++ {
+		if err := q.Push(block(i, 3000)); err != nil {
+			t.Fatal(err)
+		}
+		if n := dirChunkBytes(t, dir); n > limit {
+			t.Fatalf("disk usage %d exceeds limit %d after block %d", n, limit, i)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, first)); !os.IsNotExist(err) {
+		t.Fatalf("read chunk %s was not deleted: %v", first, err)
+	}
+	if st := q.Stats(); st.DiskDroppedBytes != 0 || st.DiskBytes != dirChunkBytes(t, dir) {
+		t.Fatalf("no unsent data should be dropped, stats %+v, files hold %d bytes", st, dirChunkBytes(t, dir))
+	}
+	if got := drain(t, q); !equalInts(got, seq(4, 24)) {
+		t.Fatalf("got %v", got)
+	}
+	_ = q.Close()
+}

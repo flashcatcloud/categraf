@@ -65,6 +65,8 @@ enable = true
 
 达到上限时被删除的是最旧的未发送数据，同时打印一条 `W!` 日志并累加 `categraf_writer_queue_disk_dropped_bytes_total`。数据没有最长保留时间，只受磁盘上限约束。
 
+分段文件删除失败（例如目录失去写权限）时，它占用的空间仍计入上限，`categraf_writer_queue_disk_usage_bytes` 与磁盘上的实际大小一致。已读完的分段会在下次需要腾出空间时重试删除，并且先于未发送的数据删除。为腾出空间需要删除最旧的未发送分段却删除失败时，categraf 放弃写入当前这个块，它计入 `categraf_writer_queue_push_dropped_blocks_total` 并打印日志，原有积压保持不变，重启后仍会补发。
+
 writer 可达时，数据只经过内存，不写磁盘。只有内存中的块数达到 `max_inmemory_blocks`，即 writer 发送跟不上时，才开始写盘。积压补发完成后，已发送的分段文件会被删除；当前写入的分段读完且超过 1 MiB 时也会立即删除，所以恢复后目录占用回落到 1 MiB 以内。
 
 ## 数据丢失边界

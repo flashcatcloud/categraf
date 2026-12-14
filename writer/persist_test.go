@@ -382,6 +382,7 @@ func TestPersistDropsNonRetryable(t *testing.T) {
 // drops it. The sender must then move on to the oldest remaining block instead
 // of retrying the dropped one until the process restarts.
 func TestPersistRetriedBlockDroppedByDiskLimit(t *testing.T) {
+	logs := captureLog(t)
 	r := newReceiver(t)
 	var rejected atomic.Int64
 	r.setBlockStatus(func(first int) int {
@@ -428,6 +429,15 @@ func TestPersistRetriedBlockDroppedByDiskLimit(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if rejected.Load() != retried {
 		t.Fatal("the dropped block is still being retried")
+	}
+	// The failed attempts belong to the dropped block: every later block was
+	// accepted at once, so nothing may be reported as a recovery.
+	out := logs.String()
+	if !strings.Contains(out, "dropped from the queue after") {
+		t.Fatalf("expected a log for the dropped block:\n%s", out)
+	}
+	if strings.Contains(out, "recovered after") {
+		t.Fatalf("attempts of the dropped block were carried over to the next block:\n%s", out)
 	}
 }
 

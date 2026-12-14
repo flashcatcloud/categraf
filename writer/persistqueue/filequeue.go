@@ -91,7 +91,14 @@ type fileQueue struct {
 	chunkSize int64
 
 	chunks    []chunkInfo
-	diskBytes int64 // sum of chunk sizes, i.e. bytes physically on disk
+	diskBytes int64 // bytes physically on disk: chunks plus garbage
+
+	// garbage holds chunks that left the queue (read or corrupted) but whose
+	// file could not be deleted. They stay counted in diskBytes, so the disk
+	// limit holds, and their deletion is retried before unsent data is
+	// dropped for space.
+	garbage      []chunkInfo
+	garbageBytes int64
 
 	wf *os.File // writer chunk (last element of chunks)
 
@@ -198,7 +205,8 @@ func (fq *fileQueue) load() error {
 	if hasMeta {
 		i := 0
 		for i < len(fq.chunks) && fq.chunks[i].seq < mi.ReaderChunk {
-			fq.removeChunkFile(fq.chunks[i].seq)
+			fq.diskBytes += fq.chunks[i].size
+			fq.releaseChunk(fq.chunks[i])
 			i++
 		}
 		fq.chunks = fq.chunks[i:]
@@ -244,26 +252,78 @@ func (fq *fileQueue) rollover() error {
 	return fq.newWriterChunk(fq.chunks[len(fq.chunks)-1].seq + 1)
 }
 
-func (fq *fileQueue) removeChunkFile(seq uint64) {
+// removeChunkFile deletes a chunk file. A file that is already gone counts as
+// deleted.
+func (fq *fileQueue) removeChunkFile(seq uint64) error {
 	if err := os.Remove(filepath.Join(fq.dir, chunkName(seq))); err != nil && !os.IsNotExist(err) {
-		log.Printf("W! writer queue %s: remove chunk %s: %v", fq.name, chunkName(seq), err)
+		return err
 	}
+	return nil
 }
 
-// dropFirstChunk removes the reader chunk and moves the reader to the start of
-// the next one. The caller guarantees len(chunks) > 1.
-func (fq *fileQueue) dropFirstChunk() {
-	c := fq.chunks[0]
-	if fq.rf != nil && fq.rfSeq == c.seq {
+// releaseChunk deletes the file of a chunk that is no longer part of the
+// queue and stops counting its bytes. If the file cannot be deleted, the
+// chunk becomes garbage: its bytes stay counted and collectGarbage retries.
+// c.size must still be included in diskBytes.
+func (fq *fileQueue) releaseChunk(c chunkInfo) {
+	if err := fq.removeChunkFile(c.seq); err != nil {
+		log.Printf("W! writer queue %s: remove chunk %s: %v; its %d bytes still count towards the disk usage limit, will retry",
+			fq.name, chunkName(c.seq), err, c.size)
+		fq.garbage = append(fq.garbage, c)
+		fq.garbageBytes += c.size
+		return
+	}
+	fq.diskBytes -= c.size
+}
+
+// collectGarbage retries deleting garbage chunk files. It returns the first
+// error; files it could delete are released either way.
+func (fq *fileQueue) collectGarbage() error {
+	var firstErr error
+	kept := fq.garbage[:0]
+	for _, c := range fq.garbage {
+		if err := fq.removeChunkFile(c.seq); err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("remove chunk %s: %w", chunkName(c.seq), err)
+			}
+			kept = append(kept, c)
+			continue
+		}
+		fq.diskBytes -= c.size
+		fq.garbageBytes -= c.size
+	}
+	clear(fq.garbage[len(kept):])
+	fq.garbage = kept
+	return firstErr
+}
+
+// closeReaderOf closes the reader file if it is open on chunk seq, so the file
+// can be deleted (Windows refuses to delete an open file).
+func (fq *fileQueue) closeReaderOf(seq uint64) {
+	if fq.rf != nil && fq.rfSeq == seq {
 		_ = fq.rf.Close()
 		fq.rf = nil
 	}
-	fq.removeChunkFile(c.seq)
-	fq.diskBytes -= c.size
+}
+
+// popFirstChunk takes the reader chunk off the queue and moves the reader to
+// the start of the next one, without touching its file or diskBytes. The
+// caller guarantees len(chunks) > 1.
+func (fq *fileQueue) popFirstChunk() chunkInfo {
+	c := fq.chunks[0]
 	fq.chunks[0] = chunkInfo{}
 	fq.chunks = fq.chunks[1:]
 	fq.rOff = 0
 	fq.metaDirty = true
+	return c
+}
+
+// dropFirstChunk removes the reader chunk once the reader is done with it
+// (read to the end or corrupted) and moves the reader to the start of the next
+// one. The caller guarantees len(chunks) > 1.
+func (fq *fileQueue) dropFirstChunk() {
+	fq.closeReaderOf(fq.chunks[0].seq)
+	fq.releaseChunk(fq.popFirstChunk())
 }
 
 func (fq *fileQueue) writerChunk() *chunkInfo {
@@ -272,11 +332,14 @@ func (fq *fileQueue) writerChunk() *chunkInfo {
 
 // pendingBytes returns the bytes not yet consumed by the reader.
 func (fq *fileQueue) pendingBytes() int64 {
-	return fq.diskBytes - fq.rOff
+	return fq.diskBytes - fq.garbageBytes - fq.rOff
 }
 
 // append writes one block. When the disk usage limit would be exceeded, the
-// oldest chunks are deleted first, so disk usage never exceeds maxBytes.
+// oldest chunks are deleted first, so disk usage never exceeds maxBytes. If
+// a chunk file cannot be deleted, the block is not written and the queue is
+// left as it was, so the unsent data in that chunk is kept and nothing is
+// counted as freed that is still on disk.
 func (fq *fileQueue) append(data []byte) (position, error) {
 	need := int64(blockHeaderSize + len(data))
 	if len(data) > MaxBlockSize || need > fq.maxBytes {
@@ -292,14 +355,27 @@ func (fq *fileQueue) append(data []byte) (position, error) {
 	}
 
 	for fq.diskBytes+need > fq.maxBytes {
+		if len(fq.garbage) > 0 {
+			// Chunks already read go first; they hold no unsent data.
+			if err := fq.collectGarbage(); err != nil && fq.diskBytes+need > fq.maxBytes {
+				return position{}, fmt.Errorf("free disk space: %w", err)
+			}
+			continue
+		}
 		if len(fq.chunks) == 1 {
 			if err := fq.rollover(); err != nil {
 				return position{}, err
 			}
 		}
-		lost := fq.chunks[0].size - fq.rOff
-		seq := fq.chunks[0].seq
-		fq.dropFirstChunk()
+		c := fq.chunks[0]
+		fq.closeReaderOf(c.seq)
+		if err := fq.removeChunkFile(c.seq); err != nil {
+			return position{}, fmt.Errorf("free disk space: remove oldest chunk %s: %w", chunkName(c.seq), err)
+		}
+		lost := c.size - fq.rOff
+		seq := c.seq
+		fq.popFirstChunk()
+		fq.diskBytes -= c.size
 		fq.droppedBytes += lost
 		fq.droppedChunks++
 		log.Printf("W! writer queue %s: disk usage limit %d bytes reached, dropped oldest chunk %s with %d unsent bytes",
