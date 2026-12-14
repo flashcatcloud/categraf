@@ -43,8 +43,9 @@ var FamilyCapabilities = map[string]FamilyCapability{
 	"tpl":             {Mode: FamilyLocal},
 
 	// Plugins applying the resolved policy to every outbound connection.
-	// hadoop: with useSASL the SPNEGO CNAME lookup in third_party/gokrb5 still
-	// queries both record types; connections follow the policy.
+	// hadoop: with useSASL and an empty saslUsername, third_party/gokrb5 derives
+	// the SPN from a dual-stack CNAME lookup; Init rejects that combination
+	// under a configured ip_family.
 	"aliyun":               {Mode: FamilySupported},
 	"apache":               {Mode: FamilySupported},
 	"appdynamics":          {Mode: FamilySupported},
