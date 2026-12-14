@@ -53,7 +53,7 @@ jobs:
       - name: Run golang-ci-lint
         uses: golangci/golangci-lint-action@v9
         with:
-          version: v2.12
+          version: v2.16.0
           # only-new-issues downloads the diff through GitHub's API, which
           # rejects PRs with more than 300 files and falls back to full lint.
           # Use the checked-out base instead; manual runs retain full lint.

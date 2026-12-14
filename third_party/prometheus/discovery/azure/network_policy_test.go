@@ -160,8 +160,12 @@ func TestCredentialNetworkPolicyRefresh(t *testing.T) {
 			}
 			t.Cleanup(d.credentialHTTPClient.CloseIdleConnections)
 			transport := d.credentialHTTPClient.Transport.(*http.Transport)
-			if transport.IdleConnTimeout != 90*time.Second || transport.TLSHandshakeTimeout != 10*time.Second || transport.MaxIdleConnsPerHost != 10 || transport.TLSClientConfig.MinVersion != tls.VersionTLS12 || transport.TLSClientConfig.Renegotiation != tls.RenegotiateFreelyAsClient || transport.TLSNextProto["h2"] == nil {
+			if transport.IdleConnTimeout != 90*time.Second || transport.TLSHandshakeTimeout != 10*time.Second || transport.MaxIdleConnsPerHost != 10 || transport.TLSClientConfig.MinVersion != tls.VersionTLS12 || transport.TLSClientConfig.Renegotiation != tls.RenegotiateFreelyAsClient {
 				t.Fatal("native Azure transport defaults lost")
+			}
+			// x/net/http2 uses Transport.Protocols on Go 1.27 and TLSNextProto on older Go versions.
+			if transport.TLSNextProto["h2"] == nil && (transport.Protocols == nil || !transport.Protocols.HTTP2()) {
+				t.Fatal("Azure credential transport lost HTTP/2 support")
 			}
 			pemData, err := os.ReadFile(caFile)
 			if err != nil {
