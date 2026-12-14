@@ -342,6 +342,13 @@ func (ma *MetricsAgent) RegisterInput(name string, configs []cfg.ConfigWithForma
 
 func (ma *MetricsAgent) inputGo(name string, sum string, input inputs.Input) {
 	var err error
+	// Static ip_family checks run before Init, for every provider and
+	// HTTP provider fragment alike: a rejected input or fragment is not
+	// started and its previous version is not kept.
+	if err = inputs.PrepareInputFamily(name, input); err != nil {
+		log.Printf("E! failed to init input: %s[checksum:%s] error: %v", name, sum, err)
+		return
+	}
 	if err = input.InitInternalConfig(); err != nil {
 		log.Println("E! failed to init input:", name, "error:", err)
 		return

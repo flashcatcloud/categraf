@@ -153,6 +153,10 @@ func (p FamilyPolicy) Fixed() bool { return p.family == FamilyIPv4 || p.family =
 // treat this like a fixed policy they do not support.
 func (p FamilyPolicy) ShieldsEnv() bool { return p.family == FamilyAuto && p.envIPv4 }
 
+// EnvIPv4 reports whether PREFER_IPV4_STACK=true was captured when the
+// policy was resolved, whichever scope selected it.
+func (p FamilyPolicy) EnvIPv4() bool { return p.envIPv4 }
+
 // Effective reports whether the policy changes connection behavior.
 func (p FamilyPolicy) Effective() bool { return p.Fixed() || p.ShieldsEnv() }
 

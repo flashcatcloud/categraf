@@ -172,7 +172,7 @@ func CheckModuleSupport(name, missing string) error {
 	s := frozenNetworkFamily()
 	// The compatibility path is implemented, and an IPv4 setting is already
 	// honored by it while PREFER_IPV4_STACK=true is captured.
-	if p.Compatibility() || (p.Family() == netx.FamilyIPv4 && s.env.Fixed()) {
+	if p.Compatibility() || (p.Family() == netx.FamilyIPv4 && p.EnvIPv4()) {
 		return nil
 	}
 	switch p.Unsupported(s.strict) {

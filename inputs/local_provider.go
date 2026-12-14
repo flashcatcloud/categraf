@@ -100,6 +100,9 @@ func (lp *LocalProvider) GetInputConfig(inputKey string) ([]cfg.ConfigWithFormat
 }
 
 func (lp *LocalProvider) LoadInputConfig(configs []cfg.ConfigWithFormat, input Input) (map[string]Input, error) {
+	if err := checkRootFamily(configs); err != nil {
+		return nil, err
+	}
 	err := cfg.LoadConfigs(configs, input)
 	if err != nil {
 		return nil, err

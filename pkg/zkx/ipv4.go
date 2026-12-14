@@ -44,10 +44,19 @@ func NewHostProvider(timeout time.Duration) zk.HostProvider {
 	return NewHostProviderWithLookup(timeout, netx.LookupHostFromEnv(net.DefaultResolver))
 }
 func DialerFromEnv() zk.Dialer {
-	policy := netx.NetworkPolicyFromEnv()
+	return Dialer(netx.EnvPolicy())
+}
+
+// Dialer applies a resolved policy to ZooKeeper connections.
+func Dialer(policy netx.FamilyPolicy) zk.Dialer {
 	return func(network, address string, timeout time.Duration) (net.Conn, error) {
-		return (&net.Dialer{Timeout: timeout}).Dial(policy(network), address)
+		return policy.Dialer(&net.Dialer{Timeout: timeout}).Dial(network, address)
 	}
+}
+
+// NewHostProviderWithPolicy resolves bootstrap servers with a resolved policy.
+func NewHostProviderWithPolicy(timeout time.Duration, policy netx.FamilyPolicy) zk.HostProvider {
+	return NewHostProviderWithLookup(timeout, policy.LookupHost(net.DefaultResolver))
 }
 
 // NewHostProviderWithLookup accepts the lookup captured by a parent subsystem.
