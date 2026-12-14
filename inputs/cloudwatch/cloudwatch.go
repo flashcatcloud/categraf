@@ -234,7 +234,7 @@ func (ins *Instance) initializeCloudWatch() error {
 		return err
 	}
 
-	cfg, err := ins.CredentialConfig.CredentialsWithPolicy(ins.FamilyPolicy())
+	cfg, err := ins.CredentialsWithPolicy(ins.FamilyPolicy())
 	if err != nil {
 		return err
 	}
