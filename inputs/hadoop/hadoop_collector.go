@@ -266,6 +266,8 @@ func (e *Component) getDataWithSpnego(requestURL string) (map[string]interface{}
 		return nil, err
 	}
 	cl := client.NewWithKeytab(SaslUsername, realm, kt, krb5Conf, client.DisablePAFXFAST(e.SaslDisablePAFXFast), client.NetworkPolicy(e.policy.Network))
+	// Each collection logs in again; stop the session auto-renewal it starts.
+	defer cl.Destroy()
 	// Log in the client
 	err = cl.Login()
 	if err != nil {
