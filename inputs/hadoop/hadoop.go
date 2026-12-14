@@ -25,9 +25,25 @@ type CommonConfig struct {
 	Realm               string `toml:"realm"`
 }
 
+// commonSection is the [common] table used by the sample configuration and
+// README. CommonConfig is embedded, so it only reads root-level keys; keys set
+// in [common] override them. Pointers keep omitted keys at the root value or
+// default.
+type commonSection struct {
+	UseSASL             *bool   `toml:"useSASL"`
+	SaslUsername        *string `toml:"saslUsername"`
+	SaslDisablePAFXFast *bool   `toml:"saslDisablePAFXFast"`
+	SaslMechanism       *string `toml:"saslMechanism"`
+	KerberosAuthType    *string `toml:"kerberosAuthType"`
+	KeyTabPath          *string `toml:"keyTabPath"`
+	KerberosConfigPath  *string `toml:"kerberosConfigPath"`
+	Realm               *string `toml:"realm"`
+}
+
 type Hadoop struct {
 	config.PluginConfig
 	CommonConfig
+	Common     *commonSection    `toml:"common"`
 	Components []ComponentOption `toml:"components"`
 	components *singlylinkedlist.List
 }
@@ -46,7 +62,30 @@ func (j *Hadoop) Name() string {
 	return inputName
 }
 
+func setIfPresent[T any](dst *T, src *T) {
+	if src != nil {
+		*dst = *src
+	}
+}
+
+// applyCommonSection merges [common] into the embedded CommonConfig.
+func (ins *Hadoop) applyCommonSection() {
+	c := ins.Common
+	if c == nil {
+		return
+	}
+	setIfPresent(&ins.UseSASL, c.UseSASL)
+	setIfPresent(&ins.SaslUsername, c.SaslUsername)
+	setIfPresent(&ins.SaslDisablePAFXFast, c.SaslDisablePAFXFast)
+	setIfPresent(&ins.SaslMechanism, c.SaslMechanism)
+	setIfPresent(&ins.KerberosAuthType, c.KerberosAuthType)
+	setIfPresent(&ins.KeyTabPath, c.KeyTabPath)
+	setIfPresent(&ins.KerberosConfigPath, c.KerberosConfigPath)
+	setIfPresent(&ins.Realm, c.Realm)
+}
+
 func (ins *Hadoop) Init() error {
+	ins.applyCommonSection()
 	if len(ins.Components) == 0 {
 		return errors.New("no components configured")
 	}
