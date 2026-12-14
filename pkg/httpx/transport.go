@@ -48,7 +48,7 @@ func warnOnce(warnMap map[string]bool, key string, format string, params ...inte
 }
 
 // CreateHTTPTransport creates an *http.Transport for use in the agent
-func CreateHTTPTransport() *http.Transport {
+func CreateHTTPTransport(policy netx.FamilyPolicy) *http.Transport {
 	tlsConfig := &tls.Config{
 		InsecureSkipVerify: true,
 	}
@@ -61,7 +61,7 @@ func CreateHTTPTransport() *http.Transport {
 	// desirable side-effect of disabling http/2; if removing those fields then
 	// consider the implication of the protocol switch for intakes and other http
 	// servers. See ForceAttemptHTTP2 in https://pkg.go.dev/net/http#Transport.
-	transport := netx.HTTPTransportFromEnv(&http.Transport{
+	transport := policy.HTTPTransport(&http.Transport{
 		TLSClientConfig: tlsConfig,
 		DialContext: (&net.Dialer{
 			Timeout: 30 * time.Second,

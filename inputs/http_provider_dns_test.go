@@ -15,9 +15,24 @@ func TestHTTPProviderDNSAddressFamily(t *testing.T) {
 	originalConfig, originalHostInfo := config.Config, config.HostInfo
 	config.Config, config.HostInfo = &config.ConfigType{}, &config.HostInfoCache{}
 	t.Cleanup(func() { config.Config, config.HostInfo = originalConfig, originalHostInfo })
-	for _, value := range []string{"false", "true"} {
-		t.Run(value, func(t *testing.T) {
-			t.Setenv("PREFER_IPV4_STACK", value)
+	ipv4, ipv6, auto := "ipv4", "ipv6", "auto"
+	for _, tc := range []struct {
+		name, env string
+		global    config.Global
+		noAAAA    bool
+	}{
+		{"false", "false", config.Global{}, false},
+		{"true", "true", config.Global{}, true},
+		{"global-ipv4", "false", config.Global{IPFamily: &ipv4}, true},
+		{"module-ipv4-over-global-ipv6", "false", config.Global{IPFamily: &ipv6, NetworkOverrides: map[string]string{config.ModuleAgentHTTPProvider: ipv4}}, true},
+		{"module-auto-shields-env", "true", config.Global{NetworkOverrides: map[string]string{config.ModuleAgentHTTPProvider: auto}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("PREFER_IPV4_STACK", tc.env)
+			if err := config.FreezeNetworkFamily(tc.global); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(config.ResetNetworkFamily)
 			counts := nettest.ObserveDNS(t, "provider.invalid.", net.IPv4(127, 0, 0, 1), nil)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get("X-Test") != "preserved" {
@@ -37,7 +52,7 @@ func TestHTTPProviderDNSAddressFamily(t *testing.T) {
 			}
 			a, aaaa := counts()
 			wantAAAA := int64(1)
-			if value == "true" {
+			if tc.noAAAA {
 				wantAAAA = 0
 			}
 			if a != 1 || aaaa != wantAAAA {

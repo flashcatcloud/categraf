@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"flashcat.cloud/categraf/internal/nettest"
+	"flashcat.cloud/categraf/pkg/netx"
 	"github.com/IBM/sarama"
 )
 
@@ -36,19 +37,19 @@ func TestPrepareIPv4ConfigDefaultAndProxy(t *testing.T) {
 func TestCanonicalIPv4BrokersFailures(t *testing.T) {
 	t.Setenv("PREFER_IPV4_STACK", "true")
 	counts := nettest.ObserveDNS(t, "ipv6-only.invalid.", nil, net.IPv6loopback)
-	if _, err := canonicalIPv4Brokers(context.Background(), []string{"ipv6-only.invalid.:9092"}); err == nil {
+	if _, err := canonicalBrokers(context.Background(), []string{"ipv6-only.invalid.:9092"}, netx.IPv4Policy()); err == nil {
 		t.Fatal("accepted IPv6-only bootstrap")
 	}
 	a, aaaa := counts()
 	if a == 0 || aaaa != 0 {
 		t.Fatalf("A=%d AAAA=%d", a, aaaa)
 	}
-	if _, err := canonicalIPv4Brokers(context.Background(), []string{"invalid-portless-host"}); err == nil {
+	if _, err := canonicalBrokers(context.Background(), []string{"invalid-portless-host"}, netx.IPv4Policy()); err == nil {
 		t.Fatal("accepted malformed bootstrap")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := canonicalIPv4Brokers(ctx, []string{"ipv6-only.invalid.:9092"}); err == nil {
+	if _, err := canonicalBrokers(ctx, []string{"ipv6-only.invalid.:9092"}, netx.IPv4Policy()); err == nil {
 		t.Fatal("ignored cancellation")
 	}
 }
@@ -88,7 +89,7 @@ func TestPrepareIPv4CanonicalConfigPreserved(t *testing.T) {
 func TestCanonicalIPv4BrokersMissingPTR(t *testing.T) {
 	t.Setenv("PREFER_IPV4_STACK", "true")
 	counts := nettest.ObserveDNS(t, "missing-ptr.invalid.", net.IPv4(192, 0, 2, 1), net.IPv6loopback)
-	_, err := canonicalIPv4Brokers(context.Background(), []string{"missing-ptr.invalid.:9092"})
+	_, err := canonicalBrokers(context.Background(), []string{"missing-ptr.invalid.:9092"}, netx.IPv4Policy())
 	if err == nil || !strings.Contains(err.Error(), "canonical name") {
 		t.Fatalf("missing PTR should fail: %v", err)
 	}

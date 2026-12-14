@@ -19,6 +19,10 @@ func NewPrometheusAgent() AgentModule {
 		log.Println("I! prometheus scraping disabled!")
 		return nil
 	}
+	if err := coreconfig.CheckModuleSupport(coreconfig.ModuleAgentPrometheus, "IPv6 and non-environment IPv4 policies"); err != nil {
+		log.Println("E! prometheus scraping not started:", err)
+		return nil
+	}
 	return &PrometheusAgent{}
 }
 

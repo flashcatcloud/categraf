@@ -21,8 +21,6 @@ import (
 	"strings"
 	"time"
 
-	"flashcat.cloud/categraf/pkg/netx"
-
 	coreconfig "flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/logs/util"
 	"flashcat.cloud/categraf/logs/util/kubernetes"
@@ -92,7 +90,7 @@ func newForConfig(config kubeletClientConfig, timeout time.Duration) (*kubeletCl
 	}
 
 	return &kubeletClient{
-		client: *netx.HTTPClientFromEnv(&http.Client{
+		client: *coreconfig.MustModuleFamily(coreconfig.ModuleLogsKubelet).HTTPClient(&http.Client{
 			Transport: customTransport,
 			Timeout:   timeout,
 		}),

@@ -22,7 +22,6 @@ import (
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs/system"
 	"flashcat.cloud/categraf/pkg/cmdx"
-	"flashcat.cloud/categraf/pkg/netx"
 )
 
 const collinterval = 3
@@ -76,7 +75,7 @@ func newHTTPClient() (*http.Client, error) {
 
 	trans := &http.Transport{
 		Proxy: proxy,
-		DialContext: netx.DialContextFromEnv(&net.Dialer{
+		DialContext: config.MustModuleFamily(config.ModuleAgentHeartbeat).DialContext(&net.Dialer{
 			Timeout: time.Duration(config.Config.Heartbeat.DialTimeout) * time.Millisecond,
 		}),
 		ResponseHeaderTimeout: timeout,
