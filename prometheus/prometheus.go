@@ -605,7 +605,7 @@ func Start() {
 		os.Exit(1)
 	}
 
-	networkPolicy, closeNetworkPolicy := newNetworkPolicy()
+	networkPolicy, closeNetworkPolicy := newNetworkPolicyFor(coreconfig.MustModuleFamily(coreconfig.ModuleAgentPrometheus))
 	defer closeNetworkPolicy()
 	cfg.notifier.NetworkPolicy = networkPolicy
 	cfg.notifier.HTTPClientOptions = networkPolicy.HTTPOptions()

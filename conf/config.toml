@@ -41,6 +41,11 @@ concurrency = -1
 # logs.tcp, logs.kafka, logs.docker, logs.kubelet
 # [global.network_overrides]
 # "agent.writer" = "ipv4"
+#
+# Plugins accept ip_family at the root of a single-file plugin configuration
+# or in each [[instances]]: instance -> plugin -> global.ip_family ->
+# PREFER_IPV4_STACK. With several files in one plugin directory, set it per
+# instance.
 
 # Setting http.ignore_global_labels = true if disabled report custom labels
 [global.labels]

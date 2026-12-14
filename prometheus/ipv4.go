@@ -17,29 +17,38 @@ import (
 	"github.com/prometheus/prometheus/util/httppolicy"
 )
 
-// newNetworkPolicy captures the policy before any subsystem creates clients.
-// HTTP options also apply to common/config's independent OAuth token transport.
+// newNetworkPolicy captures PREFER_IPV4_STACK; see newNetworkPolicyFor.
 func newNetworkPolicy() (*httppolicy.Policy, func()) {
-	if !netx.PreferIPv4() {
+	return newNetworkPolicyFor(netx.EnvPolicy())
+}
+
+// newNetworkPolicyFor captures the agent.prometheus policy before any
+// subsystem creates clients: scraping, service discovery, notifier, remote
+// read/write and credential refresh. HTTP options also apply to
+// common/config's independent OAuth token transport. A policy which does not
+// fix a family keeps every SDK default, which also shields PREFER_IPV4_STACK
+// for an explicit auto.
+func newNetworkPolicyFor(family netx.FamilyPolicy) (*httppolicy.Policy, func()) {
+	if !family.Fixed() {
 		return nil, func() {}
 	}
-	credentials := googlex.FromEnv()
+	credentials := googlex.FromPolicy(family)
 	var ownedMu sync.Mutex
 	var owned []*http.Client
-	dial := netx.DialFuncFromEnv((&net.Dialer{}).DialContext)
-	network := netx.NetworkPolicyFromEnv()
-	lookup := netx.LookupHostIPv4(net.DefaultResolver)
+	dial := family.WrapDial((&net.Dialer{}).DialContext)
+	network := family.Network
+	lookup := family.LookupHost(net.DefaultResolver)
 	return &httppolicy.Policy{
 			HTTPClientOptions:   []commonconfig.HTTPClientOption{commonconfig.WithDialContextFunc(dial), commonconfig.WithOAuth2DialContextFunc(dial)},
 			ConfigureHTTPClient: credentials.Client,
 			OwnHTTPClient:       func(client *http.Client) { ownedMu.Lock(); defer ownedMu.Unlock(); owned = append(owned, client) },
 			LookupHost:          lookup,
 			Network:             network,
-			AWSOptions:          internalaws.HTTPClientOptionsFromEnv(),
+			AWSOptions:          internalaws.HTTPClientOptions(family),
 			GoogleOptions:       credentials.Options(),
 			ZKHostProvider:      func(timeout time.Duration) zk.HostProvider { return zkx.NewHostProviderWithLookup(timeout, lookup) },
 			ZKDialer: func(networkName, address string, timeout time.Duration) (net.Conn, error) {
-				return (&net.Dialer{Timeout: timeout}).Dial(network(networkName), address)
+				return family.Dialer(&net.Dialer{Timeout: timeout}).Dial(networkName, address)
 			},
 		}, func() {
 			credentials.Close()

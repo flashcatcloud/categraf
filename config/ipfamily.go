@@ -161,33 +161,6 @@ func LogNetworkFamilies() {
 	log.Printf("I! ip_family strict=%t modules: %s", s.strict, strings.Join(parts, ", "))
 }
 
-// CheckModuleSupport applies the strict table to a module that supports only
-// the PREFER_IPV4_STACK compatibility policy so far. missing names the
-// capability it lacks. A non-nil error means the module must not start.
-func CheckModuleSupport(name, missing string) error {
-	p, err := ModuleFamily(name)
-	if err != nil {
-		return err
-	}
-	s := frozenNetworkFamily()
-	// The compatibility path is implemented, and an IPv4 setting is already
-	// honored by it while PREFER_IPV4_STACK=true is captured.
-	if p.Compatibility() || (p.Family() == netx.FamilyIPv4 && p.EnvIPv4()) {
-		return nil
-	}
-	switch p.Unsupported(s.strict) {
-	case netx.UnsupportedReject:
-		hint := "remove the setting"
-		if !p.Source().Local() {
-			hint += " or set global.ip_family_strict = false to keep the original behavior"
-		}
-		return fmt.Errorf("%s does not support ip_family %s yet (missing: %s); %s", name, p, missing, hint)
-	case netx.UnsupportedWarn:
-		log.Printf("W! %s does not support ip_family %s yet (missing: %s); keeping the original behavior", name, p, missing)
-	}
-	return nil
-}
-
 // ResetNetworkFamily discards the frozen settings so that the next resolution
 // captures the current environment again. Production code freezes once in
 // InitConfig; this exists for tests in other packages.

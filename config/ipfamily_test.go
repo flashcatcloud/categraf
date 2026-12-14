@@ -245,35 +245,3 @@ func TestPickLocalIP(t *testing.T) {
 		t.Fatal("link-local IPv6 must not be used as identity")
 	}
 }
-
-func TestCheckModuleSupport(t *testing.T) {
-	f := false
-	for _, tc := range []struct {
-		name   string
-		env    string
-		g      Global
-		reject bool
-	}{
-		{"unset", "", Global{}, false},
-		{"env compatibility is supported", "true", Global{}, false},
-		{"global ipv6 strict", "", Global{IPFamily: strPtr("ipv6")}, true},
-		{"global ipv6 relaxed", "", Global{IPFamily: strPtr("ipv6"), IPFamilyStrict: &f}, false},
-		{"module ipv6 ignores relaxed", "", Global{IPFamilyStrict: &f, NetworkOverrides: map[string]string{ModuleAgentPrometheus: "ipv6"}}, true},
-		{"ipv4 honored by env path", "true", Global{IPFamily: strPtr("ipv4")}, false},
-		{"global ipv4 without env", "", Global{IPFamily: strPtr("ipv4")}, true},
-		{"auto without env", "", Global{IPFamily: strPtr("auto")}, false},
-		{"global auto cannot shield env", "true", Global{IPFamily: strPtr("auto")}, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			resetNetworkFamily(t)
-			t.Setenv("PREFER_IPV4_STACK", tc.env)
-			if err := FreezeNetworkFamily(tc.g); err != nil {
-				t.Fatal(err)
-			}
-			err := CheckModuleSupport(ModuleAgentPrometheus, "test")
-			if (err != nil) != tc.reject {
-				t.Fatalf("err = %v, reject = %t", err, tc.reject)
-			}
-		})
-	}
-}
