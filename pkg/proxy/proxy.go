@@ -37,8 +37,16 @@ type TCPProxy struct {
 	ProxyURL string `toml:"proxy_url"`
 }
 
+// Proxy captures PREFER_IPV4_STACK. Use ProxyWithPolicy for a resolved policy.
 func (p *TCPProxy) Proxy() (*ProxiedDialer, error) {
-	direct := netx.NewDialer(&net.Dialer{})
+	return p.ProxyWithPolicy(netx.EnvPolicy())
+}
+
+// ProxyWithPolicy returns a dialer whose direct connections, or connections
+// to the proxy, follow the address-family policy. Targets resolved by the
+// proxy are not restricted.
+func (p *TCPProxy) ProxyWithPolicy(policy netx.FamilyPolicy) (*ProxiedDialer, error) {
+	direct := policy.Dialer(&net.Dialer{})
 	var dialer proxy.Dialer
 	if p.UseProxy {
 		if len(p.ProxyURL) > 0 {
