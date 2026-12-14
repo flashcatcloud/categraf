@@ -33,7 +33,7 @@ type jsonPayload struct {
 	Source    string `json:"fcsource"`
 	Tags      string `json:"fctags"`
 	Topic     string `json:"topic"`
-	MsgKey    string `json:"msg_key"`
+	MsgKey    string `json:"msg_key,omitempty"`
 }
 
 // Encode encodes a message into a JSON byte array.
@@ -60,7 +60,7 @@ func (j *jsonEncoder) Encode(msg *message.Message, redactedMsg []byte) ([]byte, 
 	if msg.Origin.LogSource.Config.Topic != "" {
 		topic = msg.Origin.LogSource.Config.Topic
 	}
-	msgKey := config.Config.Logs.APIKey
+	var msgKey string
 	if config.Config.Logs.SendType == "kafka" {
 		msgKey = msg.GetHostname() + "/" + msg.Origin.GetIdentifier()
 	}
