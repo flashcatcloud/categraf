@@ -96,7 +96,7 @@ func (ins *Instance) Init() error {
 		return fmt.Errorf("failed to build oracle connect string %s: %v", ins.Address, err)
 	}
 
-	conn, err := openPoolFromEnv(connString)
+	conn, err := openPool(connString, ins.FamilyPolicy())
 	if err != nil {
 		return fmt.Errorf("failed to open oracle database %s: %v", ins.Address, err)
 	}
@@ -363,9 +363,12 @@ func explode(target string) (ip string, port int, service string, err error) {
 	return
 }
 
-func openPoolFromEnv(dsn string) (*sql.DB, error) {
+// openPool captures the instance's address-family policy in a private
+// connector, so it applies to every reconnect and listener redirect of this
+// pool only.
+func openPool(dsn string, policy netx.FamilyPolicy) (*sql.DB, error) {
 	pool, err := sql.Open("oracle", dsn)
-	if err != nil || !netx.PreferIPv4() {
+	if err != nil || !policy.Fixed() {
 		return pool, err
 	}
 	connector, err := pool.Driver().(*go_ora.OracleDriver).OpenConnector(dsn)
@@ -373,6 +376,6 @@ func openPoolFromEnv(dsn string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	connector.(*go_ora.OracleConnector).NetworkPolicy(netx.NetworkPolicyFromEnv())
+	connector.(*go_ora.OracleConnector).NetworkPolicy(policy.Network)
 	return sql.OpenDB(connector), nil
 }

@@ -13,7 +13,10 @@ import (
 
 // parseConnectionConfig preserves the v4 connection-string options that users
 // used to select the simple protocol or avoid server-side prepared statements.
-func parseConnectionConfig(address string) (*pgx.ConnConfig, error) {
+// policy is the owning instance's address-family policy; it is captured in the
+// lookup and dial hooks of the returned config, including fallback hosts and
+// cancel requests.
+func parseConnectionConfig(address string, policy netx.FamilyPolicy) (*pgx.ConnConfig, error) {
 	// pgx consumes default_query_exec_mode while parsing. Use the lower-level
 	// parser first to detect explicit options, including ones from service files,
 	// without trying to split or rewrite quoted keyword strings and URLs.
@@ -71,9 +74,9 @@ func parseConnectionConfig(address string) (*pgx.ConnConfig, error) {
 
 	// Accept the socket filename form supported by the existing plugin.
 	connConfig.Host = socketRegexp.ReplaceAllLiteralString(connConfig.Host, "")
-	if netx.PreferIPv4() {
-		connConfig.LookupFunc = netx.LookupHostFromEnv(net.DefaultResolver)
-		connConfig.DialFunc = netx.DialFuncFromEnv(connConfig.DialFunc)
+	if policy.Fixed() {
+		connConfig.LookupFunc = policy.LookupHost(net.DefaultResolver)
+		connConfig.DialFunc = policy.WrapDial(connConfig.DialFunc)
 	}
 	return connConfig, nil
 }

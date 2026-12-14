@@ -70,6 +70,11 @@ type Opts struct {
 	EnableOverrideDescendingIndex bool
 
 	Logger *logrus.Logger
+
+	// FamilyPolicy is the owning instance's address-family policy. It is
+	// captured by every connection attempt of this exporter, including
+	// reconnects, and never shared with other exporters.
+	FamilyPolicy netx.FamilyPolicy
 }
 
 var (
@@ -247,7 +252,7 @@ func (e *Exporter) getClient(ctx context.Context) (*mongo.Client, error) {
 		return e.client, nil
 	}
 
-	client, httpClient, err := connect(ctx, e.opts.URI, e.opts.Username, e.opts.Password, e.opts.DirectConnect)
+	client, httpClient, err := connect(ctx, e.opts.URI, e.opts.Username, e.opts.Password, e.opts.DirectConnect, e.opts.FamilyPolicy)
 	if err != nil {
 		return nil, err
 	}
@@ -257,7 +262,7 @@ func (e *Exporter) getClient(ctx context.Context) (*mongo.Client, error) {
 	return client, nil
 }
 
-func connect(ctx context.Context, dsn, username, password string, directConnect bool) (*mongo.Client, *http.Client, error) {
+func connect(ctx context.Context, dsn, username, password string, directConnect bool, policy netx.FamilyPolicy) (*mongo.Client, *http.Client, error) {
 	opts := options.Client().ApplyURI(dsn)
 	opts.SetDirect(directConnect)
 	opts.SetAppName("mongodb_exporter")
@@ -269,7 +274,7 @@ func connect(ctx context.Context, dsn, username, password string, directConnect 
 		})
 	}
 
-	httpClient, err := configureIPv4(opts)
+	httpClient, err := configureFamily(opts, policy)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -294,10 +299,10 @@ func connect(ctx context.Context, dsn, username, password string, directConnect 
 	return client, httpClient, nil
 }
 
-// configureIPv4 runs before mongo.Connect constructs authenticators and topology.
+// configureFamily runs before mongo.Connect constructs authenticators and topology.
 // The returned HTTP client is private and must be closed after Disconnect.
-func configureIPv4(opts *options.ClientOptions) (*http.Client, error) {
-	if !netx.PreferIPv4() {
+func configureFamily(opts *options.ClientOptions, policy netx.FamilyPolicy) (*http.Client, error) {
+	if !policy.Fixed() {
 		return nil, nil
 	}
 	httpClient := opts.HTTPClient
@@ -309,14 +314,14 @@ func configureIPv4(opts *options.ClientOptions) (*http.Client, error) {
 		transport = http.DefaultTransport
 	}
 	if _, ok := transport.(*http.Transport); !ok {
-		return nil, fmt.Errorf("MongoDB IPv4 policy requires an adapted HTTP transport, got %T", transport)
+		return nil, fmt.Errorf("MongoDB ip_family %s requires an adapted HTTP transport, got %T", policy, transport)
 	}
-	httpClient = netx.HTTPClientFromEnv(httpClient)
+	httpClient = policy.HTTPClient(httpClient)
 	opts.SetHTTPClient(httpClient)
 	if opts.Dialer == nil {
-		opts.SetDialer(netx.NewDialer(&net.Dialer{}))
+		opts.SetDialer(policy.Dialer(&net.Dialer{}))
 	} else {
-		opts.SetDialer(contextDialer(netx.DialFuncFromEnv(opts.Dialer.DialContext)))
+		opts.SetDialer(contextDialer(policy.WrapDial(opts.Dialer.DialContext)))
 	}
 	return httpClient, nil
 }

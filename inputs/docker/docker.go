@@ -733,7 +733,7 @@ func (ins *Instance) gatherInfo(slist *itypes.SampleList) error {
 
 func (ins *Instance) getNewClient() (Client, error) {
 	if ins.Endpoint == "ENV" {
-		return NewEnvClient()
+		return NewEnvClient(ins.FamilyPolicy())
 	}
 
 	tlsConfig, err := ins.ClientConfig.TLSConfig()
@@ -741,7 +741,7 @@ func (ins *Instance) getNewClient() (Client, error) {
 		return nil, err
 	}
 
-	c, err := NewClient(ins.Endpoint, tlsConfig)
+	c, err := NewClient(ins.Endpoint, tlsConfig, ins.FamilyPolicy())
 	if err != nil {
 		return nil, err
 	}

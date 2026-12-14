@@ -96,7 +96,8 @@ type jolokiaResponse struct {
 	Status  int            `json:"status"`
 }
 
-func NewClient(address string, config *ClientConfig) (*Client, error) {
+// NewClient creates a client whose connections follow policy, captured here.
+func NewClient(address string, config *ClientConfig, policy netx.FamilyPolicy) (*Client, error) {
 	tlsConfig, err := config.ClientConfig.TLSConfig()
 	if err != nil {
 		return nil, err
@@ -107,7 +108,7 @@ func NewClient(address string, config *ClientConfig) (*Client, error) {
 		TLSClientConfig:       tlsConfig,
 	}
 
-	client := netx.HTTPClientFromEnv(&http.Client{
+	client := policy.HTTPClient(&http.Client{
 		Transport: transport,
 		Timeout:   config.ResponseTimeout,
 	})

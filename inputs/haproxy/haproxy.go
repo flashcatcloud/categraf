@@ -92,6 +92,7 @@ func (ins *Instance) Init() error {
 		selectedServerMetrics,
 		ins.ServerExcludeStates,
 		time.Duration(ins.Timeout),
+		ins.FamilyPolicy(),
 	)
 
 	if err != nil {

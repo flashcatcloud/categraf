@@ -13,6 +13,7 @@ import (
 
 	"flashcat.cloud/categraf/internal/dockertest"
 	"flashcat.cloud/categraf/pkg/cfg"
+	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/types"
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
@@ -115,7 +116,7 @@ tag_env = ["REGION"]
 func TestMobyClientConfiguration(t *testing.T) {
 	t.Run("Unix socket", func(t *testing.T) {
 		host := dockertest.NewUnixServer(t, "1.51", metricsHandler(t))
-		cli, err := NewClient(host, nil)
+		cli, err := NewClient(host, nil, netx.EnvPolicy())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -130,7 +131,7 @@ func TestMobyClientConfiguration(t *testing.T) {
 		t.Setenv("DOCKER_API_VERSION", "1.40")
 		t.Setenv("DOCKER_TLS_VERIFY", "")
 		t.Setenv("DOCKER_CERT_PATH", "")
-		cli, err := NewEnvClient()
+		cli, err := NewEnvClient(netx.EnvPolicy())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -142,7 +143,7 @@ func TestMobyClientConfiguration(t *testing.T) {
 	t.Run("TLS", func(t *testing.T) {
 		server := httptest.NewTLSServer(dockertest.Handler(t, "1.51", metricsHandler(t)))
 		defer server.Close()
-		cli, err := NewClient(server.URL, server.Client().Transport.(*http.Transport).TLSClientConfig.Clone())
+		cli, err := NewClient(server.URL, server.Client().Transport.(*http.Transport).TLSClientConfig.Clone(), netx.EnvPolicy())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -153,7 +154,7 @@ func TestMobyClientConfiguration(t *testing.T) {
 	})
 	t.Run("old API rejected", func(t *testing.T) {
 		server := dockertest.NewServer(t, "1.39", metricsHandler(t))
-		cli, err := NewClient(server.URL, nil)
+		cli, err := NewClient(server.URL, nil, netx.EnvPolicy())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -168,7 +169,7 @@ func TestMobyClientConfiguration(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = io.WriteString(w, `{"message":"No such container"}`)
 		}))
-		cli, err := NewClient(server.URL, nil)
+		cli, err := NewClient(server.URL, nil, netx.EnvPolicy())
 		if err != nil {
 			t.Fatal(err)
 		}

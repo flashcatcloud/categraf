@@ -93,7 +93,7 @@ func (ins *Instance) Init() error {
 		opts = append(opts, option.WithCredentialsJSON([]byte(ins.CredentialsJSON)))
 	}
 	ctx := context.Background()
-	ins.authPolicy = googlex.FromEnv()
+	ins.authPolicy = googlex.FromPolicy(ins.FamilyPolicy())
 	opts = append(opts, ins.authPolicy.Options()...)
 	client, err := apiv3.NewMetricClient(ctx, opts...)
 	if err != nil {

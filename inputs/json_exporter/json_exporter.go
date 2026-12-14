@@ -166,7 +166,7 @@ func (ins *Instance) createHTTPClient() (*http.Client, error) {
 		return nil, err
 	}
 
-	return httpx.CreateHTTPClient(
+	return httpx.CreateHTTPClientWithPolicy(ins.FamilyPolicy(),
 		httpx.TlsConfig(tlsConfig),
 		httpx.Proxy(proxy),
 		httpx.Timeout(time.Duration(ins.Timeout)),

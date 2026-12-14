@@ -180,7 +180,7 @@ func (ins *Instance) initialize() error {
 
 	if ins.client == nil {
 		opts := []manager.Option{
-			manager.NewCmsClient(*ins.AccessKeyID, *ins.AccessKeySecret, *ins.Region, *ins.Endpoint),
+			manager.NewCmsClient(*ins.AccessKeyID, *ins.AccessKeySecret, *ins.Region, *ins.Endpoint, ins.FamilyPolicy()),
 			manager.WithDebugMode(ins.DebugMod),
 		}
 		m, err := manager.New(opts...)

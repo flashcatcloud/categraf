@@ -2,8 +2,8 @@ package ping
 
 import (
 	"bytes"
+	"context"
 	"errors"
-	"flashcat.cloud/categraf/pkg/netx"
 	"fmt"
 	"log"
 	"net"
@@ -18,6 +18,7 @@ import (
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/cmdx"
+	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -42,7 +43,12 @@ type Instance struct {
 	Method       string   `toml:"method"`        // Method defines how to ping (native or exec)
 	Binary       string   `toml:"binary"`        // Ping executable binary
 
+	// policy is the address-family policy captured at Init.
+	policy netx.FamilyPolicy
+	// ipv4Only and ipv6Only restrict probes to one family; ipv6Only is set
+	// only by a configured ip_family, explicit ipv6 = true uses IPv6 below.
 	ipv4Only      bool
+	ipv6Only      bool
 	calcInterval  time.Duration
 	calcTimeout   time.Duration
 	sourceAddress string
@@ -53,8 +59,44 @@ type Instance struct {
 	Deadline int // Ping deadline, in seconds. 0 means no deadline. (ping -w <DEADLINE>)
 }
 
+// pingFamily selects the probe family. A configured ip_family conflicts with
+// an explicit ipv6 = true of the other family; the PREFER_IPV4_STACK
+// compatibility source keeps explicit IPv6 probes.
+func pingFamily(policy netx.FamilyPolicy, ipv6 bool) (ipv4Only, ipv6Only bool, err error) {
+	if policy.Fixed() && !policy.Compatibility() {
+		if policy.Family() == netx.FamilyIPv6 {
+			return false, true, nil
+		}
+		if ipv6 {
+			return false, false, fmt.Errorf("ipv6 = true conflicts with ip_family %s", policy)
+		}
+		return true, false, nil
+	}
+	return policy.Family() == netx.FamilyIPv4 && !ipv6, false, nil
+}
+
+// strictFamily reports whether a configured ip_family restricts the probes.
+func (ins *Instance) strictFamily() bool {
+	return ins.policy.Fixed() && !ins.policy.Compatibility()
+}
+
+// network returns the ICMP network of native probes: ip4, ip6 or "" (any).
+func (ins *Instance) network() string {
+	switch {
+	case ins.IPv6 || ins.ipv6Only:
+		return "ip6"
+	case ins.ipv4Only:
+		return "ip4"
+	}
+	return ""
+}
+
 func (ins *Instance) Init() error {
-	ins.ipv4Only = netx.PreferIPv4() && !ins.IPv6
+	ins.policy = ins.FamilyPolicy()
+	var err error
+	if ins.ipv4Only, ins.ipv6Only, err = pingFamily(ins.policy, ins.IPv6); err != nil {
+		return err
+	}
 	if len(ins.Targets) == 0 {
 		return types.ErrInstancesEmpty
 	}
@@ -81,6 +123,9 @@ func (ins *Instance) Init() error {
 
 	if ins.Interface != "" {
 		if addr := net.ParseIP(ins.Interface); addr != nil {
+			if ins.strictFamily() && !ins.policy.AllowsIP(addr) {
+				return fmt.Errorf("interface address %s conflicts with ip_family %s", ins.Interface, ins.policy)
+			}
 			ins.sourceAddress = ins.Interface
 		} else {
 			i, err := net.InterfaceByName(ins.Interface)
@@ -93,7 +138,10 @@ func (ins *Instance) Init() error {
 				return fmt.Errorf("failed to get the address of interface: %v", err)
 			}
 
-			ins.sourceAddress = addrs[0].(*net.IPNet).IP.String()
+			ins.sourceAddress, err = ins.sourceIP(addrs)
+			if err != nil {
+				return fmt.Errorf("interface %s: %w", ins.Interface, err)
+			}
 		}
 	}
 
@@ -294,14 +342,50 @@ func hostPinger(binary string, timeout float64, args ...string) (string, error) 
 	return stdout.String(), err
 }
 
+// sourceIP picks the source address of an interface. A configured ip_family
+// selects the first address of that family; otherwise the first address is
+// used as before.
+func (ins *Instance) sourceIP(addrs []net.Addr) (string, error) {
+	for _, addr := range addrs {
+		ipnet, ok := addr.(*net.IPNet)
+		if !ok {
+			continue
+		}
+		if !ins.strictFamily() || ins.policy.AllowsIP(ipnet.IP) {
+			return ipnet.IP.String(), nil
+		}
+	}
+	if ins.strictFamily() {
+		return "", fmt.Errorf("no address matching ip_family %s", ins.policy)
+	}
+	return "", errors.New("no IP address")
+}
+
+// execTarget resolves the target before running the ping binary when an
+// ip_family is configured, querying only A or AAAA records, so binaries
+// without -4/-6 flags still probe the selected family.
+func (ins *Instance) execTarget(target string) (string, error) {
+	if !ins.strictFamily() {
+		return target, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), ins.calcTimeout+time.Second)
+	defer cancel()
+	addrs, err := ins.policy.LookupIPAddr(ctx, net.DefaultResolver, target)
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve ping target: %w", err)
+	}
+	if len(addrs) == 0 {
+		return "", fmt.Errorf("failed to resolve ping target: no address matching ip_family %s", ins.policy)
+	}
+	return addrs[0].String(), nil
+}
+
 // Resolve before opening an ICMP socket so the family policy applies to the
 // library's first lookup; explicit IPv6 probes retain their requested family.
 func (ins *Instance) resolvePinger(destination string) (*ping.Pinger, error) {
 	pinger := ping.New(destination)
-	if ins.IPv6 {
-		pinger.SetNetwork("ip6")
-	} else if ins.ipv4Only {
-		pinger.SetNetwork("ip4")
+	if network := ins.network(); network != "" {
+		pinger.SetNetwork(network)
 	}
 	if err := pinger.Resolve(); err != nil {
 		return nil, fmt.Errorf("failed to resolve ping target: %w", err)

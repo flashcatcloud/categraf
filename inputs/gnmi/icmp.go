@@ -2,7 +2,6 @@ package gnmi
 
 import (
 	"context"
-	"flashcat.cloud/categraf/pkg/netx"
 	"fmt"
 	"log"
 	"net"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/types"
 	"golang.org/x/net/icmp"
 )
@@ -21,6 +21,9 @@ type icmpOptions struct {
 	Count                   int
 	PacketInterval, Timeout time.Duration
 	Privileged              bool
+	// Family is the owning instance's address-family policy; probes are
+	// shared only between instances with the same policy.
+	Family netx.FamilyPolicy
 }
 type icmpResult struct {
 	Sent, Received int
@@ -59,8 +62,11 @@ func (p nativeICMPProbe) Probe(ctx context.Context, host string, o icmpOptions) 
 	var address net.IPAddr
 	if ip, err := netip.ParseAddr(host); err == nil {
 		address = net.IPAddr{IP: net.IP(ip.AsSlice()), Zone: ip.Zone()}
+		if o.Family.Fixed() && !o.Family.Compatibility() && !o.Family.AllowsIP(net.IP(ip.Unmap().AsSlice())) {
+			return icmpResult{}, fmt.Errorf("ICMP target %s conflicts with ip_family %s", host, o.Family)
+		}
 	} else {
-		ips, err := netx.LookupIPAddr(ctx, host)
+		ips, err := o.Family.LookupIPAddr(ctx, net.DefaultResolver, host)
 		if err != nil {
 			return icmpResult{}, err
 		}
@@ -148,7 +154,7 @@ func (c *Instance) initICMP() error {
 
 func (c *Instance) icmpSettings() icmpSettings {
 	return icmpSettings{
-		options:  icmpOptions{Count: c.ICMPCount, PacketInterval: time.Duration(c.ICMPPacketInterval), Timeout: time.Duration(c.ICMPTimeout), Privileged: c.ICMPPrivileged == nil || *c.ICMPPrivileged},
+		options:  icmpOptions{Count: c.ICMPCount, PacketInterval: time.Duration(c.ICMPPacketInterval), Timeout: time.Duration(c.ICMPTimeout), Privileged: c.ICMPPrivileged == nil || *c.ICMPPrivileged, Family: c.policy},
 		interval: time.Duration(c.ICMPInterval), concurrency: c.ICMPConcurrency,
 	}
 }

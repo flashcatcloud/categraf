@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"flashcat.cloud/categraf/pkg/grpcx"
 	"fmt"
 	"io"
 	"log"
@@ -15,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"flashcat.cloud/categraf/pkg/grpcx"
+	"flashcat.cloud/categraf/pkg/netx"
 	gnmiLib "github.com/openconfig/gnmi/proto/gnmi"
 	gnmiExt "github.com/openconfig/gnmi/proto/gnmi_ext"
 	"google.golang.org/grpc"
@@ -32,6 +33,7 @@ const eidJuniperTelemetryHeader = 1
 
 type handler struct {
 	address             string
+	policy              netx.FamilyPolicy
 	aliases             map[*pathInfo]string
 	tagsubs             []TagSubscription
 	subs                []Subscription
@@ -72,7 +74,7 @@ func (h *handler) subscribeGNMI(ctx context.Context, slist *types.SampleList, tl
 		))
 	}
 
-	opts = append(opts, grpcx.DialOptionsFromEnv()...)
+	opts = append(opts, grpcx.DialOptions(h.policy)...)
 	client, err := grpc.DialContext(ctx, h.address, opts...)
 	if err != nil {
 		return fmt.Errorf("failed to dial: %w", err)

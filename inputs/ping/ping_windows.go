@@ -38,7 +38,13 @@ func (ins *Instance) execGather(slist *types.SampleList, target string) {
 			slist.PushFront(types.NewSample(inputName, field, value, labels))
 		}
 	}()
-	args := ins.args(target)
+	dest, err := ins.execTarget(target)
+	if err != nil {
+		log.Println("E! failed to ping:", target, "error:", err)
+		fields["result_code"] = 2
+		return
+	}
+	args := ins.args(dest)
 	totalTimeout := 60.0
 	totalTimeout = ins.timeout() * float64(ins.Count)
 
@@ -92,6 +98,9 @@ func (ins *Instance) args(url string) []string {
 
 	if ins.ipv4Only {
 		args = append(args, "-4")
+	}
+	if ins.ipv6Only {
+		args = append(args, "-6")
 	}
 	args = append(args, url)
 

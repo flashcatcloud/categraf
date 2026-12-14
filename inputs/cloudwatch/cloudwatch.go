@@ -25,7 +25,6 @@ import (
 	internalaws "flashcat.cloud/categraf/pkg/aws"
 	"flashcat.cloud/categraf/pkg/filter"
 	"flashcat.cloud/categraf/pkg/limiter"
-	"flashcat.cloud/categraf/pkg/netx"
 	internalProxy "flashcat.cloud/categraf/pkg/proxy"
 	"flashcat.cloud/categraf/pkg/stringx"
 	internalTypes "flashcat.cloud/categraf/types"
@@ -235,7 +234,7 @@ func (ins *Instance) initializeCloudWatch() error {
 		return err
 	}
 
-	cfg, err := ins.CredentialConfig.Credentials()
+	cfg, err := ins.CredentialConfig.CredentialsWithPolicy(ins.FamilyPolicy())
 	if err != nil {
 		return err
 	}
@@ -667,7 +666,7 @@ func isSelected(name string, metric types.Metric, dimensions []*Dimension) bool 
 }
 
 func (ins *Instance) newHTTPClient(proxy func(*http.Request) (*url.URL, error)) *http.Client {
-	return netx.HTTPClientFromEnv(&http.Client{
+	return ins.FamilyPolicy().HTTPClient(&http.Client{
 		// use values from DefaultTransport
 		Transport: &http.Transport{
 			Proxy: proxy,

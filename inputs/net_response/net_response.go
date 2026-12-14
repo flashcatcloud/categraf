@@ -3,7 +3,6 @@ package net_response
 import (
 	"bufio"
 	"errors"
-	"flashcat.cloud/categraf/pkg/netx"
 	"fmt"
 	"log"
 	"math"
@@ -15,6 +14,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -39,6 +39,19 @@ type Instance struct {
 	Expect      string          `toml:"expect"`
 
 	Mappings map[string]map[string]string `toml:"mappings"`
+
+	// policy is the address-family policy captured at Init.
+	policy    netx.FamilyPolicy
+	policySet bool
+}
+
+// familyPolicy returns the policy captured at Init, or resolves it for an
+// instance used without Init.
+func (ins *Instance) familyPolicy() netx.FamilyPolicy {
+	if ins.policySet {
+		return ins.policy
+	}
+	return ins.FamilyPolicy()
 }
 
 func (ins *Instance) Init() error {
@@ -46,8 +59,14 @@ func (ins *Instance) Init() error {
 		return types.ErrInstancesEmpty
 	}
 
+	ins.policy, ins.policySet = ins.FamilyPolicy(), true
+
 	if ins.Protocol == "" {
 		ins.Protocol = "tcp"
+	}
+
+	if err := ins.policy.CheckNetwork(ins.Protocol); err != nil {
+		return fmt.Errorf("protocol: %w", err)
 	}
 
 	if ins.Timeout == 0 {
@@ -80,6 +99,12 @@ func (ins *Instance) Init() error {
 
 		if port == "" {
 			return errors.New("bad port, target: " + target)
+		}
+
+		// A configured ip_family rejects literal targets of the other
+		// family; PREFER_IPV4_STACK keeps failing them at gather time.
+		if ip := net.ParseIP(host); ip != nil && ins.policy.Fixed() && !ins.policy.Compatibility() && !ins.policy.AllowsIP(ip) {
+			return fmt.Errorf("target %s conflicts with ip_family %s", target, ins.policy)
 		}
 	}
 
@@ -201,7 +226,7 @@ func (ins *Instance) TCPGather(address string) (map[string]string, map[string]in
 	// Start Timer
 	start := time.Now()
 	// Connecting
-	conn, err := netx.DialTimeout("tcp", address, time.Duration(ins.Timeout))
+	conn, err := ins.familyPolicy().Dialer(&net.Dialer{Timeout: time.Duration(ins.Timeout)}).Dial("tcp", address)
 	// Stop timer
 	responseTime := time.Since(start).Seconds()
 	// Handle error
@@ -267,7 +292,7 @@ func (ins *Instance) UDPGather(address string) (map[string]string, map[string]in
 	// Start Timer
 	start := time.Now()
 	// Resolving
-	network := netx.NetworkFromEnv("udp")
+	network := ins.familyPolicy().Network("udp")
 	udpAddr, err := net.ResolveUDPAddr(network, address)
 	// Handle error
 	if err != nil {

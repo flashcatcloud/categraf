@@ -10,6 +10,7 @@ import (
 
 	"flashcat.cloud/categraf/internal/dockertest"
 	"flashcat.cloud/categraf/internal/nettest"
+	"flashcat.cloud/categraf/pkg/netx"
 )
 
 func TestMetricsDockerIPv4BothConstructors(t *testing.T) {
@@ -28,9 +29,9 @@ func TestMetricsDockerIPv4BothConstructors(t *testing.T) {
 				var err error
 				if fromEnv {
 					t.Setenv("DOCKER_HOST", host)
-					client, err = NewEnvClient()
+					client, err = NewEnvClient(netx.EnvPolicy())
 				} else {
-					client, err = NewClient(host, nil)
+					client, err = NewClient(host, nil, netx.EnvPolicy())
 				}
 				if err != nil {
 					t.Fatal(err)

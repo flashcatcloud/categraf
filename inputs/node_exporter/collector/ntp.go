@@ -50,6 +50,9 @@ var (
 
 type ntpCollector struct {
 	stratum, leap, rtt, offset, reftime, rootDelay, rootDispersion, sanity typedDesc
+	// dialer restricts the query to the plugin ip_family; nil keeps the
+	// library's dual-stack dialer.
+	dialer func(localAddress, remoteAddress string) (net.Conn, error)
 }
 
 func init() {
@@ -78,8 +81,19 @@ func NewNtpCollector() (Collector, error) {
 		return nil, fmt.Errorf("invalid NTP port number %d; must be between 1 and 65535 inclusive", *ntpServerPort)
 	}
 
+	// PREFER_IPV4_STACK never applied to this collector; only an explicit
+	// ip_family restricts it.
+	var dialer func(string, string) (net.Conn, error)
+	if policy := currentFamilyPolicy(); policy.Fixed() && !policy.Compatibility() {
+		if ipaddr != nil && !policy.AllowsIP(ipaddr) {
+			return nil, fmt.Errorf("collector.ntp.server %s conflicts with ip_family %s", *ntpServer, policy)
+		}
+		dialer = ntpDialer(policy)
+	}
+
 	log.Println("W! This collector is deprecated and will be removed in the next major version release.")
 	return &ntpCollector{
+		dialer: dialer,
 		stratum: typedDesc{prometheus.NewDesc(
 			prometheus.BuildFQName(namespace, ntpSubsystem, "stratum"),
 			"NTPD stratum.",
@@ -188,6 +202,7 @@ func (c *ntpCollector) Update(ch chan<- prometheus.Metric) error {
 		TTL:     *ntpIPTTL,
 		Timeout: time.Second, // default `ntpdate` timeout
 		Port:    *ntpServerPort,
+		Dialer:  c.dialer,
 	})
 	if err != nil {
 		return fmt.Errorf("couldn't get SNTP reply: %w", err)

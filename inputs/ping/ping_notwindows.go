@@ -43,7 +43,14 @@ func (ins *Instance) execGather(slist *types.SampleList, target string) {
 		}
 	}()
 
-	out, err := ins.pingHost(ins.Binary, 60.0, ins.args(target, runtime.GOOS)...)
+	dest, err := ins.execTarget(target)
+	if err != nil {
+		log.Println("E! failed to ping:", target, "error:", err)
+		fields["result_code"] = 2
+		return
+	}
+
+	out, err := ins.pingHost(ins.Binary, 60.0, ins.args(dest, runtime.GOOS)...)
 	if err != nil {
 		// Some implementations of ping return a non-zero exit code on
 		// timeout, if this occurs we will not exit and try to parse
@@ -168,8 +175,12 @@ func (ins *Instance) args(url string, system string) []string {
 			args = append(args, "-i", ins.Interface)
 		}
 	}
-	if ins.ipv4Only && system != "darwin" && system != "freebsd" && system != "netbsd" && system != "openbsd" {
+	familyFlags := system != "darwin" && system != "freebsd" && system != "netbsd" && system != "openbsd"
+	if ins.ipv4Only && familyFlags {
 		args = append(args, "-4")
+	}
+	if ins.ipv6Only && familyFlags {
+		args = append(args, "-6")
 	}
 	args = append(args, url)
 	return args

@@ -3,7 +3,6 @@ package vsphere
 import (
 	"context"
 	"crypto/tls"
-	"flashcat.cloud/categraf/pkg/netx"
 	"fmt"
 	"log"
 	"net/url"
@@ -142,9 +141,10 @@ func NewClient(ctx context.Context, vSphereURL *url.URL, vs *Instance) (*Client,
 		}
 	}
 	// Keep SOAP's certificate/thumbprint callbacks and wrap the final transport
-	// before vim25.NewClient performs its first request.
-	if netx.PreferIPv4() {
-		soapClient.SetTransportConfigurer(netx.HTTPTransportConfigurerFromEnv())
+	// before vim25.NewClient performs its first request. The instance policy
+	// is resolved once before Init, so every recycled client keeps it.
+	if policy := vs.FamilyPolicy(); policy.Fixed() {
+		soapClient.SetTransportConfigurer(policy.HTTPTransportConfigurer())
 	}
 	initialized := false
 	defer func() {

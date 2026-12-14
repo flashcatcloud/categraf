@@ -95,7 +95,7 @@ func TestConnectionConfiguration(t *testing.T) {
 			if ins.Address != tc.address {
 				t.Fatalf("initialization rewrote the user's connection string: %q", ins.Address)
 			}
-			conn, err := parseConnectionConfig(ins.Address)
+			conn, err := parseConnectionConfig(ins.Address, ins.FamilyPolicy())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -124,7 +124,7 @@ func TestConnectionServiceFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, err := parseConnectionConfig(ins.Address)
+	conn, err := parseConnectionConfig(ins.Address, ins.FamilyPolicy())
 	if err != nil || conn.DefaultQueryExecMode != pgx.QueryExecModeSimpleProtocol {
 		t.Fatalf("service file simple protocol: config=%v, err=%v", conn, err)
 	}
@@ -147,7 +147,7 @@ func TestConnectionUnixSocketFilename(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, err := parseConnectionConfig(ins.Address)
+	conn, err := parseConnectionConfig(ins.Address, ins.FamilyPolicy())
 	if err != nil || conn.Host != "/tmp/postgresql" {
 		t.Fatalf("unexpected socket config: %v, %v", conn, err)
 	}

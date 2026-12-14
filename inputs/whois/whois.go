@@ -1,7 +1,7 @@
 package whois
 
 import (
-	"flashcat.cloud/categraf/pkg/netx"
+	"fmt"
 	"log"
 	"net"
 	"sync"
@@ -93,9 +93,19 @@ func (ins *Instance) Init() error {
 		return types.ErrInstancesEmpty
 	}
 
+	policy := ins.FamilyPolicy()
+	if policy.Fixed() && !policy.Compatibility() && ins.Server != "" {
+		host := ins.Server
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		if ip := net.ParseIP(host); ip != nil && !policy.AllowsIP(ip) {
+			return fmt.Errorf("server %s conflicts with ip_family %s", ins.Server, policy)
+		}
+	}
 	ins.client = whois.NewClient()
-	if netx.PreferIPv4() {
-		ins.client.SetDialer(netx.NewDialer(&net.Dialer{Timeout: 30 * time.Second}))
+	if policy.Fixed() {
+		ins.client.SetDialer(policy.Dialer(&net.Dialer{Timeout: 30 * time.Second}))
 	}
 	if ins.Timeout != 0 {
 		ins.client.SetTimeout(time.Duration(ins.Timeout) * time.Second)

@@ -104,7 +104,7 @@ func (ins *Instance) Init() error {
 	logger = level.NewFilter(logger, getLevelFilter(ins.LogLevel))
 	ins.logger = logger
 
-	e, err := exporter.New(logger, &ins.Config)
+	e, err := exporter.New(logger, &ins.Config, ins.FamilyPolicy())
 	if err != nil {
 		return fmt.Errorf("could not instantiate apache exporter: %v", err)
 	}

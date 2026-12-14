@@ -76,7 +76,7 @@ func (ins *Instance) recoveryProbe(agent string, rt *agentRuntime) error {
 		return fmt.Errorf("connection creation error: %w", err)
 	}
 	gs.setStats(&rt.stats)
-	if err := gs.SetAgent(agent); err != nil {
+	if err := gs.SetAgent(agent, ins.policy); err != nil {
 		return fmt.Errorf("set agent error: %w", err)
 	}
 	if !rt.storeProbeConnection(gs) {

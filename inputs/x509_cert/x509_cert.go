@@ -23,6 +23,7 @@ import (
 	"github.com/pion/dtls/v3"
 
 	"golang.org/x/crypto/ocsp"
+	netproxy "golang.org/x/net/proxy"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
@@ -61,6 +62,43 @@ type Instance struct {
 	client *http.Client
 	config.HTTPCommonConfig
 	config.InstanceConfig
+
+	// policy is the address-family policy captured at Init.
+	policy    netx.FamilyPolicy
+	policySet bool
+}
+
+// familyPolicy returns the policy captured at Init, or resolves it for an
+// instance used without Init.
+func (ins *Instance) familyPolicy() netx.FamilyPolicy {
+	if ins.policySet {
+		return ins.policy
+	}
+	return ins.FamilyPolicy()
+}
+
+// checkFamily rejects, under a configured ip_family, explicit tcp6/udp6
+// style schemes and IP literal hosts of the other family. The
+// PREFER_IPV4_STACK compatibility source keeps them.
+func (ins *Instance) checkFamily() error {
+	p := ins.policy
+	if !p.Fixed() || p.Compatibility() {
+		return nil
+	}
+	for _, u := range ins.locations {
+		switch u.Scheme {
+		case "udp", "udp4", "udp6", "tcp", "tcp4", "tcp6", "https", "smtp":
+		default:
+			continue
+		}
+		if err := p.CheckNetwork(u.Scheme); err != nil {
+			return fmt.Errorf("target %s: %w", u, err)
+		}
+		if ip := net.ParseIP(u.Hostname()); ip != nil && !p.AllowsIP(ip) {
+			return fmt.Errorf("target %s conflicts with ip_family %s", u, p)
+		}
+	}
+	return nil
 }
 
 func init() {
@@ -78,6 +116,8 @@ func (ins *Instance) Init() error {
 		ins.Timeout = config.Duration(time.Second * 5)
 	}
 
+	ins.policy, ins.policySet = ins.FamilyPolicy(), true
+
 	if ins.ClientConfig.ServerName != "" && ins.ServerName != "" {
 		return fmt.Errorf("both server_name (%q) and tls_server_name (%q) are set, but they are mutually exclusive", ins.ServerName, ins.ClientConfig.ServerName)
 	} else if ins.ServerName != "" {
@@ -87,6 +127,10 @@ func (ins *Instance) Init() error {
 
 	// Normalize the sources, handle files and file-globbing
 	if err := ins.sourcesToURLs(); err != nil {
+		return err
+	}
+
+	if err := ins.checkFamily(); err != nil {
 		return err
 	}
 
@@ -313,11 +357,53 @@ func (ins *Instance) serverName(u *url.URL) string {
 	return u.Hostname()
 }
 
+// tcpDialer returns the dialer of TCP targets. Under a fixed family policy
+// the direct connection, or the connection to the proxy, follows the policy;
+// otherwise the shared proxy dialer is used unchanged.
+func (ins *Instance) tcpDialer(policy netx.FamilyPolicy) (func(network, addr string, timeout time.Duration) (net.Conn, error), error) {
+	if !policy.Fixed() {
+		dialer, err := ins.Proxy()
+		if err != nil {
+			return nil, err
+		}
+		return dialer.DialTimeout, nil
+	}
+	direct := policy.Dialer(&net.Dialer{})
+	var dialer netproxy.Dialer = direct
+	if ins.UseProxy {
+		var err error
+		if len(ins.ProxyURL) > 0 {
+			parsed, perr := url.Parse(ins.ProxyURL)
+			if perr != nil {
+				return nil, fmt.Errorf("error parsing proxy url %q: %w", ins.ProxyURL, perr)
+			}
+			if dialer, err = netproxy.FromURL(parsed, direct); err != nil {
+				return nil, err
+			}
+		} else {
+			dialer = netproxy.FromEnvironmentUsing(direct)
+		}
+	}
+	return func(network, addr string, timeout time.Duration) (net.Conn, error) {
+		ctx := context.Background()
+		if timeout != 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, timeout)
+			defer cancel()
+		}
+		if d, ok := dialer.(netproxy.ContextDialer); ok {
+			return d.DialContext(ctx, network, addr)
+		}
+		return dialer.Dial(network, addr)
+	}, nil
+}
+
 func (ins *Instance) getCert(u *url.URL, timeout time.Duration) ([]*x509.Certificate, *[]byte, error) {
 	protocol := u.Scheme
+	policy := ins.familyPolicy()
 	switch u.Scheme {
 	case "udp", "udp4", "udp6":
-		network := netx.NetworkFromEnv(u.Scheme)
+		network := policy.Network(u.Scheme)
 		raddr, err := net.ResolveUDPAddr(network, u.Host)
 		if err != nil {
 			return nil, nil, err
@@ -374,11 +460,11 @@ func (ins *Instance) getCert(u *url.URL, timeout time.Duration) ([]*x509.Certifi
 		}
 		fallthrough
 	case "tcp", "tcp4", "tcp6":
-		dialer, err := ins.Proxy()
+		dial, err := ins.tcpDialer(policy)
 		if err != nil {
 			return nil, nil, err
 		}
-		ipConn, err := dialer.DialTimeout(protocol, u.Host, timeout)
+		ipConn, err := dial(protocol, u.Host, timeout)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -426,7 +512,7 @@ func (ins *Instance) getCert(u *url.URL, timeout time.Duration) ([]*x509.Certifi
 		}
 		return certs, nil, nil
 	case "smtp":
-		ipConn, err := netx.DialTimeout("tcp", u.Host, timeout)
+		ipConn, err := policy.Dialer(&net.Dialer{Timeout: timeout}).Dial("tcp", u.Host)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -536,7 +622,7 @@ func (ins *Instance) createHTTPClient() (*http.Client, error) {
 		ResponseHeaderTimeout: time.Duration(ins.Timeout),
 	}
 
-	client := netx.HTTPClientFromEnv(&http.Client{
+	client := ins.familyPolicy().HTTPClient(&http.Client{
 		Transport: tr,
 		Timeout:   time.Duration(ins.Timeout),
 	})

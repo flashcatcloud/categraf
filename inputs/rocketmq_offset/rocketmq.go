@@ -11,7 +11,6 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
-	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -103,10 +102,10 @@ func (ins *Instance) Init() error {
 	if len(ins.RocketMQConsoleIPAndPort) == 0 {
 		return types.ErrInstancesEmpty
 	}
-	ins.client = netx.HTTPClientFromEnv(http.DefaultClient)
+	ins.client = ins.FamilyPolicy().HTTPClient(http.DefaultClient)
 	ins.ownedTransport = nil
 	if ins.client != http.DefaultClient {
-		// Only a standard Transport is cloned by HTTPClientFromEnv. An opaque
+		// Only a standard Transport is cloned by FamilyPolicy.HTTPClient. An opaque
 		// user RoundTripper still belongs to the shared source client.
 		ins.ownedTransport, _ = ins.client.Transport.(*http.Transport)
 	}

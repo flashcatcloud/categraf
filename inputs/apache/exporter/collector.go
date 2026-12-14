@@ -76,7 +76,8 @@ type Config struct {
 	CustomHeaders map[string]string `toml:"custom_headers"`
 }
 
-func New(logger log.Logger, config *Config) (*Exporter, *Exporter) {
+// New creates an exporter whose HTTP client follows policy, captured here.
+func New(logger log.Logger, config *Config, policy netx.FamilyPolicy) (*Exporter, *Exporter) {
 	return &Exporter{
 		URI:           config.ScrapeURI,
 		hostOverride:  config.HostOverride,
@@ -205,7 +206,7 @@ func New(logger log.Logger, config *Config) (*Exporter, *Exporter) {
 			"Apache Proxy Balancer Request Count",
 			[]string{"balancer", "worker"}, nil,
 		),
-		client: netx.HTTPClientFromEnv(&http.Client{
+		client: policy.HTTPClient(&http.Client{
 			Transport: &http.Transport{
 				TLSClientConfig: &tls.Config{InsecureSkipVerify: config.Insecure},
 			},

@@ -115,6 +115,7 @@ func (ins *Instance) Init() error {
 		EnableCollStats:               ins.EnableCollStats,
 		EnableOverrideDescendingIndex: ins.EnableOverrideDescendingIndex,
 		Logger:                        l,
+		FamilyPolicy:                  ins.FamilyPolicy(),
 	})
 	if err != nil {
 		return fmt.Errorf("could not instantiate mongodb lag exporter: %w", err)

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/pkg/netx"
 )
 
 type Config struct {
@@ -87,7 +88,29 @@ func NewConfig(s *Instance) (*Config, error) {
 	}
 	config.Agents = agents
 
+	if err := checkAgentFamily(config.FamilyPolicy(), agents); err != nil {
+		return nil, err
+	}
+
 	return config, nil
+}
+
+// checkAgentFamily rejects, under a configured ip_family, an explicit
+// udp4/udp6/tcp4/tcp6 schema or an IP literal of the other family. The
+// PREFER_IPV4_STACK compatibility source keeps them.
+func checkAgentFamily(policy netx.FamilyPolicy, agents []AgentConfig) error {
+	if !policy.Fixed() || policy.Compatibility() {
+		return nil
+	}
+	for _, agent := range agents {
+		if err := policy.CheckNetwork(agent.Transport); err != nil {
+			return fmt.Errorf("agent %s: %w", agent.Host, err)
+		}
+		if ip := net.ParseIP(agent.Host); ip != nil && !policy.AllowsIP(ip) {
+			return fmt.Errorf("agent %s conflicts with ip_family %s", agent.Host, policy)
+		}
+	}
+	return nil
 }
 
 func parseAgents(agentStrings []string, defaultConfig *Config) ([]AgentConfig, error) {

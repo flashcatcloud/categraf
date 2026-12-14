@@ -2,6 +2,7 @@ package snmp
 
 import (
 	"flashcat.cloud/categraf/internal/nettest"
+	"flashcat.cloud/categraf/pkg/netx"
 	"github.com/gosnmp/gosnmp"
 	"net"
 	"testing"
@@ -20,7 +21,7 @@ func TestSNMPUDPConnectedAndUnconnected(t *testing.T) {
 			defer socket.Close()
 			_, port, _ := net.SplitHostPort(socket.LocalAddr().String())
 			wrapper := &GosnmpWrapper{GoSNMP: &gosnmp.GoSNMP{Community: "public", Version: gosnmp.Version2c, Timeout: time.Second, UseUnconnectedUDPSocket: unconnected}}
-			if err := wrapper.SetAgent("udp://example.com.:" + port); err != nil {
+			if err := wrapper.SetAgent("udp://example.com.:"+port, netx.EnvPolicy()); err != nil {
 				t.Fatal(err)
 			}
 			t.Setenv("PREFER_IPV4_STACK", "false")
@@ -41,7 +42,7 @@ func TestPingResolverFamily(t *testing.T) {
 		t.Run(family, func(t *testing.T) {
 			t.Setenv("PREFER_IPV4_STACK", "true")
 			counts := nettest.ObserveDNS(t, "example.com.", net.IPv4(127, 0, 0, 1), net.IPv6loopback)
-			address, err := resolvePingTarget("example.com.", family)
+			address, err := resolvePingTarget(netx.EnvPolicy(), "example.com.", family)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -56,7 +57,7 @@ func TestPingResolverFamily(t *testing.T) {
 		})
 	}
 	t.Setenv("PREFER_IPV4_STACK", "true")
-	if address, err := resolvePingTarget("fe80::1%fixture", "ip"); err != nil || address.Zone != "fixture" || address.IP.To4() != nil {
+	if address, err := resolvePingTarget(netx.EnvPolicy(), "fe80::1%fixture", "ip"); err != nil || address.Zone != "fixture" || address.IP.To4() != nil {
 		t.Fatalf("IPv6 literal=%v err=%v", address, err)
 	}
 }

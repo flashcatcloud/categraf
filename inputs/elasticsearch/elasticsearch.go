@@ -26,7 +26,6 @@ import (
 	"flashcat.cloud/categraf/inputs/elasticsearch/pkg/clusterinfo"
 	"flashcat.cloud/categraf/inputs/elasticsearch/pkg/roundtripper"
 	"flashcat.cloud/categraf/pkg/filter"
-	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
 
@@ -389,12 +388,13 @@ func (ins *Instance) createHTTPClient() (*http.Client, error) {
 		transport.TLSClientConfig = tlsConfig
 	}
 	// Configure the actual transport before adding authentication wrappers.
-	var roundTripper http.RoundTripper = netx.HTTPTransportFromEnv(transport)
+	policy := ins.FamilyPolicy()
+	var roundTripper http.RoundTripper = policy.HTTPTransport(transport)
 	if ins.ApiKey != "" {
 		roundTripper = &transportWithAPIKey{underlyingTransport: roundTripper, apiKey: ins.ApiKey}
 	}
 	if ins.AwsRegion != "" {
-		signed, err := roundtripper.NewAWSSigningTransport(roundTripper, ins.AwsRegion, ins.AwsRoleArn)
+		signed, err := roundtripper.NewAWSSigningTransport(roundTripper, ins.AwsRegion, ins.AwsRoleArn, policy)
 		if err != nil {
 			return nil, err
 		}
