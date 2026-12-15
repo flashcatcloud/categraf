@@ -9,7 +9,6 @@ package processor
 
 import (
 	"encoding/json"
-	"time"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/logs/message"
@@ -50,10 +49,7 @@ var reservedPayloadFields = map[string]struct{}{
 
 // Encode encodes a message into a JSON byte array.
 func (j *jsonEncoder) Encode(msg *message.Message, redactedMsg []byte) ([]byte, error) {
-	ts := time.Now().UTC()
-	if !msg.Timestamp.IsZero() {
-		ts = msg.Timestamp
-	}
+	ts := eventTime(msg)
 	accuracy := config.Config.Logs.Accuracy
 	if msg.Origin.LogSource.Config.Accuracy != "" {
 		accuracy = msg.Origin.LogSource.Config.Accuracy

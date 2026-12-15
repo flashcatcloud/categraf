@@ -124,24 +124,7 @@ func (o *Origin) refreshTags() {
 }
 
 func splitTag(tag string) (string, string, bool) {
-	if tag == "" {
-		return "", "", false
-	}
-
-	iEq := strings.IndexRune(tag, '=')
-	iColon := strings.IndexRune(tag, ':')
-	idx := -1
-	if iEq >= 0 && iColon >= 0 {
-		if iEq < iColon {
-			idx = iEq
-		} else {
-			idx = iColon
-		}
-	} else if iEq >= 0 {
-		idx = iEq
-	} else if iColon >= 0 {
-		idx = iColon
-	}
+	idx := strings.IndexAny(tag, "=:")
 	if idx < 0 {
 		return "", "", false
 	}
@@ -165,18 +148,53 @@ func (o *Origin) RuntimeTags() []string {
 	return append([]string(nil), o.tags...)
 }
 
+// RenameTagKeys applies a per-message transformation without modifying shared
+// global or item tags. The merged slice retains its original priority order.
+func (o *Origin) RenameTagKeys(rename func(string) string) {
+	for i, tag := range o.mergedTags {
+		idx := strings.IndexAny(tag, "=:")
+		if idx <= 0 {
+			continue
+		}
+		key := strings.TrimSpace(tag[:idx])
+		if key == "" {
+			continue
+		}
+		if newKey := rename(key); newKey != "" && newKey != key {
+			o.mergedTags[i] = newKey + tag[idx:]
+		}
+	}
+	start := 0
+	if o.LogSource != nil {
+		start = len(o.LogSource.GlobalTags())
+	}
+	copy(o.tags, o.mergedTags[start:])
+}
+
 // SetSource sets the source of the origin.
 func (o *Origin) SetSource(source string) {
 	o.source = source
 }
 
-// Source returns the source of the configuration if set or the source of the message,
-// if none are defined, returns an empty string by default.
+// tagOrDefault follows the same last-key-wins order as TagsToJsonString.
+func (o *Origin) tagOrDefault(name, fallback string) string {
+	for i := len(o.mergedTags) - 1; i >= 0; i-- {
+		if key, value, ok := splitTag(o.mergedTags[i]); ok && key == name {
+			if value != "" {
+				return value
+			}
+			break
+		}
+	}
+	return fallback
+}
+
+// Source prefers explicit configuration, then tags, then the runtime default.
 func (o *Origin) Source() string {
 	if o.LogSource != nil && o.LogSource.Config != nil && o.LogSource.Config.Source != "" {
 		return o.LogSource.Config.Source
 	}
-	return o.source
+	return o.tagOrDefault("source", o.source)
 }
 
 // SetService sets the service of the origin.
@@ -184,13 +202,12 @@ func (o *Origin) SetService(service string) {
 	o.service = service
 }
 
-// Service returns the service of the configuration if set or the service of the message,
-// if none are defined, returns an empty string by default.
+// Service prefers explicit configuration, then tags, then the runtime default.
 func (o *Origin) Service() string {
 	if o.LogSource != nil && o.LogSource.Config != nil && o.LogSource.Config.Service != "" {
 		return o.LogSource.Config.Service
 	}
-	return o.service
+	return o.tagOrDefault("service", o.service)
 }
 
 func (o *Origin) GetIdentifier() string {

@@ -93,6 +93,6 @@ container_logs_parser="containerd"
   # log_format = "logstash"
   ## keep original JSON line as top-level "content" field (default: true)
   # keep_raw_content = true
-  ## optional MDC allow/deny keys for structured parsing
+  ## MDC filters apply only to extracted fields. Use mask_sequences to redact raw text.
   # mdc_allow_keys = []
   # mdc_deny_keys = []

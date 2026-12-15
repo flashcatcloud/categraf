@@ -9,6 +9,7 @@ package logs
 
 import (
 	"expvar"
+	"strings"
 	"sync"
 	"time"
 )
@@ -49,13 +50,14 @@ type LogSource struct {
 	// the duration between when a message is decoded by the tailer/listener/decoder and when the message is handled by a sender
 	LatencyStats *StatsTracker
 	// Determine if it is a containerd CRI environment, if yes , containerdFlg is Y
-	containerdFlg string
-	globalTags    []string
+	containerdFlg     string
+	globalTags        []string
+	mdcAllow, mdcDeny map[string]struct{}
 }
 
 // NewLogSource creates a new log source.
 func NewLogSource(name string, config *LogsConfig) *LogSource {
-	return &LogSource{
+	source := &LogSource{
 		Name:         name,
 		Config:       config,
 		Status:       NewLogStatus(),
@@ -66,6 +68,31 @@ func NewLogSource(name string, config *LogsConfig) *LogSource {
 		info:         make(map[string]InfoProvider),
 		LatencyStats: NewStatsTracker(time.Hour*24, time.Hour),
 	}
+	if config != nil {
+		source.mdcAllow = mdcKeySet(config.MDCAllowKeys)
+		source.mdcDeny = mdcKeySet(config.MDCDenyKeys)
+	}
+	return source
+}
+
+func mdcKeySet(keys []string) map[string]struct{} {
+	if len(keys) == 0 {
+		return nil
+	}
+	set := make(map[string]struct{}, len(keys))
+	for _, key := range keys {
+		if key = strings.TrimSpace(key); key != "" {
+			set[key] = struct{}{}
+		}
+	}
+	return set
+}
+
+// AllowsMDCKey checks an original MDC key before output aliases are applied.
+func (s *LogSource) AllowsMDCKey(key string) bool {
+	_, allowed := s.mdcAllow[key]
+	_, denied := s.mdcDeny[key]
+	return !denied && (len(s.mdcAllow) == 0 || allowed)
 }
 
 // SetGlobalTags sets global [logs].tags captured once at source creation.

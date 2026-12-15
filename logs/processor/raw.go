@@ -9,7 +9,6 @@ package processor
 
 import (
 	"regexp"
-	"time"
 
 	logsconfig "flashcat.cloud/categraf/config/logs"
 	"flashcat.cloud/categraf/logs/message"
@@ -37,7 +36,7 @@ func (r *rawEncoder) Encode(msg *message.Message, redactedMsg []byte) ([]byte, e
 		extraContent = append(extraContent, ' ')
 
 		// Timestamp
-		extraContent = time.Now().UTC().AppendFormat(extraContent, logsconfig.DateFormat)
+		extraContent = eventTime(msg).AppendFormat(extraContent, logsconfig.DateFormat)
 		extraContent = append(extraContent, ' ')
 
 		extraContent = append(extraContent, []byte(msg.GetHostname())...)

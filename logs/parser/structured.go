@@ -40,11 +40,20 @@ type StructuredLog struct {
 // It returns nil when the line does not match the requested format; callers
 // should then keep the original line unchanged.
 func ParseStructured(format string, line []byte) *StructuredLog {
+	return parseStructured(format, line, nil)
+}
+
+// ParseStructuredForSource filters MDC keys before mapping standard fields.
+func ParseStructuredForSource(source *logsconfig.LogSource, line []byte) *StructuredLog {
+	return parseStructured(source.Config.LogFormat, line, source.AllowsMDCKey)
+}
+
+func parseStructured(format string, line []byte, allowMDC func(string) bool) *StructuredLog {
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case logsconfig.LogFormatLogstash:
-		return parseLogstashLine(line, false)
+		return parseLogstashLine(line, allowMDC)
 	case logsconfig.LogFormatSpringBoot:
-		if parsed := parseLogstashLine(line, true); parsed != nil {
+		if parsed := parseLogstashLine(line, allowMDC); parsed != nil {
 			return parsed
 		}
 		return parseSpringBootText(line)
@@ -72,7 +81,7 @@ var logstashStandardFields = map[string]struct{}{
 	"spanId":      {},
 }
 
-func parseLogstashLine(line []byte, springBoot bool) *StructuredLog {
+func parseLogstashLine(line []byte, allowMDC func(string) bool) *StructuredLog {
 	trimmed := bytes.TrimSpace(line)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return nil
@@ -92,20 +101,15 @@ func parseLogstashLine(line []byte, springBoot bool) *StructuredLog {
 	messageBody := rawString(raw, "message")
 	stackTrace := rawString(raw, "stack_trace")
 
-	// Spring Boot always writes these fields. Requiring them avoids treating
-	// arbitrary JSON application output as a structured log event.
-	if springBoot && (rawString(raw, "@version") != "1" || logger == "") {
-		return nil
-	}
-	if !springBoot && messageBody == "" && logger == "" && level == "" {
+	if messageBody == "" && logger == "" && level == "" {
 		return nil
 	}
 
 	fields := make(map[string]string, len(raw))
-	// Treat every other top-level string as an MDC field. Standard fields are
+	// Treat every other top-level scalar as an MDC field. Standard fields are
 	// added afterwards so they take precedence over same-named MDC keys.
 	for key, value := range raw {
-		if _, standard := logstashStandardFields[key]; standard {
+		if _, standard := logstashStandardFields[key]; standard || (allowMDC != nil && !allowMDC(key)) {
 			continue
 		}
 		if scalar, ok := rawScalarString(value); ok {
@@ -118,13 +122,7 @@ func parseLogstashLine(line []byte, springBoot bool) *StructuredLog {
 	addField(fields, "trace_id", firstNonEmpty(rawString(raw, "trace_id"), rawString(raw, "traceId")))
 	addField(fields, "span_id", firstNonEmpty(rawString(raw, "span_id"), rawString(raw, "spanId")))
 
-	content := line
-	if body := logstashBody(messageBody, stackTrace); body != "" {
-		content = []byte(body)
-		// Keep the original JSON line available as a top-level field so
-		// existing text searches can still match identifiers and MDC.
-		fields["content"] = string(line)
-	}
+	fields["content"] = string(line)
 
 	var eventTime time.Time
 	if parsed, err := time.Parse(time.RFC3339Nano, timestamp); err == nil {
@@ -132,7 +130,7 @@ func parseLogstashLine(line []byte, springBoot bool) *StructuredLog {
 	}
 
 	return &StructuredLog{
-		Content:   content,
+		Content:   []byte(logstashBody(messageBody, stackTrace)),
 		Status:    statusFromLevel(level),
 		Timestamp: eventTime,
 		Fields:    fields,
@@ -141,7 +139,12 @@ func parseLogstashLine(line []byte, springBoot bool) *StructuredLog {
 
 // springHeader matches Spring Boot's default plain-text file pattern:
 // 2026-12-12T10:00:00.001+08:00  INFO 123 --- [demo] [pool-1] trace_id=... span_id=... a.b.Test    : hello
-var springHeader = regexp.MustCompile(`^\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d[.,]\d+(?:Z|[+-]\d\d:\d\d)? +([A-Z]+) +\d+ +--- +(?:\[[^\]\n]*\] +)?\[([^\]\n]+)\] +(?:trace_id=([a-fA-F0-9]{32}) +)?(?:span_id=([a-fA-F0-9]{16}) +)?([^\s]+) +:`)
+// Try a thread without an application name first, so a Micrometer
+// correlation ID following the thread is not mistaken for the thread.
+var springHeader = regexp.MustCompile(`^\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d[.,]\d+(?:Z|[+-]\d\d:\d\d)? +([A-Z]+) +\d+ +--- +` +
+	`(?:\[[^\]\n]*\] +)??\[([^\]\n]+)\] +` +
+	`(?:\[([a-fA-F0-9]{32})-([a-fA-F0-9]{16})\] +|(?:trace_id=([a-fA-F0-9]{32}) +)?(?:span_id=([a-fA-F0-9]{16}) +)?)` +
+	`([^\s]+) +:`)
 
 // clientHeader matches the Spring Boot client style header used by some
 // internal libraries:
@@ -153,9 +156,9 @@ func parseSpringBootText(line []byte) *StructuredLog {
 		fields := make(map[string]string, 5)
 		addField(fields, "level", string(match[1]))
 		addField(fields, "thread", string(match[2]))
-		addField(fields, "trace_id", string(match[3]))
-		addField(fields, "span_id", string(match[4]))
-		addField(fields, "logger", string(match[5]))
+		addField(fields, "trace_id", firstNonEmpty(string(match[3]), string(match[5])))
+		addField(fields, "span_id", firstNonEmpty(string(match[4]), string(match[6])))
+		addField(fields, "logger", string(match[7]))
 		return &StructuredLog{
 			Content: line,
 			Status:  statusFromLevel(string(match[1])),

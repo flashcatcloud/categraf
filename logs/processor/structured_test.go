@@ -174,34 +174,18 @@ func TestApplyStructuredParsingBranches(t *testing.T) {
 	}
 }
 
-func TestFilterMDCFields(t *testing.T) {
-	fields := map[string]string{"level": "INFO", "logger": "a.b", "tenant": "t1", "secret": "x", "other": "y"}
-	out := filterMDCFields(fields, []string{"tenant", " "}, []string{"secret", ""})
-	if out["level"] != "INFO" || out["logger"] != "a.b" {
-		t.Fatalf("standard fields lost: %v", out)
-	}
-	if out["tenant"] != "t1" {
-		t.Fatalf("tenant missing: %v", out)
-	}
-	if _, ok := out["secret"]; ok {
-		t.Fatalf("secret should be denied: %v", out)
-	}
-	if _, ok := out["other"]; ok {
-		t.Fatalf("other should be filtered: %v", out)
-	}
-}
-
 func TestFilterMDCFieldsDenyOnly(t *testing.T) {
-	fields := map[string]string{"level": "INFO", "tenant": "t1", "secret": "x"}
-	out := filterMDCFields(fields, nil, []string{"secret"})
-	if out["tenant"] != "t1" {
-		t.Fatalf("tenant missing: %v", out)
+	setupLogHostname(t)
+	source := logsconfig.NewLogSource("app", &logsconfig.LogsConfig{
+		LogFormat: logsconfig.LogFormatLogstash, MDCDenyKeys: []string{"secret", "logger"},
+	})
+	line := []byte(`{"@timestamp":"2026-01-01T00:00:00Z","message":"ok","logger_name":"a.b","level":"INFO","tenant":"t1","secret":"x"}`)
+	got := flushJSON(t, message.NewMessageWithSource(line, "", source, 0))
+	if got["tenant"] != "t1" || got["logger"] != "a.b" || got["level"] != "INFO" || got["content"] != string(line) {
+		t.Fatalf("unexpected payload: %v", got)
 	}
-	if _, ok := out["secret"]; ok {
-		t.Fatalf("secret should be denied: %v", out)
-	}
-	if out["level"] != "INFO" {
-		t.Fatalf("level missing: %v", out)
+	if _, exists := got["secret"]; exists {
+		t.Fatal("secret should be denied")
 	}
 }
 

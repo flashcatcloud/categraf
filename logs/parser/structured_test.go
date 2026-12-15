@@ -129,6 +129,24 @@ func TestParseStructuredSpringBootText(t *testing.T) {
 			status: message.StatusInfo,
 		},
 		{
+			name: "Micrometer with application name",
+			line: "2026-01-01T00:00:00.000Z ERROR 123 --- [demo] [           main] [803B448A0489F84084905D3093480352-3425F23BB2432450] a.b.Test : boom",
+			fields: map[string]string{
+				"thread": "main", "logger": "a.b.Test",
+				"trace_id": "803B448A0489F84084905D3093480352", "span_id": "3425F23BB2432450",
+			},
+			status: message.StatusError,
+		},
+		{
+			name: "Micrometer without application name",
+			line: "2026-01-01T00:00:00.000Z ERROR 123 --- [main] [803B448A0489F84084905D3093480352-3425F23BB2432450] a.b.Test : boom",
+			fields: map[string]string{
+				"thread": "main", "logger": "a.b.Test",
+				"trace_id": "803B448A0489F84084905D3093480352", "span_id": "3425F23BB2432450",
+			},
+			status: message.StatusError,
+		},
+		{
 			name: "client pattern",
 			line: "2026-12-12 10:00:00.001 WARN  [123] [worker] [a.b.Client#?:?] - retry",
 			fields: map[string]string{
@@ -174,7 +192,6 @@ func TestParseStructuredKeepsUnmatchedLines(t *testing.T) {
 		{"invalid json", logsconfig.LogFormatLogstash, "{not json"},
 		{"json without timestamp", logsconfig.LogFormatLogstash, `{"message":"hello","level":"INFO"}`},
 		{"json array", logsconfig.LogFormatLogstash, `[{"@timestamp":"2026-12-12T10:00:00Z","message":"hello"}]`},
-		{"spring boot with wrong version", logsconfig.LogFormatSpringBoot, `{"@timestamp":"2026-12-12T10:00:00Z","@version":"2","message":"hello","logger_name":"a.b"}`},
 		{"spring boot plain unmatched", logsconfig.LogFormatSpringBoot, "hello"},
 	}
 
@@ -245,24 +262,23 @@ func TestParseStructuredNonStringTimestamp(t *testing.T) {
 	}
 }
 
-func TestParseStructuredSpringBootMissingLogger(t *testing.T) {
-	line := []byte(`{"@timestamp":"2026-12-12T10:00:00Z","@version":"1","message":"hello","thread_name":"main","level":"INFO"}`)
-	if got := ParseStructured(logsconfig.LogFormatSpringBoot, line); got != nil {
-		t.Fatalf("expected nil, got %+v", got)
+func TestParseStructuredSpringBootWithOptionalJSONFieldsExcluded(t *testing.T) {
+	line := []byte(`{"@timestamp":"2026-12-12T10:00:00Z","message":"failed","level":"ERROR","tenant":"demo"}`)
+	parsed := ParseStructured(logsconfig.LogFormatSpringBoot, line)
+	if parsed == nil || string(parsed.Content) != "failed" || parsed.Status != message.StatusError ||
+		parsed.Fields["tenant"] != "demo" || !parsed.Timestamp.Equal(time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)) {
+		t.Fatalf("expected a Logstash event without @version or logger_name, got %+v", parsed)
 	}
 }
 
-func TestParseStructuredLogstashNoMessageNoStack(t *testing.T) {
+func TestParseStructuredLogstashEmptyMessageKeepsRawContentSeparate(t *testing.T) {
 	line := []byte(`{"@timestamp":"2026-12-12T10:00:00.001Z","@version":"1","message":"","logger_name":"a.b","thread_name":"main","level":"ERROR"}`)
 	parsed := ParseStructured(logsconfig.LogFormatLogstash, line)
 	if parsed == nil {
 		t.Fatal("expected parsed")
 	}
-	if got := string(parsed.Content); got != string(line) {
-		t.Fatalf("content = %q, want original line", got)
-	}
-	if _, exists := parsed.Fields["content"]; exists {
-		t.Fatal("content field should not be added when no parsed body")
+	if len(parsed.Content) != 0 || parsed.Fields["content"] != string(line) {
+		t.Fatalf("want empty message and original content, got %+v", parsed)
 	}
 }
 

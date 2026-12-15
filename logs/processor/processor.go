@@ -10,7 +10,8 @@ package processor
 import (
 	"context"
 	"log"
-	"strings"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -136,21 +137,14 @@ func (p *Processor) applyRedactingRules(msg *message.Message) (bool, []byte) {
 }
 
 func (p *Processor) applyStructuredParsing(msg *message.Message, redactedMsg []byte) []byte {
-	format := ""
-	keepRawContent := true
-	var mdcAllow, mdcDeny []string
-	if msg.Origin != nil && msg.Origin.LogSource != nil && msg.Origin.LogSource.Config != nil {
-		cfg := msg.Origin.LogSource.Config
-		format = cfg.LogFormat
-		keepRawContent = cfg.KeepRawContentEnabled()
-		mdcAllow = cfg.MDCAllowKeys
-		mdcDeny = cfg.MDCDenyKeys
-	}
-	if format == "" {
+	if msg.Origin == nil || msg.Origin.LogSource == nil || msg.Origin.LogSource.Config == nil {
 		return redactedMsg
 	}
-
-	parsed := parser.ParseStructured(format, redactedMsg)
+	source := msg.Origin.LogSource
+	if source.Config.LogFormat == "" {
+		return redactedMsg
+	}
+	parsed := parser.ParseStructuredForSource(source, redactedMsg)
 	if parsed == nil {
 		return redactedMsg
 	}
@@ -161,57 +155,12 @@ func (p *Processor) applyStructuredParsing(msg *message.Message, redactedMsg []b
 		msg.Timestamp = parsed.Timestamp
 	}
 	if len(parsed.Fields) > 0 {
-		if !keepRawContent {
+		if !source.Config.KeepRawContentEnabled() {
 			delete(parsed.Fields, "content")
 		}
-		parsed.Fields = filterMDCFields(parsed.Fields, mdcAllow, mdcDeny)
 		msg.ExtraFields = parsed.Fields
 	}
 	return parsed.Content
-}
-
-var standardStructuredFields = map[string]struct{}{
-	"level":    {},
-	"logger":   {},
-	"thread":   {},
-	"trace_id": {},
-	"span_id":  {},
-	"content":  {},
-}
-
-func filterMDCFields(fields map[string]string, allow, deny []string) map[string]string {
-	if len(allow) == 0 && len(deny) == 0 {
-		return fields
-	}
-	allowSet := make(map[string]struct{}, len(allow))
-	for _, k := range allow {
-		if k = strings.TrimSpace(k); k != "" {
-			allowSet[k] = struct{}{}
-		}
-	}
-	denySet := make(map[string]struct{}, len(deny))
-	for _, k := range deny {
-		if k = strings.TrimSpace(k); k != "" {
-			denySet[k] = struct{}{}
-		}
-	}
-	out := make(map[string]string, len(fields))
-	for k, v := range fields {
-		if _, ok := standardStructuredFields[k]; ok {
-			out[k] = v
-			continue
-		}
-		if len(allowSet) > 0 {
-			if _, ok := allowSet[k]; !ok {
-				continue
-			}
-		}
-		if _, denied := denySet[k]; denied {
-			continue
-		}
-		out[k] = v
-	}
-	return out
 }
 
 func (p *Processor) applyKeyReplaceRules(msg *message.Message) {
@@ -228,12 +177,15 @@ func (p *Processor) applyKeyReplaceRules(msg *message.Message) {
 
 	if len(msg.ExtraFields) > 0 {
 		renamed := make(map[string]string, len(msg.ExtraFields))
-		for key, value := range msg.ExtraFields {
+		// Unchanged keys win. For multiple aliases the first key in
+		// lexical order wins, independent of map traversal order.
+		for _, key := range slices.Sorted(maps.Keys(msg.ExtraFields)) {
+			value := msg.ExtraFields[key]
 			newKey := applyReplaceKeyRules(replaceRules, key)
 			if newKey == "" {
 				newKey = key
 			}
-			if existing, exists := renamed[newKey]; exists && existing != "" && value == "" {
+			if _, exists := renamed[newKey]; exists && newKey != key {
 				continue
 			}
 			renamed[newKey] = value
@@ -241,34 +193,9 @@ func (p *Processor) applyKeyReplaceRules(msg *message.Message) {
 		msg.ExtraFields = renamed
 	}
 
-	msg.Origin.SetTags(replaceTagKeys(replaceRules, msg.Origin.RuntimeTags()))
-}
-
-func replaceTagKeys(rules []*logsconfig.ProcessingRule, tags []string) []string {
-	if len(tags) == 0 {
-		return tags
-	}
-	out := make([]string, 0, len(tags))
-	for _, tag := range tags {
-		out = append(out, replaceTagKey(rules, tag))
-	}
-	return out
-}
-
-func replaceTagKey(rules []*logsconfig.ProcessingRule, tag string) string {
-	if tag == "" {
-		return tag
-	}
-	idx := strings.IndexAny(tag, "=:")
-	if idx <= 0 {
-		return tag
-	}
-	key := tag[:idx]
-	newKey := applyReplaceKeyRules(rules, key)
-	if newKey == "" || newKey == key {
-		return tag
-	}
-	return newKey + tag[idx:]
+	msg.Origin.RenameTagKeys(func(key string) string {
+		return applyReplaceKeyRules(replaceRules, key)
+	})
 }
 
 func applyReplaceKeyRules(rules []*logsconfig.ProcessingRule, key string) string {
