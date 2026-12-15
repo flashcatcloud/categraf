@@ -80,5 +80,5 @@ func (m *Message) GetLatency() int64 {
 
 // GetHostname returns the hostname to applied the given log message
 func (m *Message) GetHostname() string {
-	return coreconfig.Config.GetHostname()
+	return coreconfig.Config.Load().GetHostname()
 }

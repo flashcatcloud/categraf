@@ -11,10 +11,10 @@ import (
 )
 
 func TestLogsValidateAndFileCloseTimeout(t *testing.T) {
-	original := Config
-	t.Cleanup(func() { Config = original })
+	original := Config.Load()
+	t.Cleanup(func() { Config.Store(original) })
 
-	Config = nil
+	Config.Store(nil)
 	if got := FileCloseTimeout(); got != 60*time.Second {
 		t.Fatalf("FileCloseTimeout() with nil Config = %v, want 60s", got)
 	}
@@ -23,16 +23,16 @@ func TestLogsValidateAndFileCloseTimeout(t *testing.T) {
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Validate() for 0 timeout failed: %v", err)
 	}
-	Config = &ConfigType{Logs: *cfg}
+	Config.Store(&ConfigType{Logs: *cfg})
 	if got := FileCloseTimeout(); got != 60*time.Second {
 		t.Fatalf("FileCloseTimeout() for 0 = %v, want 60s", got)
 	}
-	if Config.Logs.FileCloseTimeout != 0 {
-		t.Fatalf("FileCloseTimeout() mutated Config.Logs.FileCloseTimeout to %d", Config.Logs.FileCloseTimeout)
+	if Config.Load().Logs.FileCloseTimeout != 0 {
+		t.Fatalf("FileCloseTimeout() mutated Config.Logs.FileCloseTimeout to %d", Config.Load().Logs.FileCloseTimeout)
 	}
 
-	Config.Logs.FileCloseTimeout = 15
-	if err := Config.Logs.Validate(); err != nil {
+	Config.Load().Logs.FileCloseTimeout = 15
+	if err := Config.Load().Logs.Validate(); err != nil {
 		t.Fatalf("Validate() for 15 failed: %v", err)
 	}
 	if got := FileCloseTimeout(); got != 15*time.Second {
@@ -61,8 +61,8 @@ func TestLogsValidateAndFileCloseTimeout(t *testing.T) {
 }
 
 func TestInitConfigLogsFileCloseTimeoutValidation(t *testing.T) {
-	original := Config
-	t.Cleanup(func() { Config = original })
+	original := Config.Load()
+	t.Cleanup(func() { Config.Store(original) })
 
 	writeConfigs := func(t *testing.T, logsToml string) string {
 		t.Helper()

@@ -560,7 +560,7 @@ var (
 )
 
 func debug() bool {
-	return coreconfig.Config.DebugMode && strings.Contains(coreconfig.Config.InputFilters, keyset.PrometheusAgent)
+	return coreconfig.Config.Load().DebugMode && strings.Contains(coreconfig.Config.Load().InputFilters, keyset.PrometheusAgent)
 }
 
 func Start() {
@@ -586,7 +586,7 @@ func Start() {
 	if debug() {
 		cfg.promlogConfig.Level.Set("debug")
 	} else {
-		cfg.promlogConfig.Level.Set(coreconfig.Config.Prometheus.LogLevel)
+		cfg.promlogConfig.Level.Set(coreconfig.Config.Load().Prometheus.LogLevel)
 	}
 
 	if cfg.promlogConfig.Level.String() == "" {
@@ -629,34 +629,34 @@ func Start() {
 
 	localStorage := &readyStorage{stats: tsdb.NewDBStats()}
 
-	cfg.agentStoragePath = coreconfig.Config.Prometheus.StoragePath
+	cfg.agentStoragePath = coreconfig.Config.Load().Prometheus.StoragePath
 	if len(cfg.agentStoragePath) == 0 {
 		cfg.agentStoragePath = "./data-agent"
 	}
-	if coreconfig.Config.Prometheus.MinBlockDuration == coreconfig.Duration(0) {
+	if coreconfig.Config.Load().Prometheus.MinBlockDuration == coreconfig.Duration(0) {
 		// keep data in memory for 10min by default
 		cfg.tsdb.MinBlockDuration = model.Duration(10 * time.Minute)
 	} else {
-		cfg.tsdb.MinBlockDuration = model.Duration(coreconfig.Config.Prometheus.MinBlockDuration)
+		cfg.tsdb.MinBlockDuration = model.Duration(coreconfig.Config.Load().Prometheus.MinBlockDuration)
 	}
-	if coreconfig.Config.Prometheus.MaxBlockDuration == coreconfig.Duration(0) {
+	if coreconfig.Config.Load().Prometheus.MaxBlockDuration == coreconfig.Duration(0) {
 		cfg.tsdb.MaxBlockDuration = model.Duration(20 * time.Minute)
 	} else {
-		cfg.tsdb.MaxBlockDuration = model.Duration(coreconfig.Config.Prometheus.MaxBlockDuration)
+		cfg.tsdb.MaxBlockDuration = model.Duration(coreconfig.Config.Load().Prometheus.MaxBlockDuration)
 	}
-	if coreconfig.Config.Prometheus.RetentionDuration == coreconfig.Duration(0) {
+	if coreconfig.Config.Load().Prometheus.RetentionDuration == coreconfig.Duration(0) {
 		// reserve data for 24h by default
 		cfg.tsdb.RetentionDuration = model.Duration(24 * time.Hour)
 	} else {
-		cfg.tsdb.RetentionDuration = model.Duration(coreconfig.Config.Prometheus.RetentionDuration)
+		cfg.tsdb.RetentionDuration = model.Duration(coreconfig.Config.Load().Prometheus.RetentionDuration)
 	}
-	if len(coreconfig.Config.Prometheus.RetentionSize) == 0 {
+	if len(coreconfig.Config.Load().Prometheus.RetentionSize) == 0 {
 		// max size is 1GB by default
 		cfg.tsdb.MaxBytes = 1024 * 1024 * 1024
 	} else {
-		cfg.tsdb.MaxBytes, err = units.ParseBase2Bytes(coreconfig.Config.Prometheus.RetentionSize)
+		cfg.tsdb.MaxBytes, err = units.ParseBase2Bytes(coreconfig.Config.Load().Prometheus.RetentionSize)
 		if err != nil {
-			panic(fmt.Sprintf("retention_size:%s format error %s", coreconfig.Config.Prometheus.RetentionSize, err))
+			panic(fmt.Sprintf("retention_size:%s format error %s", coreconfig.Config.Load().Prometheus.RetentionSize, err))
 		}
 	}
 
@@ -680,7 +680,7 @@ func Start() {
 		cfg.web.RemoteReadBytesInFrame = 1048576
 	}
 	if len(cfg.configFile) == 0 {
-		cfg.configFile = coreconfig.Config.Prometheus.ScrapeConfigFile
+		cfg.configFile = coreconfig.Config.Load().Prometheus.ScrapeConfigFile
 	}
 
 	scraper := &readyScrapeManager{}
@@ -704,8 +704,8 @@ func Start() {
 	}
 	scraper.Set(scrapeManager)
 
-	if len(coreconfig.Config.Prometheus.WebAddress) != 0 {
-		cfg.web.ListenAddresses = append(cfg.web.ListenAddresses, coreconfig.Config.Prometheus.WebAddress)
+	if len(coreconfig.Config.Load().Prometheus.WebAddress) != 0 {
+		cfg.web.ListenAddresses = append(cfg.web.ListenAddresses, coreconfig.Config.Load().Prometheus.WebAddress)
 	} else {
 		cfg.web.ListenAddresses = append(cfg.web.ListenAddresses, "127.0.0.1:0")
 	}

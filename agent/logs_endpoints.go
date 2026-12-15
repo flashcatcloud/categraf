@@ -31,7 +31,7 @@ func BuildEndpoints(intakeTrackType logsconfig.IntakeTrackType, intakeProtocol l
 
 // BuildEndpointsWithConfig returns the endpoints to send logs.
 func BuildEndpointsWithConfig(endpointPrefix string, intakeTrackType logsconfig.IntakeTrackType, intakeProtocol logsconfig.IntakeProtocol, intakeOrigin logsconfig.IntakeOrigin) (*logsconfig.Endpoints, error) {
-	logsConfig := coreconfig.Config.Logs
+	logsConfig := coreconfig.Config.Load().Logs
 
 	switch logsConfig.SendType {
 	case "http":
@@ -48,7 +48,7 @@ func BuildEndpointsWithConfig(endpointPrefix string, intakeTrackType logsconfig.
 func buildKafkaEndpoints(logsConfig coreconfig.Logs) (*logsconfig.Endpoints, error) {
 	// return nil, nil
 	// Provide default values for legacy settings when the configuration key does not exist
-	defaultTLS := coreconfig.Config.Logs.SendWithTLS
+	defaultTLS := coreconfig.Config.Load().Logs.SendWithTLS
 
 	main := logsconfig.Endpoint{
 		APIKey:                  strings.TrimSpace(logsConfig.APIKey),
@@ -121,8 +121,8 @@ func BuildHTTPEndpoints(intakeTrackType logsconfig.IntakeTrackType, intakeProtoc
 // BuildHTTPEndpointsWithConfig uses two arguments that instructs it how to access configuration parameters, then returns the HTTP endpoints to send logs to. This function is able to default to the 'classic' BuildHTTPEndpoints() w ldHTTPEndpointsWithConfigdefault variables logsConfigDefaultKeys and httpEndpointPrefix
 func BuildHTTPEndpointsWithConfig(endpointPrefix string, intakeTrackType logsconfig.IntakeTrackType, intakeProtocol logsconfig.IntakeProtocol, intakeOrigin logsconfig.IntakeOrigin) (*logsconfig.Endpoints, error) {
 	// Provide default values for legacy settings when the configuration key does not exist
-	logsConfig := coreconfig.Config.Logs
-	defaultTLS := coreconfig.Config.Logs.SendWithTLS
+	logsConfig := coreconfig.Config.Load().Logs
+	defaultTLS := coreconfig.Config.Load().Logs.SendWithTLS
 
 	main := logsconfig.Endpoint{
 		APIKey:                  strings.TrimSpace(logsConfig.APIKey),
@@ -181,7 +181,7 @@ func parseAddress(address string) (string, int, error) {
 
 // NewEndpoints returns a new endpoints composite with default batching settings
 func NewEndpoints(main logsconfig.Endpoint, useProto bool, typ string) *logsconfig.Endpoints {
-	logsConfig := coreconfig.Config.Logs
+	logsConfig := coreconfig.Config.Load().Logs
 	return &logsconfig.Endpoints{
 		Main:        main,
 		Additionals: nil,

@@ -13,9 +13,8 @@ type PrometheusAgent struct {
 }
 
 func NewPrometheusAgent() AgentModule {
-	if coreconfig.Config == nil ||
-		coreconfig.Config.Prometheus == nil ||
-		!coreconfig.Config.Prometheus.Enable {
+	c := coreconfig.Config.Load()
+	if c == nil || c.Prometheus == nil || !c.Prometheus.Enable {
 		log.Println("I! prometheus scraping disabled!")
 		return nil
 	}

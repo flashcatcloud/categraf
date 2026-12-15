@@ -885,14 +885,14 @@ func TestPersistSkippedInTestMode(t *testing.T) {
 	defer running.Close()
 
 	r = r.restart(t)
-	prev := config.Config
-	t.Cleanup(func() { config.Config = prev })
-	config.Config = &config.ConfigType{
+	prev := config.Config.Load()
+	t.Cleanup(func() { config.Config.Store(prev) })
+	config.Config.Store(&config.ConfigType{
 		TestMode: true,
 		WriterOpt: config.WriterOpt{Batch: 10, ChanSize: 100, Persist: config.WriterPersist{
 			Enable: true, DataDir: dataDir, MaxDiskUsageBytes: 64 << 20,
 		}},
-	}
+	})
 	w, err := newWriter(config.WriterOption{Url: r.srv.URL, DialTimeout: 500, Timeout: 500})
 	if err != nil {
 		t.Fatal(err)
@@ -915,7 +915,7 @@ func TestPersistSkippedInTestMode(t *testing.T) {
 	if !persistqueue.LockSupported {
 		return
 	}
-	config.Config.TestMode = false
+	config.Config.Load().TestMode = false
 	if _, err := setupPersist([]Writer{w}); err == nil {
 		t.Fatal("expected the lock held by the running instance to be reported")
 	}
@@ -1011,11 +1011,11 @@ func TestPersistCloseAccountsForConcurrentWriteSamples(t *testing.T) {
 	r := newReceiver(t)
 	r.setStatus(func(int) int { return 503 })
 
-	prevW, prevP, prevC := writers, persist, config.Config
-	t.Cleanup(func() { writers, persist, config.Config = prevW, prevP, prevC })
-	config.Config = &config.ConfigType{WriterOpt: config.WriterOpt{Batch: 50, ChanSize: 1 << 20}}
-	config.Config.Global.Precision = "ms"
-	writers = &Writers{writerMap: map[string]Writer{}, queue: types.NewSafeListLimited[*prompb.TimeSeries](1 << 20)}
+	prevW, prevP, prevC := writers, persist, config.Config.Load()
+	t.Cleanup(func() { writers, persist = prevW, prevP; config.Config.Store(prevC) })
+	config.Config.Store(&config.ConfigType{WriterOpt: config.WriterOpt{Batch: 50, ChanSize: 1 << 20}})
+	config.Config.Load().Global.Precision = "ms"
+	writers = &Writers{queue: types.NewSafeListLimited[*prompb.TimeSeries](1 << 20)}
 	p := newTestPersist(t, dir, r.srv.URL)
 	persist = p
 	p.start()

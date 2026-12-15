@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"flashcat.cloud/categraf/pkg/netx"
@@ -35,6 +36,7 @@ var envVarEscaper = strings.NewReplacer(
 
 type Global struct {
 	PrintConfigs bool              `toml:"print_configs"`
+	WatchConfigs bool              `toml:"watch_configs" json:"watch_configs,omitempty"` // reload when configuration files change
 	Hostname     string            `toml:"hostname"`
 	OmitHostname bool              `toml:"omit_hostname"`
 	Labels       map[string]string `toml:"labels"`
@@ -224,78 +226,137 @@ type ConfigType struct {
 	HTTPProviderConfig *HTTPProviderConfig `toml:"http_provider"`
 }
 
-var Config *ConfigType
+// Config points to an immutable snapshot. Load once for each request or gather.
+var Config atomic.Pointer[ConfigType]
+
+type options struct {
+	emptyMeansLocal bool
+	dir             string
+	debugLevel      int
+	debug, test     bool
+	interval        int64
+	filters         string
+}
+
+var startup options
 
 func InitConfig(configDir string, debugLevel int, debugMode, testMode bool, interval int64, inputFilters string) error {
-	configFile := path.Join(configDir, "config.toml")
-	if !file.IsExist(configFile) {
-		return fmt.Errorf("configuration file(%s) not found", configFile)
-	}
-
-	Config = &ConfigType{
-		ConfigDir:    configDir,
-		DebugMode:    debugMode,
-		DebugLevel:   debugLevel,
-		TestMode:     testMode,
-		InputFilters: inputFilters,
-	}
-
-	if err := cfg.LoadConfigByDir(configDir, Config); err != nil {
-		return fmt.Errorf("failed to load configs of dir: %s err:%s", configDir, err)
-	}
-
-	if err := Config.Logs.Validate(); err != nil {
-		return fmt.Errorf("invalid logs config: %w", err)
-	}
-
-	if interval > 0 {
-		Config.Global.Interval = Duration(time.Duration(interval) * time.Second)
-	}
-
-	if Config.Global.Precision == "" {
-		Config.Global.Precision = "ms"
-	}
-
-	if Config.WriterOpt.ChanSize <= 0 {
-		Config.WriterOpt.ChanSize = 1000000
-	}
-
-	if Config.WriterOpt.Batch <= 0 {
-		Config.WriterOpt.Batch = 1000
-	}
-
-	if err := Config.WriterOpt.Persist.normalize(); err != nil {
+	opts := options{dir: configDir, debugLevel: debugLevel, debug: debugMode, test: testMode, interval: interval, filters: inputFilters}
+	c, err := opts.read()
+	if err != nil {
 		return err
 	}
-
-	Config.Global.Hostname = strings.TrimSpace(Config.Global.Hostname)
-
-	// Capture PREFER_IPV4_STACK and the global address-family settings before
-	// host identity probing or any client creation.
-	if err := FreezeNetworkFamily(Config.Global); err != nil {
+	// An explicitly empty provider list historically also meant local at startup.
+	if len(c.Global.Providers) == 0 {
+		c.Global.Providers = []string{"local"}
+		opts.emptyMeansLocal = true
+	}
+	if err = c.validate(); err != nil {
+		return err
+	}
+	if err = FreezeNetworkFamily(c.Global); err != nil {
 		return err
 	}
 	LogNetworkFamilies()
-
-	if err := InitHostInfo(); err != nil {
+	startup = opts
+	Config.Store(c)
+	if err = InitHostInfo(); err != nil {
 		return err
 	}
-
-	if Config.Global.PrintConfigs {
+	if c.Global.PrintConfigs {
 		json := jsoniter.ConfigCompatibleWithStandardLibrary
-		bs, err := json.MarshalIndent(Config, "", "    ")
+		bs, err := json.MarshalIndent(c, "", "    ")
 		if err != nil {
 			fmt.Println(err)
 		} else {
 			fmt.Println(string(bs))
 		}
 	}
+	return nil
+}
 
-	// If using test mode, the logs are output to standard output for easy viewing
-	if testMode {
-		Config.Log.FileName = "stdout"
+func (o options) read() (*ConfigType, error) {
+	configFile := path.Join(o.dir, "config.toml")
+	if !file.IsExist(configFile) {
+		return nil, fmt.Errorf("configuration file(%s) not found", configFile)
 	}
+	c := new(ConfigType)
+	if err := cfg.LoadConfigByDir(o.dir, c); err != nil {
+		return nil, fmt.Errorf("failed to load configs of dir: %s err:%w", o.dir, err)
+	}
+	c.ConfigDir, c.DebugLevel, c.DebugMode, c.TestMode, c.InputFilters = o.dir, o.debugLevel, o.debug, o.test, o.filters
+	if o.interval > 0 {
+		c.Global.Interval = Duration(time.Duration(o.interval) * time.Second)
+	}
+	if o.test {
+		c.Log.FileName = "stdout"
+	}
+	if c.Global.Precision == "" {
+		c.Global.Precision = "ms"
+	}
+	c.Global.Hostname = strings.TrimSpace(c.Global.Hostname)
+	if c.Global.Providers == nil || (len(c.Global.Providers) == 0 && o.emptyMeansLocal) {
+		c.Global.Providers = []string{"local"}
+	}
+	if c.WriterOpt.ChanSize <= 0 {
+		c.WriterOpt.ChanSize = 1000000
+	}
+	if c.WriterOpt.Batch <= 0 {
+		c.WriterOpt.Batch = 1000
+	}
+	if ib := c.Ibex; ib != nil && ib.Enable {
+		if ib.MetaDir == "" {
+			ib.MetaDir = "tasks.d"
+		}
+		if ib.DrainGrace <= 0 {
+			ib.DrainGrace = Duration(5 * time.Second)
+		}
+	}
+	if h := c.Heartbeat; h != nil && h.Enable && strings.HasPrefix(h.Url, "https:") {
+		h.UseTLS = true
+	}
+	c.Logs.defaults()
+	return c, nil
+}
 
+func validEndpoint(raw string, headers []string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" && len(headers)%2 == 0
+}
+
+// Validation has no effects on running modules or the frozen network policy.
+func (c *ConfigType) validate() error {
+	if err := c.Logs.Validate(); err != nil {
+		return fmt.Errorf("invalid logs.file_close_timeout")
+	}
+	if err := c.WriterOpt.Persist.normalize(); err != nil {
+		return fmt.Errorf("invalid writer_opt.persist limits")
+	}
+	if _, err := networkSettings(c.Global); err != nil {
+		return fmt.Errorf("invalid global.ip_family or global.network_overrides")
+	}
+	if c.Global.Interval < 0 {
+		return fmt.Errorf("invalid global.interval")
+	}
+	switch c.Global.Precision {
+	case "ms", "m", "s":
+	default:
+		return fmt.Errorf("invalid global.precision")
+	}
+	if err := c.validateProviders(); err != nil {
+		return err
+	}
+	for _, w := range c.Writers {
+		if !validEndpoint(w.Url, w.Headers) {
+			return fmt.Errorf("invalid writers.url or headers")
+		}
+	}
+	if h := c.Heartbeat; h != nil && h.Enable && !validEndpoint(h.Url, h.Headers) {
+		return fmt.Errorf("invalid heartbeat.url or headers")
+	}
+	if h := c.HTTP; h != nil && h.Enable && (h.Address == "" || (h.CertFile == "") != (h.KeyFile == "")) {
+		return fmt.Errorf("invalid http.address or certificate pair")
+	}
 	return nil
 }
 
@@ -331,19 +392,21 @@ func GetEnv(key string) string {
 	return envVarEscaper.Replace(v)
 }
 
-func GetInterval() time.Duration {
-	if Config.Global.Interval <= 0 {
+func GetInterval() time.Duration { return Config.Load().Interval() }
+func (c *ConfigType) Interval() time.Duration {
+	if c.Global.Interval <= 0 {
 		return time.Second * 15
 	}
 
-	return time.Duration(Config.Global.Interval)
+	return time.Duration(c.Global.Interval)
 }
 
-func GetConcurrency() int {
-	if Config.Global.Concurrency <= 0 {
+func GetConcurrency() int { return Config.Load().Concurrency() }
+func (c *ConfigType) Concurrency() int {
+	if c.Global.Concurrency <= 0 {
 		return runtime.NumCPU() * 10
 	}
-	return Config.Global.Concurrency
+	return c.Global.Concurrency
 }
 
 // getLocalIP returns a local interface address of the policy's family:
@@ -410,10 +473,11 @@ func outboundProbeAddr(policy netx.FamilyPolicy) string {
 	if policy.Family() == netx.FamilyIPv6 {
 		addr = defaultProbeAddrIPv6
 	}
-	if len(Config.Writers) == 0 {
+	writers := Config.Load().Writers
+	if len(writers) == 0 {
 		log.Printf("E! writers is not configured, use %s as default probe address", addr)
 	}
-	for _, v := range Config.Writers {
+	for _, v := range writers {
 		if len(v.Url) == 0 {
 			continue
 		}
@@ -511,18 +575,36 @@ func GetBiosSn() (string, error) {
 	return sn, nil
 }
 
-func GlobalLabels() map[string]string {
+func GlobalLabels() map[string]string { return Config.Load().GlobalLabels() }
+func (c *ConfigType) GlobalLabels() map[string]string {
 	ret := make(map[string]string)
-	for k, v := range Config.Global.Labels {
-		ret[k] = Expand(v)
+	for k, v := range c.Global.Labels {
+		ret[k] = c.Expand(v)
 	}
 	return ret
 }
 
-func Expand(nv string) string {
-	nv = strings.Replace(nv, "$hostname", Config.GetHostname(), -1)
-	nv = strings.Replace(nv, "$ip", Config.GetHostIP(), -1)
-	nv = strings.Replace(nv, "$sn", Config.GetHostSN(), -1)
+func Expand(nv string) string { return Config.Load().Expand(nv) }
+func (c *ConfigType) Expand(nv string) string {
+	nv = strings.Replace(nv, "$hostname", c.GetHostname(), -1)
+	nv = strings.Replace(nv, "$ip", c.GetHostIP(), -1)
+	nv = strings.Replace(nv, "$sn", c.GetHostSN(), -1)
 	nv = os.Expand(nv, GetEnv)
 	return nv
+}
+
+func (c *ConfigType) validateProviders() error {
+	for _, p := range c.Global.Providers {
+		switch strings.ToLower(p) {
+		case "local":
+		case "http":
+			h := c.HTTPProviderConfig
+			if h == nil || !validEndpoint(h.RemoteUrl, h.Headers) {
+				return fmt.Errorf("invalid http_provider.remote_url or headers")
+			}
+		default:
+			return fmt.Errorf("unsupported global.providers")
+		}
+	}
+	return nil
 }

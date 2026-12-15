@@ -13,7 +13,7 @@ import (
 )
 
 func runAgent(ag *agent.Agent) {
-	initLog(config.Config.Log.FileName)
+	initLog(config.Config.Load().Log.FileName)
 	ag.Start()
 	go profile()
 	handleSignal(ag)

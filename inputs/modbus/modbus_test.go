@@ -55,15 +55,15 @@ func TestGather(t *testing.T) {
 	// Mock global config for Process() since it expands agent_hostname
 	t.Setenv("HOSTIP", "127.0.0.1")
 	config.InitHostInfo()
-	oldConfig := config.Config
+	oldConfig := config.Config.Load()
 	t.Cleanup(func() {
-		config.Config = oldConfig
+		config.Config.Store(oldConfig)
 	})
-	config.Config = &config.ConfigType{
+	config.Config.Store(&config.ConfigType{
 		Global: config.Global{
 			Hostname: "test_host",
 		},
-	}
+	})
 
 	serv := mbserver.NewServer()
 	// Dynamically allocate port for parallel tests

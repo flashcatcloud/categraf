@@ -2,6 +2,13 @@
 # whether print configs
 print_configs = false
 
+# Reload automatically when config.toml, other files in this directory or
+# input.* directories change, as if SIGHUP was sent. Anyone who can write the
+# configuration directory can then change writers, enable ibex or exec inputs
+# without any other permission, so protect the directory before turning it on.
+# The switch itself changes on restart, SIGHUP or Windows paramchange only.
+watch_configs = false
+
 # add label(agent_hostname) to series
 # "" -> auto detect hostname
 # "xx" -> use specified string xx

@@ -2,6 +2,8 @@
 
 package agent
 
+import "flashcat.cloud/categraf/config"
+
 type LogsAgent struct {
 }
 
@@ -16,3 +18,6 @@ func (la *LogsAgent) Start() error {
 func (la *LogsAgent) Stop() error {
 	return nil
 }
+
+func validateLogs(*config.ConfigType) error { return nil }
+func (*LogsAgent) prepareReload(*LogsAgent) {}

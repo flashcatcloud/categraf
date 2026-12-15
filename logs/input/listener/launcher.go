@@ -8,61 +8,32 @@
 package listener
 
 import (
+	"fmt"
+
 	logsconfig "flashcat.cloud/categraf/config/logs"
 	"flashcat.cloud/categraf/logs/pipeline"
 	"flashcat.cloud/categraf/logs/restart"
 )
 
-// Launcher summons different protocol specific listeners based on configuration
-type Launcher struct {
-	pipelineProvider pipeline.Provider
-	frameSize        int
-	tcpSources       chan *logsconfig.LogSource
-	udpSources       chan *logsconfig.LogSource
-	listeners        []restart.Restartable
-	stop             chan struct{}
-}
-
-// NewLauncher returns an initialized Launcher
-func NewLauncher(sources *logsconfig.LogSources, frameSize int, pipelineProvider pipeline.Provider) *Launcher {
-	return &Launcher{
-		pipelineProvider: pipelineProvider,
-		frameSize:        frameSize,
-		tcpSources:       sources.GetAddedForType(logsconfig.TCPType),
-		udpSources:       sources.GetAddedForType(logsconfig.UDPType),
-		stop:             make(chan struct{}),
-	}
-}
-
-// Start starts the listener.
-func (l *Launcher) Start() {
-	go l.run()
-}
-
-// run starts new network listeners.
-func (l *Launcher) run() {
-	for {
-		select {
-		case source := <-l.tcpSources:
-			listener := NewTCPListener(l.pipelineProvider, source, l.frameSize)
-			listener.Start()
-			l.listeners = append(l.listeners, listener)
-		case source := <-l.udpSources:
-			listener := NewUDPListener(l.pipelineProvider, source, l.frameSize)
-			listener.Start()
-			l.listeners = append(l.listeners, listener)
-		case <-l.stop:
-			return
+// Bind reserves the configured socket synchronously. The agent starts
+// accepting traffic only after all sockets have been bound successfully.
+func Bind(provider pipeline.Provider, source *logsconfig.LogSource, frameSize int) (restart.Restartable, error) {
+	switch source.Config.Type {
+	case logsconfig.TCPType:
+		l := newTCPListener(provider, source, frameSize)
+		if err := l.startListener(); err != nil {
+			return nil, err
 		}
+		return l, nil
+	case logsconfig.UDPType:
+		l := &UDPListener{pipelineProvider: provider, source: source, frameSize: frameSize}
+		conn, err := l.newUDPConnection()
+		if err != nil {
+			return nil, err
+		}
+		l.conn = conn
+		return l, nil
+	default:
+		return nil, fmt.Errorf("unsupported log listener type")
 	}
-}
-
-// Stop stops all listeners
-func (l *Launcher) Stop() {
-	l.stop <- struct{}{}
-	stopper := restart.NewParallelStopper()
-	for _, l := range l.listeners {
-		stopper.Add(l)
-	}
-	stopper.Stop()
 }

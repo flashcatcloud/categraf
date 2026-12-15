@@ -12,9 +12,10 @@ import (
 )
 
 func TestHTTPProviderDNSAddressFamily(t *testing.T) {
-	originalConfig, originalHostInfo := config.Config, config.HostInfo
-	config.Config, config.HostInfo = &config.ConfigType{}, &config.HostInfoCache{}
-	t.Cleanup(func() { config.Config, config.HostInfo = originalConfig, originalHostInfo })
+	originalConfig, originalHostInfo := config.Config.Load(), config.HostInfo
+	config.Config.Store(&config.ConfigType{})
+	config.HostInfo = &config.HostInfoCache{}
+	t.Cleanup(func() { config.Config.Store(originalConfig); config.HostInfo = originalHostInfo })
 	ipv4, ipv6, auto := "ipv4", "ipv6", "auto"
 	for _, tc := range []struct {
 		name, env string
@@ -47,7 +48,7 @@ func TestHTTPProviderDNSAddressFamily(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer provider.client.CloseIdleConnections()
-			if _, err := provider.doReq(); err != nil {
+			if _, err := provider.doReq(config.Config.Load()); err != nil {
 				t.Fatal(err)
 			}
 			a, aaaa := counts()

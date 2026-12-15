@@ -65,10 +65,17 @@ func isNetworkModule(name string) bool {
 // captures them together with PREFER_IPV4_STACK. Later environment changes do
 // not affect policies resolved afterwards.
 func FreezeNetworkFamily(g Global) error {
+	state, err := networkSettings(g)
+	if err == nil {
+		networkFamily.Store(state)
+	}
+	return err
+}
+func networkSettings(g Global) (*networkFamilyState, error) {
 	state := &networkFamilyState{env: netx.EnvPolicy(), strict: true}
 	if g.IPFamily != nil {
 		if _, err := netx.ParseFamily(*g.IPFamily); err != nil {
-			return fmt.Errorf("global.ip_family: %w", err)
+			return nil, fmt.Errorf("global.ip_family: %w", err)
 		}
 		v := *g.IPFamily
 		state.global = &v
@@ -85,18 +92,17 @@ func FreezeNetworkFamily(g Global) error {
 				continue
 			}
 			if _, err := netx.ParseFamily(value); err != nil {
-				return fmt.Errorf("global.network_overrides[%q]: %w", name, err)
+				return nil, fmt.Errorf("global.network_overrides[%q]: %w", name, err)
 			}
 			state.overrides[name] = value
 		}
 		if len(unknown) != 0 {
 			sort.Strings(unknown)
-			return fmt.Errorf("global.network_overrides: unknown module(s) %s; valid modules: %s",
+			return nil, fmt.Errorf("global.network_overrides: unknown module(s) %s; valid modules: %s",
 				strings.Join(unknown, ", "), strings.Join(NetworkModules, ", "))
 		}
 	}
-	networkFamily.Store(state)
-	return nil
+	return state, nil
 }
 
 // frozenNetworkFamily returns the start-up state. Tools and tests which never

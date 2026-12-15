@@ -175,12 +175,12 @@ func (t *Task) SetAssignment(clock int64, action string) {
 }
 
 func (t *Task) doneBefore() bool {
-	doneFlag := filepath.Join(config.Config.Ibex.MetaDir, fmt.Sprint(t.Id), fmt.Sprintf("%d.done", t.Clock))
+	doneFlag := filepath.Join(config.Config.Load().Ibex.MetaDir, fmt.Sprint(t.Id), fmt.Sprintf("%d.done", t.Clock))
 	return file.IsExist(doneFlag)
 }
 
 func (t *Task) loadResult() {
-	metadir := config.Config.Ibex.MetaDir
+	metadir := config.Config.Load().Ibex.MetaDir
 
 	doneFlag := filepath.Join(metadir, fmt.Sprint(t.Id), fmt.Sprintf("%d.done", t.Clock))
 	stdoutFile := filepath.Join(metadir, fmt.Sprint(t.Id), "stdout")
@@ -213,7 +213,7 @@ func (t *Task) prepare() error {
 		// already prepared
 		return nil
 	}
-	IdDir := filepath.Join(config.Config.Ibex.MetaDir, fmt.Sprint(t.Id))
+	IdDir := filepath.Join(config.Config.Load().Ibex.MetaDir, fmt.Sprint(t.Id))
 	err := file.EnsureDir(IdDir)
 	if err != nil {
 		log.Printf("E! mkdir -p %s fail: %v", IdDir, err)
@@ -377,7 +377,7 @@ func (t *Task) newCommand() (*exec.Cmd, error) {
 		scriptFileType = "script.bat"
 	}
 
-	scriptFile, err := filepath.Abs(filepath.Join(config.Config.Ibex.MetaDir, fmt.Sprint(t.Id), scriptFileType))
+	scriptFile, err := filepath.Abs(filepath.Join(config.Config.Load().Ibex.MetaDir, fmt.Sprint(t.Id), scriptFileType))
 	if err != nil {
 		return nil, fmt.Errorf("cannot get current absolute path: %w", err)
 	}
@@ -574,7 +574,7 @@ func (t *Task) killCommand(cmd *exec.Cmd) error {
 }
 
 func (t *Task) flushOutput() {
-	metaDir := config.Config.Ibex.MetaDir
+	metaDir := config.Config.Load().Ibex.MetaDir
 	stdoutFile := filepath.Join(metaDir, fmt.Sprint(t.Id), "stdout")
 	stderrFile := filepath.Join(metaDir, fmt.Sprint(t.Id), "stderr")
 	if _, err := file.WriteString(stdoutFile, t.GetStdout()); err != nil {
@@ -586,7 +586,7 @@ func (t *Task) flushOutput() {
 }
 
 func persistResult(t *Task, clock int64, status string) {
-	metadir := config.Config.Ibex.MetaDir
+	metadir := config.Config.Load().Ibex.MetaDir
 	doneFlag := filepath.Join(metadir, fmt.Sprint(t.Id), fmt.Sprintf("%d.done", clock))
 	if _, err := file.WriteString(doneFlag, status); err != nil {
 		log.Printf("E! persist result of task[%d] failed: %v", t.Id, err)
@@ -594,8 +594,8 @@ func persistResult(t *Task, clock int64, status string) {
 }
 
 func ibexDrainGrace() time.Duration {
-	if config.Config != nil && config.Config.Ibex != nil && config.Config.Ibex.DrainGrace > 0 {
-		return time.Duration(config.Config.Ibex.DrainGrace)
+	if config.Config.Load() != nil && config.Config.Load().Ibex != nil && config.Config.Load().Ibex.DrainGrace > 0 {
+		return time.Duration(config.Config.Load().Ibex.DrainGrace)
 	}
 	return defaultDrainGrace
 }

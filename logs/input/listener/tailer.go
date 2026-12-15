@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"sync"
 
 	logsconfig "flashcat.cloud/categraf/config/logs"
 	"flashcat.cloud/categraf/logs/decoder"
@@ -25,6 +26,7 @@ type Tailer struct {
 	outputChan chan *message.Message
 	read       func(*Tailer) ([]byte, error)
 	decoder    *decoder.Decoder
+	stopOnce   sync.Once
 	stop       chan struct{}
 	done       chan struct{}
 }
@@ -37,7 +39,7 @@ func NewTailer(source *logsconfig.LogSource, conn net.Conn, outputChan chan *mes
 		outputChan: outputChan,
 		read:       read,
 		decoder:    decoder.InitializeDecoder(source, parser.NoopParser),
-		stop:       make(chan struct{}, 1),
+		stop:       make(chan struct{}),
 		done:       make(chan struct{}, 1),
 	}
 }
@@ -51,9 +53,12 @@ func (t *Tailer) Start() {
 
 // Stop stops the tailer and waits for the decoder to be flushed
 func (t *Tailer) Stop() {
-	t.stop <- struct{}{}
-	t.conn.Close()
-	<-t.done
+	// Shutdown and the peer closing the socket can both stop this tailer.
+	t.stopOnce.Do(func() {
+		close(t.stop)
+		t.conn.Close()
+		<-t.done
+	})
 }
 
 // forwardMessages forwards messages to output channel

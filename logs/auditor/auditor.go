@@ -63,6 +63,7 @@ type RegistryAuditor struct {
 	inputChan     chan *message.Message
 	registry      map[string]*RegistryEntry
 	registryPath  string
+	resume        map[string]RegistryEntry
 	registryMutex sync.Mutex
 	entryTTL      time.Duration
 	done          chan struct{}
@@ -76,10 +77,30 @@ func New(runPath string, filename string, ttl time.Duration) *RegistryAuditor {
 	}
 }
 
+// Resume carries acknowledged offsets from the stopped pipeline, even if
+// run_path changed or the last registry flush failed.
+func (a *RegistryAuditor) Resume(entries map[string]RegistryEntry) {
+	a.resume = entries
+}
+
+// Resuming reports whether an unchanged file already had an offset in the
+// running process. Forced start positions still apply on process startup.
+func (a *RegistryAuditor) Resuming(id string, mode string) bool {
+	entry, ok := a.resume[id]
+	return ok && entry.Offset != "" && entry.TailingMode == mode
+}
+
 // Start starts the Auditor
 func (a *RegistryAuditor) Start() {
 	a.createChannels()
-	a.registry = a.recoverRegistry()
+	recovered := a.recoverRegistry()
+	for id, entry := range a.resume {
+		recovered[id] = &entry
+	}
+	// The self_metrics collector can already read this auditor during reload.
+	a.registryMutex.Lock()
+	a.registry = recovered
+	a.registryMutex.Unlock()
 	a.cleanupRegistry()
 	go a.run()
 }

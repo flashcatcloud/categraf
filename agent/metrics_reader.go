@@ -14,20 +14,22 @@ import (
 )
 
 type InputReader struct {
-	inputName  string
-	input      inputs.Input
-	quitChan   chan struct{}
-	done       chan struct{} // closed when startInput returns
-	runCounter uint64
-	waitGroup  sync.WaitGroup
+	inputName       string
+	input           inputs.Input
+	quitChan        chan struct{}
+	done            chan struct{} // closed when startInput returns
+	runCounter      uint64
+	intervalChanged chan struct{}
+	waitGroup       sync.WaitGroup
 }
 
 func newInputReader(inputName string, in inputs.Input) *InputReader {
 	return &InputReader{
-		inputName: inputName,
-		input:     in,
-		quitChan:  make(chan struct{}, 1),
-		done:      make(chan struct{}),
+		inputName:       inputName,
+		intervalChanged: make(chan struct{}, 1),
+		input:           in,
+		quitChan:        make(chan struct{}, 1),
+		done:            make(chan struct{}),
 	}
 }
 
@@ -59,15 +61,20 @@ func (r *InputReader) startInput() {
 		case <-r.quitChan:
 			close(r.quitChan)
 			return
+		case <-r.intervalChanged:
+			if r.input.GetInterval() <= 0 {
+				interval = config.GetInterval()
+				timer.Reset(max(0, interval-time.Since(start)))
+			}
 		case <-timer.C:
 			start = time.Now()
-			if config.Config.DebugMode {
+			if config.Config.Load().DebugMode {
 				log.Println("D!", r.inputName, ": before gather once")
 			}
 
 			r.gatherOnce()
 
-			if config.Config.DebugMode {
+			if config.Config.Load().DebugMode {
 				log.Println("D!", r.inputName, ": after gather once,", "duration:", time.Since(start))
 			}
 
@@ -87,17 +94,18 @@ func (r *InputReader) gatherOnce() {
 		}
 	}()
 
+	snapshot := config.Config.Load()
 	// plugin level, for system plugins
 	slist := types.NewSampleList()
 	inputs.MayGather(r.input, slist)
-	r.forward(r.input.Process(slist))
+	forward(r.input, slist, snapshot)
 
 	instances := inputs.MayGetInstances(r.input)
 	if len(instances) == 0 {
 		return
 	}
 
-	concurrency := config.GetConcurrency()
+	concurrency := snapshot.Concurrency()
 	concurrencyLimiter := make(chan struct{}, concurrency)
 
 	atomic.AddUint64(&r.runCounter, 1)
@@ -124,17 +132,26 @@ func (r *InputReader) gatherOnce() {
 
 			insList := types.NewSampleList()
 			inputs.MayGather(ins, insList)
-			r.forward(ins.Process(insList))
+			forward(ins, insList, snapshot)
 		}(instances[i])
 	}
 
 	r.waitGroup.Wait()
 }
 
-func (r *InputReader) forward(slist *types.SampleList) {
+func forward(input interface {
+	Process(*types.SampleList) *types.SampleList
+}, slist *types.SampleList, c *config.ConfigType) {
+	if processor, ok := input.(interface {
+		ProcessWithConfig(*types.SampleList, *config.ConfigType) *types.SampleList
+	}); ok {
+		slist = processor.ProcessWithConfig(slist, c)
+	} else {
+		slist = input.Process(slist)
+	}
 	if slist == nil {
 		return
 	}
 	arr := slist.PopBackAll()
-	writer.WriteSamples(arr)
+	writer.WriteSamplesWithConfig(arr, c)
 }

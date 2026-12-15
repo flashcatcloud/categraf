@@ -9,10 +9,10 @@ import (
 )
 
 func TestInstanceAndEndpointIdentityThroughPipeline(t *testing.T) {
-	previous, previousHost := config.Config, config.HostInfo
-	config.Config = &config.ConfigType{Global: config.Global{OmitHostname: true}}
+	previous, previousHost := config.Config.Load(), config.HostInfo
+	config.Config.Store(&config.ConfigType{Global: config.Global{OmitHostname: true}})
 	config.HostInfo = &config.HostInfoCache{}
-	t.Cleanup(func() { config.Config = previous; config.HostInfo = previousHost })
+	t.Cleanup(func() { config.Config.Store(previous); config.HostInfo = previousHost })
 	for _, tc := range []struct {
 		name, tag       string
 		labels, globals map[string]string
@@ -24,7 +24,7 @@ func TestInstanceAndEndpointIdentityThroughPipeline(t *testing.T) {
 		{name: "legacy ICMP alias", tag: "address", globals: map[string]string{"icmp-host": "global"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			config.Config.Global.Labels = tc.globals
+			config.Config.Load().Global.Labels = tc.globals
 			instance := &Instance{Addresses: []string{"192.0.2.1:50051", "192.0.2.2:50051"}, AgentHostTag: "ident", EnableICMP: true}
 			instance.Labels = tc.labels
 			if err := instance.initHealth(); err != nil {

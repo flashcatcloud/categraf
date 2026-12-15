@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/chai2010/winsvc"
+	"golang.org/x/sys/windows/svc"
 
 	"flashcat.cloud/categraf/agent"
 	"flashcat.cloud/categraf/config"
@@ -31,14 +32,14 @@ var (
 
 func runAgent(ag *agent.Agent) {
 	if !winsvc.IsAnInteractiveSession() {
-		if config.Config.Log.FileName == "stdout" || config.Config.Log.FileName == "stderr" ||
-			config.Config.Log.FileName == "" {
+		if config.Config.Load().Log.FileName == "stdout" || config.Config.Load().Log.FileName == "stderr" ||
+			config.Config.Load().Log.FileName == "" {
 			initLog("categraf.log")
 		} else {
-			initLog(config.Config.Log.FileName)
+			initLog(config.Config.Load().Log.FileName)
 		}
 
-		if err := winsvc.RunAsService(*flagWinSvcName, ag.Start, ag.Stop, false); err != nil {
+		if err := svc.Run(*flagWinSvcName, &winService{ag: ag}); err != nil {
 			log.Fatalln("F! failed to run windows service:", err)
 		}
 		return
@@ -47,6 +48,70 @@ func runAgent(ag *agent.Agent) {
 	ag.Start()
 	go profile()
 	handleSignal(ag)
+}
+
+// paramChangeSource is the reload trigger reported for the service control
+// "sc control <name> paramchange".
+const paramChangeSource = "paramchange"
+
+type winService struct{ ag *agent.Agent }
+
+// Execute serves the service control requests. The service manager only
+// sends paramchange for callers granted SERVICE_PAUSE_CONTINUE on the
+// service, which the default service ACL gives to administrators and SYSTEM.
+func (s *winService) Execute(_ []string, r <-chan svc.ChangeRequest, changes chan<- svc.Status) (bool, uint32) {
+	const accepts = svc.AcceptStop | svc.AcceptShutdown | svc.AcceptPauseAndContinue | svc.AcceptParamChange
+	changes <- svc.Status{State: svc.StartPending}
+	changes <- svc.Status{State: svc.Running, Accepts: accepts}
+
+	// Reload outside the control loop so the service manager is never blocked,
+	// and merge requests that arrive while one is pending.
+	reload := make(chan struct{}, 1)
+	stopping, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		s.ag.Start()
+		for {
+			select {
+			case <-stopping:
+				return
+			case <-reload:
+				// select picks randomly when a stop is also pending.
+				select {
+				case <-stopping:
+					return
+				default:
+				}
+				_ = s.ag.ReloadFrom(paramChangeSource)
+			}
+		}
+	}()
+
+loop:
+	for c := range r {
+		switch c.Cmd {
+		case svc.Interrogate:
+			changes <- c.CurrentStatus
+		case svc.Stop, svc.Shutdown:
+			break loop
+		case svc.Pause:
+			changes <- svc.Status{State: svc.Paused, Accepts: accepts}
+		case svc.Continue:
+			changes <- svc.Status{State: svc.Running, Accepts: accepts}
+		case svc.ParamChange:
+			select {
+			case reload <- struct{}{}:
+			default:
+			}
+		default:
+			log.Printf("W! unexpected windows service control request: %d", c.Cmd)
+		}
+	}
+	changes <- svc.Status{State: svc.StopPending}
+	close(stopping)
+	<-done
+	s.ag.Stop()
+	return false, 0
 }
 
 func doOSsvc() {
@@ -94,7 +159,7 @@ func profile() {
 	for {
 		select {
 		case <-ticker.C:
-			file := filepath.Join(config.Config.ConfigDir, ".pprof")
+			file := filepath.Join(config.Config.Load().ConfigDir, ".pprof")
 			if _, err := os.Stat(file); err == nil {
 				if !atomic.CompareAndSwapUint32(&pprofStart, 0, 1) {
 					return

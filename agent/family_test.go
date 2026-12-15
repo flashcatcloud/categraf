@@ -64,9 +64,9 @@ func fragment(body, sum string) cfg.ConfigWithFormat {
 // An invalid HTTP provider fragment is rejected alone, like a decode error,
 // and a corrected fragment with a new checksum starts normally.
 func TestHTTPProviderFragmentFamilyValidation(t *testing.T) {
-	prev := config.Config
-	t.Cleanup(func() { config.Config = prev })
-	config.Config = &config.ConfigType{TestMode: true}
+	prev := config.Config.Load()
+	t.Cleanup(func() { config.Config.Store(prev) })
+	config.Config.Store(&config.ConfigType{TestMode: true})
 	t.Setenv("PREFER_IPV4_STACK", "")
 	if err := config.FreezeNetworkFamily(config.Global{}); err != nil {
 		t.Fatal(err)

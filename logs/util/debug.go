@@ -8,7 +8,7 @@ import (
 )
 
 func Debug() bool {
-	if coreconfig.Config.DebugMode && strings.Contains(coreconfig.Config.InputFilters, keyset.LogsAgent) {
+	if coreconfig.Config.Load().DebugMode && strings.Contains(coreconfig.Config.Load().InputFilters, keyset.LogsAgent) {
 		return true
 	}
 	return false

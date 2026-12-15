@@ -42,7 +42,9 @@ func (j *jsonEncoder) Encode(msg *message.Message, redactedMsg []byte) ([]byte, 
 	if !msg.Timestamp.IsZero() {
 		ts = msg.Timestamp
 	}
-	accuracy := config.Config.Logs.Accuracy
+	snapshot := config.Config.Load()
+	hostname := snapshot.GetHostname()
+	accuracy := snapshot.Logs.Accuracy
 	if msg.Origin.LogSource.Config.Accuracy != "" {
 		accuracy = msg.Origin.LogSource.Config.Accuracy
 	}
@@ -56,20 +58,20 @@ func (j *jsonEncoder) Encode(msg *message.Message, redactedMsg []byte) ([]byte, 
 	case "m":
 		timestamp = timestamp / 60000
 	}
-	topic := config.Config.Logs.Topic
+	topic := snapshot.Logs.Topic
 	if msg.Origin.LogSource.Config.Topic != "" {
 		topic = msg.Origin.LogSource.Config.Topic
 	}
 	var msgKey string
-	if config.Config.Logs.SendType == "kafka" {
-		msgKey = msg.GetHostname() + "/" + msg.Origin.GetIdentifier()
+	if snapshot.Logs.SendType == "kafka" {
+		msgKey = hostname + "/" + msg.Origin.GetIdentifier()
 	}
 
 	return json.Marshal(jsonPayload{
 		Message:   toValidUtf8(redactedMsg),
 		Status:    msg.GetStatus(),
 		Timestamp: timestamp,
-		Hostname:  msg.GetHostname(),
+		Hostname:  hostname,
 		Service:   msg.Origin.Service(),
 		Source:    msg.Origin.Source(),
 		Tags:      msg.Origin.TagsToJsonString(),

@@ -24,6 +24,7 @@ import (
 
 // Provider provides message channels
 type Provider interface {
+	Ready() bool
 	Start()
 	Stop()
 	NextPipelineChan() chan *message.Message
@@ -88,12 +89,16 @@ func (p *provider) Start() {
 	if len(p.pipelines) == 0 {
 		log.Printf("E! all %d pipelines failed to initialize, log collection is disabled", p.numberOfPipelines)
 		p.dropChan = make(chan *message.Message, 1000)
+		drop := p.dropChan
 		util.SafeGo("logs/provider/drop", func() {
-			for range p.dropChan {
+			for range drop {
 			}
 		}, nil)
 	}
 }
+
+// Ready reports whether initialization produced a working pipeline.
+func (p *provider) Ready() bool { return len(p.pipelines) > 0 }
 
 // Stop stops all pipelines in parallel,
 // this call blocks until all pipelines are stopped
@@ -117,8 +122,7 @@ func (p *provider) NextPipelineChan() chan *message.Message {
 	if pipelinesLen == 0 {
 		return p.dropChan
 	}
-	index := int(p.currentPipelineIndex+1) % pipelinesLen
-	defer atomic.StoreInt32(&p.currentPipelineIndex, int32(index))
+	index := uint32(atomic.AddInt32(&p.currentPipelineIndex, 1)) % uint32(pipelinesLen)
 	nextPipeline := p.pipelines[index]
 	return nextPipeline.InputChan
 }

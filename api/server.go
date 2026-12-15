@@ -43,17 +43,18 @@ func Shutdown(timeout time.Duration) {
 }
 
 func Start() {
-	if config.Config == nil ||
-		config.Config.HTTP == nil ||
-		!config.Config.HTTP.Enable {
+	snapshot := config.Config.Load()
+	if snapshot == nil ||
+		snapshot.HTTP == nil ||
+		!snapshot.HTTP.Enable {
 		return
 	}
 	// test mode 不开启
-	if config.Config.TestMode {
+	if snapshot.TestMode {
 		return
 	}
 
-	conf := config.Config.HTTP
+	conf := snapshot.HTTP
 
 	gin.SetMode(conf.RunMode)
 
@@ -70,7 +71,7 @@ func Start() {
 
 	configRoutes(r)
 
-	addr := config.Expand(conf.Address)
+	addr := snapshot.Expand(conf.Address)
 	srv := &http.Server{
 		Addr:         addr,
 		Handler:      r,

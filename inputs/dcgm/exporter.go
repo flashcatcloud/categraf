@@ -216,7 +216,7 @@ func (ins *Instance) Init() error {
 		}
 	}
 
-	hostname := config.Config.GetHostname()
+	hostname := config.Config.Load().GetHostname()
 
 	pipeline, cleanup, err := dcgmexporter.NewMetricsPipeline(cfg,
 		cs.DCGMCounters,

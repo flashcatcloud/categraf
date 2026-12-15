@@ -19,15 +19,15 @@ import (
 
 func configureIbexTest(t *testing.T, drainGrace time.Duration) string {
 	t.Helper()
-	oldConfig := config.Config
+	oldConfig := config.Config.Load()
 	metaDir := t.TempDir()
-	config.Config = &config.ConfigType{
+	config.Config.Store(&config.ConfigType{
 		Ibex: &config.IbexConfig{
 			MetaDir:    metaDir,
 			DrainGrace: config.Duration(drainGrace),
 		},
-	}
-	t.Cleanup(func() { config.Config = oldConfig })
+	})
+	t.Cleanup(func() { config.Config.Store(oldConfig) })
 	return metaDir
 }
 

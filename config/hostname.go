@@ -103,7 +103,7 @@ func (c *HostInfoCache) update() {
 		if err != nil {
 			log.Println("E! failed to get hostname:", err)
 		} else {
-			HostInfo.SetHostname(name)
+			c.SetHostname(name)
 		}
 		ip := os.Getenv("HOSTIP")
 		if ip == "" {
@@ -111,14 +111,14 @@ func (c *HostInfoCache) update() {
 			if err != nil {
 				log.Println("E! failed to get ip:", err)
 			} else {
-				HostInfo.SetIP(fmt.Sprint(nip))
+				c.SetIP(fmt.Sprint(nip))
 			}
 		} else {
-			HostInfo.SetIP(fmt.Sprint(ip))
+			c.SetIP(fmt.Sprint(ip))
 		}
 		sn, err := GetBiosSn()
 		if err == nil {
-			HostInfo.SetSN(sn)
+			c.SetSN(sn)
 		}
 	}
 }

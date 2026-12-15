@@ -127,6 +127,9 @@ func (q *Queue) Push(data []byte) error {
 		return ErrClosed
 	}
 
+	for len(q.mem) > 0 && len(q.mem) >= q.memMax {
+		q.spillOldestLocked()
+	}
 	if q.memMax == 0 {
 		if _, err := q.fq.append(data); err != nil {
 			q.pushDropped.Add(1)
@@ -137,9 +140,6 @@ func (q *Queue) Push(data []byte) error {
 		return nil
 	}
 
-	if len(q.mem) >= q.memMax {
-		q.spillOldestLocked()
-	}
 	q.mem = append(q.mem, data)
 	q.memBytes += int64(len(data))
 	q.signal()
@@ -351,4 +351,18 @@ func (q *Queue) Close() error {
 	err := q.fq.close()
 	close(q.notify)
 	return err
+}
+
+// Reconfigure retains the open files and all pending blocks. Lower limits
+// apply to subsequent pushes, never evict data merely for a config change.
+func (q *Queue) Reconfigure(opts Options) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.memMax = max(0, opts.MaxInmemoryBlocks)
+	if q.name != opts.Name {
+		q.name, q.fq.name = opts.Name, opts.Name
+		q.fq.metaDirty = true
+	}
+	q.fq.maxBytes = opts.MaxDiskBytes
+	q.fq.chunkSize = chunkSizeFor(opts.MaxDiskBytes)
 }

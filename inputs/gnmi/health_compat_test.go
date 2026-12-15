@@ -10,10 +10,10 @@ import (
 )
 
 func TestHealthEndpointIdentityThroughPipeline(t *testing.T) {
-	previous, previousHostInfo := config.Config, config.HostInfo
-	config.Config = &config.ConfigType{Global: config.Global{OmitHostname: true}}
+	previous, previousHostInfo := config.Config.Load(), config.HostInfo
+	config.Config.Store(&config.ConfigType{Global: config.Global{OmitHostname: true}})
 	config.HostInfo = &config.HostInfoCache{}
-	t.Cleanup(func() { config.Config = previous; config.HostInfo = previousHostInfo })
+	t.Cleanup(func() { config.Config.Store(previous); config.HostInfo = previousHostInfo })
 
 	for _, tc := range []struct {
 		name, hostTag, targetTag string
@@ -29,7 +29,7 @@ func TestHealthEndpointIdentityThroughPipeline(t *testing.T) {
 	} {
 		for _, icmpOnly := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/icmp_only=%t", tc.name, icmpOnly), func(t *testing.T) {
-				config.Config.Global.Labels = tc.globalLabels
+				config.Config.Load().Global.Labels = tc.globalLabels
 				c := &Instance{
 					Addresses:    []string{"127.0.0.1:50051", "127.0.0.1:50052"},
 					AgentHostTag: tc.hostTag, EnableICMP: true, DisableGNMIUp: icmpOnly,

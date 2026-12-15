@@ -23,7 +23,6 @@ import (
 	agentUpdate "flashcat.cloud/categraf/agent/update"
 	"flashcat.cloud/categraf/api"
 	"flashcat.cloud/categraf/config"
-	"flashcat.cloud/categraf/heartbeat"
 	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/pkg/osx"
 	"flashcat.cloud/categraf/writer"
@@ -69,11 +68,11 @@ func initLog(output string) {
 	case len(output) != 0:
 		log.SetOutput(&lumberjack.Logger{
 			Filename:   output,
-			MaxSize:    config.Config.Log.MaxSize,
-			MaxAge:     config.Config.Log.MaxAge,
-			MaxBackups: config.Config.Log.MaxBackups,
-			LocalTime:  config.Config.Log.LocalTime,
-			Compress:   config.Config.Log.Compress,
+			MaxSize:    config.Config.Load().Log.MaxSize,
+			MaxAge:     config.Config.Load().Log.MaxAge,
+			MaxBackups: config.Config.Load().Log.MaxBackups,
+			LocalTime:  config.Config.Load().Log.LocalTime,
+			Compress:   config.Config.Load().Log.Compress,
 		})
 	default:
 		log.SetOutput(os.Stdout)
@@ -106,7 +105,6 @@ func main() {
 	initWriters()
 
 	go api.Start()
-	go heartbeat.Work()
 
 	tcpx.WaitHosts()
 	ag, err := agent.NewAgent()
@@ -138,7 +136,7 @@ func initWriters() {
 
 func handleSignal(ag *agent.Agent) {
 
-	sc := make(chan os.Signal, 1)
+	sc := make(chan os.Signal, 16)
 	// syscall.SIGUSR2 == 0xc , not available on windows
 	signal.Notify(sc, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGPIPE)
 
@@ -150,8 +148,7 @@ EXIT:
 			log.Println("I! received signal:", sig.String())
 			break EXIT
 		case syscall.SIGHUP:
-			log.Println("I! received signal:", sig.String())
-			ag.Reload()
+			_ = ag.Reload() // Reload reports its result once, including the trigger.
 		case syscall.SIGPIPE:
 			// https://pkg.go.dev/os/signal#hdr-SIGPIPE
 			// do nothing

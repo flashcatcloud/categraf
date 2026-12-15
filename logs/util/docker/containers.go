@@ -373,7 +373,7 @@ func crossIPsWithPorts(addrs []containers.NetworkAddress, ports []network.Port) 
 func GetDockerHostIPs() []string {
 	ip, err := coreconfig.GetOutboundIP()
 	if err != nil {
-		return []string{coreconfig.Config.GetHostname()}
+		return []string{coreconfig.Config.Load().GetHostname()}
 	}
 	return []string{ip.String()}
 }

@@ -35,10 +35,10 @@ func (lp *LocalProvider) StartReloader() {}
 
 func (lp *LocalProvider) StopReloader() {}
 
-func (lp *LocalProvider) LoadConfig() (bool, error) {
+func (lp *LocalProvider) LoadConfig(_ *config.ConfigType) (bool, error) {
 	dirs, err := file.DirsUnder(lp.configDir)
 	if err != nil {
-		return false, fmt.Errorf("failed to get dirs under %s : %v", config.Config.ConfigDir, err)
+		return false, fmt.Errorf("failed to get dirs under %s : %v", lp.configDir, err)
 	}
 
 	names := make([]string, 0, len(dirs))

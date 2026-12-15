@@ -47,8 +47,15 @@ func (ins *Categraf) Gather(slist *types.SampleList) {
 	}
 	slist.PushSample(defaultPrefix, "info", 1, vTag)
 
+	reload := config.ReloadMetrics()
+	slist.PushSample(defaultPrefix, "config_reload_success_total", reload.Success)
+	slist.PushSample(defaultPrefix, "config_reload_failure_total", reload.Failure)
+	slist.PushSample(defaultPrefix, "config_reload_last_success_timestamp_seconds", reload.LastSuccess)
+	slist.PushSample(defaultPrefix, "config_reload_degraded", reload.Degraded)
+
 	// queue metrics
 	ss := writer.QueueMetrics()
+	slist.PushSample(defaultPrefix, "writer_removed_dropped_series_total", ss.RemovedDropped)
 	slist.PushSample(defaultPrefix, "metrics_enqueue_sum", ss.TotalCount, vTag)
 	slist.PushSample(defaultPrefix, "metrics_enqueue_failed_sum", ss.FailTotal, vTag)
 	slist.PushSample(defaultPrefix, "metrics_enqueue_failed_count", ss.FailCount, vTag)

@@ -20,20 +20,21 @@ import (
 )
 
 func TestJSONEncoderTransportMetadata(t *testing.T) {
-	oldConfig, oldHost := config.Config, config.HostInfo
-	t.Cleanup(func() { config.Config, config.HostInfo = oldConfig, oldHost })
-	config.Config = &config.ConfigType{}
+	oldConfig, oldHost := config.Config.Load(), config.HostInfo
+	t.Cleanup(func() {
+		config.Config.Store(oldConfig)
+		config.HostInfo = oldHost
+	})
 	config.HostInfo = &config.HostInfoCache{}
 	config.HostInfo.SetHostname("test-agent")
 	const apiKey = "test-only-http-credential"
-	config.Config.Logs.APIKey = apiKey
 	source := logsconfig.NewLogSource("test", &logsconfig.LogsConfig{Path: "app.log", Topic: "test-topic"})
 	source.SetSourceType(logsconfig.FileType)
 	msg := message.NewMessageWithSource([]byte("example"), "", source, 0)
 
 	for _, mode := range []string{"http", "kafka", ""} {
 		t.Run("send_type="+mode, func(t *testing.T) {
-			config.Config.Logs.SendType = mode
+			config.Config.Store(&config.ConfigType{Logs: config.Logs{APIKey: apiKey, SendType: mode}})
 			payload, err := processor.JSONEncoder.Encode(msg, msg.Content)
 			if err != nil {
 				t.Fatal(err)

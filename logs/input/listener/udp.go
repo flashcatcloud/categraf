@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"sync"
 
 	logsconfig "flashcat.cloud/categraf/config/logs"
 	"flashcat.cloud/categraf/logs/pipeline"
@@ -32,45 +33,28 @@ type UDPListener struct {
 	pipelineProvider pipeline.Provider
 	source           *logsconfig.LogSource
 	frameSize        int
+	mu               sync.Mutex
+	conn             net.Conn
 	tailer           *Tailer
 }
 
-// NewUDPListener returns an initialized UDPListener
-func NewUDPListener(pipelineProvider pipeline.Provider, source *logsconfig.LogSource, frameSize int) *UDPListener {
-	return &UDPListener{
-		pipelineProvider: pipelineProvider,
-		source:           source,
-		frameSize:        frameSize,
-	}
-}
-
-// Start opens a new UDP connection and starts a tailer.
+// Start serves the socket reserved by Bind.
 func (l *UDPListener) Start() {
-	log.Printf("Starting UDP forwarder on port: %d, with read buffer size: %d\n", l.source.Config.Port, l.frameSize)
-	err := l.startNewTailer()
-	if err != nil {
-		log.Printf("Can't start UDP forwarder on port %d: %v\n", l.source.Config.Port, err)
-		l.source.Status.Error(err)
-		return
-	}
+	l.tailer = NewTailer(l.source, l.conn, l.pipelineProvider.NextPipelineChan(), l.read)
+	l.tailer.Start()
 	l.source.Status.Success()
 }
 
-// Stop stops the tailer.
+// Stop also releases a socket that was bound but not started.
 func (l *UDPListener) Stop() {
-	log.Printf("Stopping UDP forwarder on port: %d\n", l.source.Config.Port)
-	l.tailer.Stop()
-}
-
-// startNewTailer starts a new Tailer
-func (l *UDPListener) startNewTailer() error {
-	conn, err := l.newUDPConnection()
-	if err != nil {
-		return err
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.tailer != nil {
+		l.tailer.Stop()
+		l.tailer = nil
+	} else {
+		l.conn.Close()
 	}
-	l.tailer = NewTailer(l.source, conn, l.pipelineProvider.NextPipelineChan(), l.read)
-	l.tailer.Start()
-	return nil
 }
 
 // newUDPConnection returns a new UDP connection,
@@ -91,7 +75,7 @@ func (l *UDPListener) read(tailer *Tailer) ([]byte, error) {
 	case err != nil && isClosedConnError(err):
 		return nil, err
 	case err != nil:
-		go l.resetTailer()
+		go l.resetTailer(tailer)
 		return nil, err
 	default:
 		// make sure all logs are separated by line feeds, otherwise they don't get properly split downstream
@@ -108,14 +92,21 @@ func (l *UDPListener) read(tailer *Tailer) ([]byte, error) {
 }
 
 // resetTailer creates a new tailer.
-func (l *UDPListener) resetTailer() {
-	log.Printf("Resetting the UDP connection on port: %d\n", l.source.Config.Port)
-	l.tailer.Stop()
-	err := l.startNewTailer()
+func (l *UDPListener) resetTailer(failed *Tailer) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.tailer != failed {
+		// Stopped while the read error was pending.
+		return
+	}
+	failed.Stop()
+	l.tailer = nil
+	conn, err := l.newUDPConnection()
 	if err != nil {
-		log.Printf("Could not reset the UDP connection on port %d: %v\n", l.source.Config.Port, err)
+		log.Printf("Could not reset the UDP connection on port %d: %v", l.source.Config.Port, err)
 		l.source.Status.Error(err)
 		return
 	}
-	l.source.Status.Success()
+	l.conn = conn
+	l.Start()
 }

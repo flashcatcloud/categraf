@@ -1,0 +1,201 @@
+package config
+
+import (
+	"errors"
+	"log"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+var reloadMu sync.Mutex
+
+type ReloadStats struct {
+	Success, Failure, LastSuccess, Degraded int64
+}
+
+var stats atomic.Pointer[ReloadStats]
+
+func ReloadMetrics() ReloadStats {
+	if s := stats.Load(); s != nil {
+		return *s
+	}
+	return ReloadStats{}
+}
+
+// Reload prepares the change while readers still see the last good snapshot.
+// Only the returned apply function runs with the new snapshot installed.
+func Reload(source string, prepare func(previous, target *ConfigType) (apply func() error, err error)) (err error) {
+	reloadMu.Lock()
+	defer reloadMu.Unlock()
+	s := ReloadMetrics()
+	var changed, deferred []string
+	defer func() {
+		result, reason := "success", "-"
+		if err != nil {
+			result, reason = "failure", err.Error()
+			s.Failure++
+		} else {
+			s.Success++
+			s.LastSuccess = time.Now().Unix()
+			s.Degraded = 0
+		}
+		stats.Store(&s)
+		log.Printf("config reload source=%s result=%s reason=%q changed=%v deferred=%v degraded=%d", source, result, reason, changed, deferred, s.Degraded)
+	}()
+
+	old := Config.Load()
+	candidate, err := startup.read()
+	if err != nil {
+		// Parser diagnostics may quote the entire offending line, including credentials.
+		return errors.New("cannot read or decode main configuration")
+	}
+	p := &candidate.WriterOpt.Persist
+	pinned := old.WriterOpt.Persist
+	if p.Enable != pinned.Enable {
+		changed = append(changed, "writer_opt.persist.enable")
+		p.Enable = pinned.Enable
+	}
+	if p.Enable && strings.TrimSpace(p.DataDir) == "" {
+		p.DataDir = DefaultPersistDataDir
+	}
+	if p.DataDir != pinned.DataDir {
+		changed = append(changed, "writer_opt.persist.data_dir")
+		p.DataDir = pinned.DataDir
+	}
+	if len(changed) > 0 {
+		log.Printf("W! %v 需重启生效", changed)
+	}
+	validation := candidate.validate()
+	if validation == nil {
+		validation = candidate.validateReloadLimits()
+	}
+	fields := changedFields(old, candidate)
+	changed = append(changed, fields...)
+	if validation != nil {
+		// Report only trusted field names, never values from a loader or validator.
+		return validation
+	}
+	if !candidate.hasModule() {
+		return errors.New("no enabled agent modules")
+	}
+
+	// Keep the live settings of components without a reload handler. Publishing
+	// their file values here would change individual reads underneath live clients.
+	next := *old
+	next.Writers, next.WriterOpt = candidate.Writers, candidate.WriterOpt
+	next.Heartbeat, next.Logs = candidate.Heartbeat, candidate.Logs
+	next.Global = candidate.Global
+	next.Global.IPFamily = old.Global.IPFamily
+	next.Global.IPFamilyStrict = old.Global.IPFamilyStrict
+	next.Global.NetworkOverrides = old.Global.NetworkOverrides
+	if !next.hasModule() {
+		return errors.New("no enabled agent modules")
+	}
+	if err := next.validateProviders(); err != nil {
+		return err
+	}
+	deferred = changedFields(&next, candidate)
+	for _, key := range fields {
+		switch key {
+		case "ibex.enable", "ibex.servers", "http.address", "writers.url", "writers", "heartbeat.url", "http_provider.remote_url", "global.providers":
+			log.Printf("W! config reload high impact field=%s deferred=%t", key, slices.Contains(deferred, key))
+		}
+	}
+	apply, err := prepare(old, &next)
+	if err != nil {
+		return errors.New("module preparation failed, previous configuration retained")
+	}
+	Config.Store(&next)
+	if err := apply(); err != nil {
+		Config.Store(old)
+		restore, restoreErr := prepare(&next, old)
+		if restoreErr != nil || restore() != nil {
+			s.Degraded = 1
+			return errors.New("apply and recovery failed, 当前配置未完全生效")
+		}
+		return errors.New("module apply failed, previous configuration restored")
+	}
+	return nil
+}
+
+func (c *ConfigType) hasModule() bool {
+	return len(c.Global.Providers) > 0 || c.Logs.Enabled() || c.Ibex != nil && c.Ibex.Enable || c.Prometheus != nil && c.Prometheus.Enable
+}
+
+// Traverse the schema, never user-provided map keys, URLs or array contents.
+// A change to any writer's field is reported once under writers.<field>.
+func changedFields(a, b *ConfigType) []string {
+	var keys []string
+	var walk func(string, reflect.Value, reflect.Value)
+	walk = func(prefix string, x, y reflect.Value) {
+		if reflect.DeepEqual(x.Interface(), y.Interface()) {
+			return
+		}
+		if x.Kind() == reflect.Pointer && x.Type().Elem().Kind() == reflect.Struct {
+			if x.IsNil() {
+				x = reflect.New(x.Type().Elem())
+			}
+			if y.IsNil() {
+				y = reflect.New(y.Type().Elem())
+			}
+			x, y = x.Elem(), y.Elem()
+		}
+		if prefix == "writers" && x.Kind() == reflect.Slice && x.Len() == y.Len() {
+			for i := 0; i < x.Len(); i++ {
+				walk(prefix, x.Index(i), y.Index(i))
+			}
+			return
+		}
+		if x.Kind() != reflect.Struct {
+			keys = append(keys, prefix)
+			return
+		}
+		for i := 0; i < x.NumField(); i++ {
+			f := x.Type().Field(i)
+			if !f.IsExported() {
+				continue
+			}
+			tag := f.Tag.Get("toml")
+			if tag == "-" {
+				continue
+			}
+			if tag == "" && f.Anonymous {
+				if f.Type.Kind() == reflect.Struct {
+					walk(prefix, x.Field(i), y.Field(i))
+				}
+				continue
+			}
+			if tag == "" {
+				tag = strings.ToLower(f.Name)
+			}
+			if prefix != "" {
+				tag = prefix + "." + tag
+			}
+			walk(tag, x.Field(i), y.Field(i))
+		}
+	}
+	walk("", reflect.ValueOf(*a), reflect.ValueOf(*b))
+	slices.Sort(keys)
+	return slices.Compact(keys)
+}
+
+// Validate explicit limits even when persistence is pinned off at startup.
+func (c *ConfigType) validateReloadLimits() error {
+	if limit := c.WriterOpt.Persist.MaxDiskUsagePerWriter; strings.TrimSpace(limit) != "" {
+		if _, err := ParseByteSize(limit); err != nil {
+			return errors.New("invalid writer_opt.persist.max_disk_usage_per_writer")
+		}
+	}
+	for _, w := range c.Writers {
+		if w.PersistMaxDiskUsage != "" {
+			if _, err := ParseByteSize(w.PersistMaxDiskUsage); err != nil {
+				return errors.New("invalid writers.persist_max_disk_usage")
+			}
+		}
+	}
+	return nil
+}

@@ -119,6 +119,7 @@ func (m *Metric) ToProm() (*prompb.TimeSeries, error) {
 }
 
 func openTSDB(c *gin.Context) {
+	snapshot := config.Config.Load()
 	var (
 		err   error
 		bytes []byte
@@ -150,8 +151,8 @@ func openTSDB(c *gin.Context) {
 		ts   = time.Now().Unix()
 	)
 
-	ignoreHostname := config.Config.HTTP.IgnoreHostname || QueryBoolWithValues("ignore_hostname")(c)
-	ignoreGlobalLabels := config.Config.HTTP.IgnoreGlobalLabels || QueryBoolWithValues("ignore_global_labels")(c)
+	ignoreHostname := snapshot.HTTP.IgnoreHostname || QueryBoolWithValues("ignore_hostname")(c)
+	ignoreGlobalLabels := snapshot.HTTP.IgnoreGlobalLabels || QueryBoolWithValues("ignore_global_labels")(c)
 	count := len(list)
 	series := make([]prompb.TimeSeries, 0, count)
 	for i := 0; i < len(list); i++ {
@@ -165,7 +166,7 @@ func openTSDB(c *gin.Context) {
 		}
 		// add global labels
 		if !ignoreGlobalLabels {
-			for k, v := range config.GlobalLabels() {
+			for k, v := range snapshot.GlobalLabels() {
 				if _, has := list[i].Tags[k]; has {
 					continue
 				}
@@ -174,7 +175,7 @@ func openTSDB(c *gin.Context) {
 		}
 		// add label: agent_hostname
 		if _, has := list[i].Tags[agentHostnameLabelKey]; !has && !ignoreHostname {
-			list[i].Tags[agentHostnameLabelKey] = config.Config.GetHostname()
+			list[i].Tags[agentHostnameLabelKey] = snapshot.GetHostname()
 		}
 
 		pt, err := list[i].ToProm()

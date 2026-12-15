@@ -18,13 +18,13 @@ import (
 
 func newTestHeartbeatClient(t *testing.T, endpoint, caFile string) func() error {
 	t.Helper()
-	original := config.Config
-	config.Config = &config.ConfigType{Heartbeat: &config.HeartbeatConfig{
+	original := config.Config.Load()
+	config.Config.Store(&config.ConfigType{Heartbeat: &config.HeartbeatConfig{
 		Url: endpoint, DialTimeout: 2000, Timeout: 2000, MaxIdleConnsPerHost: 10,
-	}}
-	config.Config.Heartbeat.TLSCA = caFile
-	t.Cleanup(func() { config.Config = original })
-	client, err := newHTTPClient()
+	}})
+	config.Config.Load().Heartbeat.TLSCA = caFile
+	t.Cleanup(func() { config.Config.Store(original) })
+	client, err := newHTTPClient(*config.Config.Load().Heartbeat)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestCPUUsageWithInterrupts(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		want = 50
 	}
-	if got := cpuUsage(ps); math.IsNaN(got) || math.IsInf(got, 0) || math.Abs(got-want) > 1e-9 {
+	if got := cpuUsage(t.Context(), ps); math.IsNaN(got) || math.IsInf(got, 0) || math.Abs(got-want) > 1e-9 {
 		t.Errorf("heartbeat cpu_util = %v, want %v", got, want)
 	}
 	if ps.calls != 2 {

@@ -1,0 +1,102 @@
+# 重载主配置
+
+## 触发方式
+
+| 方式 | 适用场景 | 操作 | 日志中的 `source` |
+| --- | --- | --- | --- |
+| `SIGHUP` | Linux 及其他类 Unix 系统 | `systemctl reload categraf`，直接启动的进程执行 `kill -HUP <PID>` | `SIGHUP` |
+| 服务控制 | Windows 服务 | 在管理员命令行执行 `sc control categraf paramchange` | `paramchange` |
+| 文件监听 | 已开启 `global.watch_configs` | 保存配置文件 | `file_watch` |
+
+三种方式执行同一套重载流程，进程号保持不变。每次触发都会重新读取磁盘文件，显式触发前请写完所有配置文件。
+
+### Windows 服务
+
+安装时用 `-win-service-name` 指定过服务名的，将命令中的 `categraf` 换成实际服务名。`paramchange` 需要服务的“暂停和继续”权限，系统默认只授予管理员和 SYSTEM，普通用户执行会返回错误 5（拒绝访问）。在交互式控制台中运行时没有服务控制，可开启文件监听或以服务方式运行。
+
+### 文件监听
+
+在 `[global]` 中设置 `watch_configs = true` 并显式重载一次（或重启）后，agent 监听 `--configs` 目录顶层和各 `input.*` 目录中的 `.toml`、`.json`、`.yaml`、`.yml` 文件。新增、修改、删除或重命名这些文件，新增或删除 `input.*` 目录，都会触发重载。最后一次变更后静默 2 秒触发一次；持续写入时，最迟在第一次变更后 10 秒触发。
+
+以 `.` 开头的隐藏文件不触发，例如编辑器交换文件和先写入再改名的临时文件，改名后的正式文件会触发。Kubernetes 更新 ConfigMap 时替换的 `..data` 链接会触发。`input.*` 的子目录和其他目录不在监听范围内。
+
+文件监听触发的重载会拒绝写到一半的文件：主配置解析失败或 `config.toml` 为空，或者正在运行的本地插件的新配置无法解析时，这次重载失败，原配置和原有采集继续运行，写完后的变更会再触发一次重载。显式触发时插件仍按原有规则处理。建议下发工具先写临时文件再改名。
+
+开关只在启动和显式触发（`SIGHUP`、`paramchange`）时切换，文件监听触发的重载不会开启或关闭监听，以免写到一半的文件关掉监听。开启和关闭时，日志各输出一行 `config file watch enabled` 或 `config file watch disabled`。监听无法启动时（例如 inotify 实例数达到上限），日志输出 `config file watch unavailable`，其他触发方式不受影响，下一次重载会重试。
+
+开关默认关闭，存量主机升级后行为不变。开启后，能写配置目录的用户无需发送信号的权限，保存文件即可修改上报地址和凭据、启用 ibex 远程执行或 exec 类插件。开启前请确认配置目录只允许 categraf 运行用户和管理员写入。
+
+## 重载规则
+
+修改主配置后，执行 `systemctl reload categraf`。直接启动的进程可执行 `kill -HUP <PID>`。两种方式都发送 `SIGHUP`，进程号保持不变。每次触发会重新读取磁盘文件。发送信号前请写完所有配置文件。
+
+启动和重载都使用 `--configs` 指向的目录。加载器沿用原有的默认值、环境变量和多文件加载顺序。目录顶层的 TOML 文件会拼接解码，重复定义同一张表会报错。命令行指定的 `--interval`、`--debug`、`--debug-level`、`--test`、`--inputs` 继续生效。
+
+agent 串行处理重载。主配置读取或校验失败时，原有采集和上报继续运行，本地插件保持原状。校验通过后，agent 整体切换配置快照。每次采集和推送请求沿用各自开始时读取的快照。已经进入队列的指标保留原标签和时间戳。
+
+切换到 `http` 配置源时，agent 先用新主机名和标签请求远端配置。等待响应期间，采集、推送和心跳沿用原配置。首次请求超时、返回非 2xx 状态码或响应解析失败时，重载失败，原采集任务继续运行。请求成功后，agent 直接使用这次返回的配置。
+
+启用 `local` 时，即使主配置没变，agent 也会重新扫描本地 `input.*` 目录，按启动参数筛选并重新加载插件。单个插件的解析或初始化失败仍按原有规则处理，需查看该插件的日志。没有变更的 HTTP 推送服务、心跳、上报客户端和 ibex 继续运行。
+
+如果模块应用失败，agent 会恢复上一份有效配置。恢复也失败时，进程继续运行，日志显示“当前配置未完全生效”。请修正配置并再次重载，确认降级指标恢复为 `0`。
+
+### 查看结果
+
+在进程日志中查找 `config reload source=SIGHUP`。`result` 表示成功或失败，`reason` 说明原因，`changed` 列出变更项，`deferred` 列出当前版本暂未应用的配置项。审计日志只记录配置项名称。即使开启 `print_configs`，重载也不会重新打印完整配置。
+
+启用 `input.self_metrics` 后，可查看以下进程级指标。
+
+| 指标 | 含义 |
+| --- | --- |
+| `categraf_config_reload_success_total` | 成功次数 |
+| `categraf_config_reload_failure_total` | 失败次数，包含应用失败后成功恢复的情况 |
+| `categraf_config_reload_last_success_timestamp_seconds` | 最近一次成功的 Unix 时间戳，单位为秒，首次成功前为 `0` |
+| `categraf_config_reload_degraded` | 恢复失败时为 `1`，下一次重载成功后清零 |
+
+## 配置项生效类别
+
+| 类别 | 配置项 | 影响 |
+| --- | --- | --- |
+| 直接生效 | `global.labels`、`global.hostname`、`global.omit_hostname` | 标签键区分大小写。主机名变更影响后续采集和心跳。省略主机名只影响采集指标上的默认主机标签 |
+| 直接生效 | `global.interval`、`global.precision`、`global.concurrency` | 影响默认采集间隔、时间戳精度和实例并发数。插件单独指定的间隔优先 |
+| 重建模块后生效 | `global.providers` | 按新的配置来源集合重建采集模块。切换到 `http` 前，须已配置可用的 `http_provider` |
+| 直接生效 | `writer_opt.batch`、`writer_opt.chan_size`、磁盘队列容量和刷新间隔 | 已接收的数据保留，后续入队和分批使用新值 |
+| 按变化切换 | `writers`、`heartbeat`、`logs` | 见下文“上报链路” |
+| 仅重启生效 | `writer_opt.persist.enable`、`writer_opt.persist.data_dir` | 运行中保留启动值，记录“需重启生效”警告。其他有效变更继续应用 |
+
+省略 `providers` 时默认使用 `local`。为兼容旧配置，启动时已显式配置空列表的进程继续把空列表视为 `local`。其他进程将 `providers` 改为空列表会关闭指标采集。如果没有任何可运行的 agent 模块，重载失败。
+
+当前版本保留其余组件的运行配置。`http`、`log`、`ibex`、`prometheus`、`http_provider` 和全局地址族设置的变更会列入 `deferred`，暂不参与热切换。请同时检查 `result` 和 `deferred`。
+
+## 上报链路
+
+新增 writer 后，新指标同时发往原有和新增的目的地。只改超时或连接参数时，保留原队列，后续请求使用新参数。重载不会重新分配已经发出的请求。地址为空、容量格式错误、队列目录冲突或客户端初始化失败时，整次重载失败，原配置继续工作。
+
+### 未开启磁盘队列
+
+每个目的地独立排队。相同 URL 仍以最后一个 writer 为准。`writer_opt.batch` 决定每批序列数，`chan_size` 限制每个队列的长度。缩容时不裁剪积压。剩余空间不足时，新批次仍按队列已满处理。多个目的地同时积压时，内存占用可能增加。
+
+移除 writer 后立即停止向它入队。旧队列继续发送，同一次重载中移除的所有 writer 共用 5 秒 等待上限。到期取消未完成的请求并丢弃剩余数据。修改地址、鉴权信息、请求头或 TLS 客户端身份时，旧目的地按移除处理，避免把积压发给其他租户。
+
+查看每个移除记录的 `dropped_series`。启用 `input.self_metrics` 后，`categraf_writer_removed_dropped_series_total` 累计这些数量，单位为时间序列。计数包含排空期间发送失败的序列和超时后仍未确认的序列。若接收端已写入但响应丢失，发送端仍会计为未确认。
+
+### 已开启磁盘队列
+
+移除 writer 后，agent 把待发数据留在原目录，按无主队列报告。重新添加使用该目录的 writer 后，agent 继续发送积压。重载时未确认的请求可能重发。
+
+| 配置项 | 生效方式 | 对积压的影响 |
+| --- | --- | --- |
+| `writer_opt.persist.enable`、`writer_opt.persist.data_dir` | 仅重启 | 重载保留启动值，并提示“需重启生效” |
+| `writer_opt.persist.max_disk_usage_per_writer`、`writers.persist_max_disk_usage` | 重载 | 单个 writer 的上限优先。缩容后继续写入时，超限仍按原规则淘汰旧数据 |
+| `writer_opt.persist.max_inmemory_blocks`、`writer_opt.persist.flush_interval` | 重载 | 后续入队按新上限转存磁盘，未满批次按新间隔刷新 |
+| `writers.persist_queue_id` | 重载 | 指定目录名。更换标识后，原目录失去归属，直到有 writer 再次使用它 |
+
+省略 `persist_queue_id` 时，地址、基本认证信息、请求头和 TLS 客户端身份共同决定目录名。改变其中任一项可能切换目录。固定 `persist_queue_id` 时，新目的地会接收原目录的积压。轮换凭据前请确认新旧目的地属于同一租户。
+
+### 心跳和日志采集
+
+修改 `heartbeat` 的地址、间隔、凭据、代理或 TLS 设置后，agent 停止原心跳，下一次使用新配置。`enable = false` 停止心跳，改回 `true` 后恢复。writer 和心跳地址变更会分别记录 `high impact` 日志，只显示字段名。
+
+修改 `[logs]` 后，agent 先停止旧采集并刷新已确认的读取位置，再按新配置启动。未变化的文件从上次确认的位置继续读取，切换 `run_path` 也会继承位置。如果还没有确认记录，agent 会从旧采集器打开文件时的位置续读，避免跳过切换期间写入的首行。新文件按 `start_position` 读取。
+
+如果 TCP 或 UDP 端口绑定失败，或所有日志发送管道都启动失败，重载会报错。agent 会尝试恢复旧监听，并按上述位置恢复文件采集。只修改其他配置段时，日志采集继续运行。

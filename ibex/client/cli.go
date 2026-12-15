@@ -62,9 +62,10 @@ func connect() *rpcClient {
 	// auto close other slow server
 	acm := make(map[string]*rpc.Client)
 
-	l := len(config.Config.Ibex.Servers)
+	servers := config.Config.Load().Ibex.Servers
+	l := len(servers)
 	for i := 0; i < l; i++ {
-		addr := config.Config.Ibex.Servers[i]
+		addr := servers[i]
 		begin := time.Now()
 		conn, err := config.MustModuleFamily(config.ModuleAgentIbex).Dialer(&net.Dialer{Timeout: time.Second * 5}).Dial("tcp", addr)
 		if err != nil {

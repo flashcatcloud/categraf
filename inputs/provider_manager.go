@@ -1,6 +1,7 @@
 package inputs
 
 import (
+	"fmt"
 	"log"
 	"strings"
 
@@ -44,7 +45,7 @@ type Provider interface {
 	StopReloader()
 
 	// LoadConfig 加载配置的方法，如果配置改变，返回true；提供给 StartReloader 以及 HUP信号的Reload使用
-	LoadConfig() (bool, error)
+	LoadConfig(snapshot *config.ConfigType) (bool, error)
 
 	// GetInputs 获取当前Provider提供了哪些插件
 	GetInputs() ([]string, error)
@@ -58,11 +59,6 @@ type Provider interface {
 
 func NewProvider(c *config.ConfigType, op InputOperation) ([]Provider, error) {
 	log.Println("I! use input provider:", c.Global.Providers)
-	// 不添加provider配置 则默认使用local
-	// 兼容老版本
-	if len(c.Global.Providers) == 0 {
-		c.Global.Providers = append(c.Global.Providers, "local")
-	}
 	providers := make([]Provider, 0, len(c.Global.Providers))
 	record := make(map[string]struct{})
 	for _, p := range c.Global.Providers {
@@ -87,7 +83,7 @@ func NewProvider(c *config.ConfigType, op InputOperation) ([]Provider, error) {
 			}
 			providers = append(providers, provider)
 		default:
-			panic("unsupported input provider: " + name)
+			return nil, fmt.Errorf("unsupported input provider")
 		}
 	}
 

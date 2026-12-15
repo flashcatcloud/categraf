@@ -3,6 +3,7 @@ package agent
 import (
 	"errors"
 	"log"
+	"maps"
 	"sort"
 	"strings"
 	"sync"
@@ -160,17 +161,32 @@ func (r *Readers) GetInput(name string) (map[string]*InputReader, bool) {
 	r.lock.RLock()
 	defer r.lock.RUnlock()
 	m, has := r.record[name]
-	return m, has
+	return maps.Clone(m), has
 }
 
 func (r *Readers) Iter() map[string]map[string]*InputReader {
 	r.lock.RLock()
 	defer r.lock.RUnlock()
-	return r.record
+	snapshot := make(map[string]map[string]*InputReader, len(r.record))
+	for name, readers := range r.record {
+		snapshot[name] = maps.Clone(readers)
+	}
+	return snapshot
 }
 
 func NewMetricsAgent() AgentModule {
-	c := config.Config
+	ma, err := newMetricsAgent(config.Config.Load())
+	if err != nil {
+		log.Println("E! failed to initialize input providers")
+		return nil
+	}
+	return ma
+}
+
+func newMetricsAgent(c *config.ConfigType) (*MetricsAgent, error) {
+	if len(c.Global.Providers) == 0 {
+		return nil, errors.New("no input providers")
+	}
 	agent := &MetricsAgent{
 		InputFilters: parseFilter(c.InputFilters),
 		InputReaders: NewReaders(),
@@ -178,11 +194,10 @@ func NewMetricsAgent() AgentModule {
 
 	provider, err := inputs.NewProvider(c, agent)
 	if err != nil {
-		log.Println("E! init metrics agent error: ", err)
-		return nil
+		return nil, err
 	}
 	agent.InputProviders = provider
-	return agent
+	return agent, nil
 }
 
 func (ma *MetricsAgent) FilterPass(inputKey string) bool {
@@ -195,45 +210,54 @@ func (ma *MetricsAgent) FilterPass(inputKey string) bool {
 	return true
 }
 
-func (ma *MetricsAgent) Start() error {
-	for idx := range ma.InputProviders {
-		err := ma.start(idx)
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+type inputConfig struct {
+	name  string
+	files []cfg.ConfigWithFormat
 }
 
-func (ma *MetricsAgent) start(idx int) error {
-	if _, err := ma.InputProviders[idx].LoadConfig(); err != nil {
-		log.Println("E! input provider load config get err: ", err)
+// Collect the initial inputs without registering readers or starting pollers.
+// Only process startup tolerates an unavailable provider and retries by polling.
+func (ma *MetricsAgent) readProvider(p inputs.Provider, snapshot *config.ConfigType, startup bool) ([]inputConfig, error) {
+	if _, err := p.LoadConfig(snapshot); err != nil {
+		if !startup {
+			return nil, err
+		}
+		log.Println("E! failed to load input provider configuration")
 	}
-	ma.InputProviders[idx].StartReloader()
-
-	names, err := ma.InputProviders[idx].GetInputs()
+	names, err := p.GetInputs()
 	if err != nil {
-		return err
+		return nil, err
 	}
-
-	if len(names) == 0 {
-		log.Println("I! no inputs")
-		return nil
-	}
-
+	var configs []inputConfig
 	for _, name := range names {
 		_, inputKey := inputs.ParseInputName(name)
 		if !ma.FilterPass(inputKey) {
 			continue
 		}
-
-		configs, err := ma.InputProviders[idx].GetInputConfig(name)
+		files, err := p.GetInputConfig(name)
 		if err != nil {
-			log.Println("E! failed to get configuration of plugin:", name, "error:", err)
+			if !startup {
+				return nil, err
+			}
+			log.Println("E! failed to get configuration of plugin:", name)
 			continue
 		}
+		configs = append(configs, inputConfig{inputs.FormatInputName(p.Name(), name), files})
+	}
+	return configs, nil
+}
 
-		ma.RegisterInput(inputs.FormatInputName(ma.InputProviders[idx].Name(), name), configs)
+func (ma *MetricsAgent) Start() error {
+	snapshot := config.Config.Load()
+	for _, p := range ma.InputProviders {
+		configs, err := ma.readProvider(p, snapshot, true)
+		if err != nil {
+			return err
+		}
+		for _, c := range configs {
+			ma.RegisterInput(c.name, c.files)
+		}
+		p.StartReloader()
 	}
 	return nil
 }
@@ -242,8 +266,7 @@ func (ma *MetricsAgent) Stop() error {
 	for idx := range ma.InputProviders {
 		ma.InputProviders[idx].StopReloader()
 	}
-	for name := range ma.InputReaders.Iter() {
-		inputs, _ := ma.InputReaders.GetInput(name)
+	for name, inputs := range ma.InputReaders.Iter() {
 		for sum, r := range inputs {
 			r.Stop()
 			ma.InputReaders.Del(name, sum)
@@ -251,6 +274,101 @@ func (ma *MetricsAgent) Stop() error {
 		}
 	}
 	return nil
+}
+
+// A provider switch prepares every source. Otherwise only rescan local
+// files and leave HTTP polling and its version cache untouched.
+func (ma *MetricsAgent) prepareInputs(next *config.ConfigType, replacing bool) ([]inputConfig, error) {
+	var configs []inputConfig
+	for _, p := range ma.InputProviders {
+		if !replacing && p.Name() != "local" {
+			continue
+		}
+		group, err := ma.readProvider(p, next, false)
+		if err != nil {
+			return nil, err
+		}
+		configs = append(configs, group...)
+	}
+	return configs, nil
+}
+
+// undecodable lists the running local inputs whose prepared files fail to
+// decode, which applying them would stop. Inputs that are not running keep
+// the usual rule: the failure is logged and the input stays off.
+func (ma *MetricsAgent) undecodable(running *MetricsAgent, configs []inputConfig) []string {
+	if ma == nil || running == nil {
+		return nil
+	}
+	var local inputs.Provider
+	for _, p := range ma.InputProviders {
+		if p.Name() == "local" {
+			local = p
+		}
+	}
+	if local == nil {
+		return nil
+	}
+	var bad []string
+	for _, c := range configs {
+		typ, key := inputs.ParseInputName(c.name)
+		if typ != "local" {
+			continue
+		}
+		creator, ok := inputs.InputCreators[key]
+		if _, active := running.InputReaders.GetInput(c.name); !ok || !active {
+			continue
+		}
+		if _, err := local.LoadInputConfig(c.files, creator()); err != nil {
+			bad = append(bad, c.name)
+		}
+	}
+	return bad
+}
+
+func (ma *MetricsAgent) applyInputs(configs []inputConfig, replacing, intervalChanged bool) {
+	if !replacing {
+		for name := range ma.InputReaders.Iter() {
+			if provider, _ := inputs.ParseInputName(name); provider == "local" {
+				ma.DeregisterInput(name, "")
+			}
+		}
+	}
+	for _, c := range configs {
+		ma.RegisterInput(c.name, c.files)
+	}
+	if replacing {
+		for _, p := range ma.InputProviders {
+			p.StartReloader()
+		}
+		return
+	}
+	if intervalChanged {
+		for name, group := range ma.InputReaders.Iter() {
+			if provider, _ := inputs.ParseInputName(name); provider == "local" {
+				continue
+			}
+			for _, reader := range group {
+				select {
+				case reader.intervalChanged <- struct{}{}:
+				default:
+				}
+			}
+		}
+	}
+}
+
+func (ma *MetricsAgent) drained() bool {
+	ma.stoppedMu.Lock()
+	defer ma.stoppedMu.Unlock()
+	for r := range ma.stopped {
+		select {
+		case <-r.done:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // trackStopped records a reader that was told to stop until it has exited.
@@ -331,7 +449,7 @@ func (ma *MetricsAgent) RegisterInput(name string, configs []cfg.ConfigWithForma
 	}
 	newInputs, err := ma.InputProviders[idx].LoadInputConfig(configs, creator())
 	if err != nil {
-		log.Println("E! failed to load configuration of plugin:", name, "error:", err)
+		log.Println("E! failed to load configuration of plugin:", name)
 		return
 	}
 
@@ -358,7 +476,7 @@ func (ma *MetricsAgent) inputGo(name string, sum string, input inputs.Input) {
 		if !errors.Is(err, types.ErrInstancesEmpty) {
 			log.Println("E! failed to init input:", name, "error:", err)
 		} else {
-			if config.Config.DebugMode {
+			if config.Config.Load().DebugMode {
 				_, inputKey := inputs.ParseInputName(name)
 				log.Println("W! no instances for input: ", inputKey)
 			}
@@ -386,7 +504,7 @@ func (ma *MetricsAgent) inputGo(name string, sum string, input inputs.Input) {
 		}
 
 		if empty {
-			if config.Config.DebugMode {
+			if config.Config.Load().DebugMode {
 				_, inputKey := inputs.ParseInputName(name)
 				log.Printf("W! no instances for input:%s", inputKey)
 			}

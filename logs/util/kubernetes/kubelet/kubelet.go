@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/logs/errors"
 	"flashcat.cloud/categraf/logs/util"
 	"flashcat.cloud/categraf/logs/util/containers"
@@ -35,6 +36,7 @@ const (
 )
 
 var (
+	globalKubeConfig    config.KubeConfig
 	globalKubeUtil      *KubeUtil
 	globalKubeUtilMutex sync.Mutex
 )
@@ -115,6 +117,12 @@ func ResetCache() {
 func GetKubeUtilWithRetrier() (KubeUtilInterface, *retry.Retrier) {
 	globalKubeUtilMutex.Lock()
 	defer globalKubeUtilMutex.Unlock()
+	// A new logs agent must not inherit the old API endpoint or TLS settings.
+	if c := config.Config.Load(); c != nil && globalKubeConfig != c.Logs.KubeConfig {
+		globalKubeConfig = c.Logs.KubeConfig
+		globalKubeUtil = nil
+		ResetCache()
+	}
 	if globalKubeUtil == nil {
 		globalKubeUtil = NewKubeUtil()
 		globalKubeUtil.initRetry.SetupRetrier(&retry.Config{ //nolint:errcheck

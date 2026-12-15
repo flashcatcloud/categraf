@@ -164,14 +164,14 @@ func (d *Destination) unconditionalSend(payload []byte) (err error) {
 	}
 
 	defer resp.Body.Close()
-	response, err := io.ReadAll(resp.Body)
+	_, err = io.Copy(io.Discard, resp.Body)
 	if err != nil {
 		// the read failed because the server closed or terminated the connection
 		// *after* serving the request.
 		return err
 	}
 	if resp.StatusCode >= 400 {
-		log.Printf("W! failed to post http payload. code=%d host=%s response=%s\n", resp.StatusCode, d.host, string(response))
+		log.Printf("W! failed to post http payload. code=%d host=%s\n", resp.StatusCode, d.host)
 	}
 	if resp.StatusCode == 429 || resp.StatusCode >= 500 {
 		// the server could not serve the request, most likely because of an

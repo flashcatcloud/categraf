@@ -2,6 +2,7 @@ package inputs
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -31,9 +32,10 @@ type (
 		ReloadInterval int
 
 		tls.ClientConfig
-		client *http.Client
-		stopCh chan struct{}
-		op     InputOperation
+		client   *http.Client
+		stopCh   chan struct{}
+		reloader sync.WaitGroup
+		op       InputOperation
 
 		configMap map[string]map[string]*cfg.ConfigWithFormat
 		version   string
@@ -176,11 +178,10 @@ func (hrp *HTTPProvider) check() error {
 	return nil
 }
 
-func (hrp *HTTPProvider) doReq() (*httpProviderResponse, error) {
+func (hrp *HTTPProvider) doReq(snapshot *config.ConfigType) (*httpProviderResponse, error) {
 	req, err := http.NewRequest("GET", hrp.RemoteUrl, nil)
 	if err != nil {
-		log.Println("E! http provider: build reload config request error:", err)
-		return nil, err
+		return nil, errors.New("http provider: failed to build request")
 	}
 
 	for i := 0; i < len(hrp.Headers); i += 2 {
@@ -196,31 +197,31 @@ func (hrp *HTTPProvider) doReq() (*httpProviderResponse, error) {
 
 	// build query parameters
 	q := req.URL.Query()
-	for k, v := range config.GlobalLabels() {
+	for k, v := range snapshot.GlobalLabels() {
 		q.Add(k, v)
 	}
 	q.Add("timestamp", fmt.Sprint(time.Now().Unix()))
 	q.Add("version", hrp.version)
-	q.Add("agent_hostname", config.Config.GetHostname())
+	q.Add("agent_hostname", snapshot.GetHostname())
 	req.URL.RawQuery = q.Encode()
 
 	resp, err := hrp.client.Do(req)
 	if err != nil {
-		log.Println("E! http provider: request reload config error:", err)
-		return nil, err
+		return nil, errors.New("http provider: request failed")
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return nil, fmt.Errorf("http provider: unexpected HTTP status %d", resp.StatusCode)
+	}
 	respData, err := io.ReadAll(resp.Body)
 	if err != nil {
-		log.Println("E! http provider: request reload config error:", err)
-		return nil, err
+		return nil, errors.New("http provider: failed to read response")
 	}
 
 	confResp := &httpProviderResponse{}
 	err = json.Unmarshal(respData, confResp)
 	if err != nil {
-		log.Println("E! http provider: unmarshal result error:", err)
-		return nil, err
+		return nil, errors.New("http provider: invalid JSON response")
 	}
 
 	// set checksum for each config
@@ -231,6 +232,9 @@ func (hrp *HTTPProvider) doReq() (*httpProviderResponse, error) {
 			newCfg[lk] = make(map[string]*cfg.ConfigWithFormat)
 		}
 		for kk, vv := range confResp.Configs[k] {
+			if vv == nil {
+				return nil, errors.New("http provider: null input configuration")
+			}
 			vv.SetCheckSum(kk)
 			newCfg[lk][kk] = vv
 		}
@@ -240,12 +244,12 @@ func (hrp *HTTPProvider) doReq() (*httpProviderResponse, error) {
 	return confResp, nil
 }
 
-func (hrp *HTTPProvider) LoadConfig() (bool, error) {
-	log.Println("I! http provider: start reload config from remote:", hrp.RemoteUrl)
+func (hrp *HTTPProvider) LoadConfig(snapshot *config.ConfigType) (bool, error) {
+	log.Println("I! http provider: fetching remote configuration")
 
-	confResp, err := hrp.doReq()
+	confResp, err := hrp.doReq(snapshot)
 	if err != nil {
-		log.Printf("W! http provider: request remote err: [%+v]", err)
+		log.Println("W!", err)
 		return false, err
 	}
 
@@ -295,17 +299,19 @@ func (hrp *HTTPProvider) preStop(inputKey string) error {
 }
 
 func (hrp *HTTPProvider) StartReloader() {
+	hrp.reloader.Add(1)
 	go func() {
+		defer hrp.reloader.Done()
 		for {
 			select {
 			case <-time.After(time.Duration(hrp.ReloadInterval) * time.Second):
-				changed, err := hrp.LoadConfig()
+				changed, err := hrp.LoadConfig(config.Config.Load())
 				if err != nil {
 					continue
 				}
 				if changed {
 					if hrp.add.len() > 0 {
-						log.Println("I! http provider: new or updated inputs:", hrp.add)
+						log.Println("I! http provider: new or updated input count:", hrp.add.len())
 						for inputKey, cm := range hrp.add.snapshot() {
 							hrp.preStop(inputKey)
 							for _, conf := range cm {
@@ -315,7 +321,7 @@ func (hrp *HTTPProvider) StartReloader() {
 					}
 
 					if hrp.del.len() > 0 {
-						log.Println("I! http provider: deleted inputs:", hrp.del)
+						log.Println("I! http provider: deleted input count:", hrp.del.len())
 						for inputKey, cm := range hrp.del.snapshot() {
 							if hrp.serviceInput(inputKey) {
 								continue
@@ -336,6 +342,8 @@ func (hrp *HTTPProvider) StartReloader() {
 
 func (hrp *HTTPProvider) StopReloader() {
 	hrp.stopCh <- struct{}{}
+	hrp.reloader.Wait()
+	hrp.client.CloseIdleConnections()
 }
 
 func (hrp *HTTPProvider) GetInputs() ([]string, error) {
@@ -371,7 +379,7 @@ func (hrp *HTTPProvider) caculateDiff(newConfigs map[string]map[string]*cfg.Conf
 	cache := newInnerCache()
 	for inputKey, configs := range newConfigs {
 		for _, inputConfig := range configs {
-			if config.Config.DebugMode {
+			if config.Config.Load().DebugMode {
 				log.Println("D!: inputKey:", inputKey, "config sum:", inputConfig.CheckSum())
 			}
 			cache.put(inputKey, *inputConfig)
@@ -386,20 +394,20 @@ func (hrp *HTTPProvider) caculateDiff(newConfigs map[string]map[string]*cfg.Conf
 			oldConfig := set.NewWithLoad[string, cfg.ConfigWithFormat](oldConfigMap)
 			add, _, del := newConfig.Diff(oldConfig)
 			for sum := range add {
-				if config.Config.DebugMode {
+				if config.Config.Load().DebugMode {
 					log.Println("D!: add config:", inputKey, "config sum:", sum)
 				}
 				hrp.add.put(inputKey, configMap[sum])
 			}
 			for sum := range del {
-				if config.Config.DebugMode {
+				if config.Config.Load().DebugMode {
 					log.Println("D!: delete config:", inputKey, "config sum:", sum)
 				}
 				hrp.del.put(inputKey, oldConfigMap[sum])
 			}
 		} else {
 			for _, inputConfig := range configMap {
-				if config.Config.DebugMode {
+				if config.Config.Load().DebugMode {
 					log.Println("D!: add config:", inputKey, "config sum:", inputConfig.CheckSum())
 				}
 				hrp.add.put(inputKey, inputConfig)
@@ -410,7 +418,7 @@ func (hrp *HTTPProvider) caculateDiff(newConfigs map[string]map[string]*cfg.Conf
 	for inputKey, configMap := range hrp.cache.snapshot() {
 		if _, has := cache.get(inputKey); !has {
 			for _, inputConfig := range configMap {
-				if config.Config.DebugMode {
+				if config.Config.Load().DebugMode {
 					log.Println("D!: delete config:", inputKey, "config sum:", inputConfig.CheckSum())
 				}
 				hrp.del.put(inputKey, inputConfig)
@@ -431,10 +439,7 @@ func (hrp *HTTPProvider) LoadInputConfig(configs []cfg.ConfigWithFormat, input I
 		nInput := input.Clone()
 		err := cfg.LoadSingleConfig(c, nInput)
 		if err != nil {
-			log.Println("E! load http config error:", err)
-			if config.Config.DebugMode {
-				log.Printf("D! config:%+v load error:%s", c, err)
-			}
+			log.Println("E! failed to decode HTTP input configuration")
 			continue
 		}
 		inputs[c.CheckSum()] = nInput

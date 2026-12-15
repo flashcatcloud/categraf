@@ -35,7 +35,7 @@ func heartbeatCron(ctx context.Context, ib *config.IbexConfig) {
 }
 
 func heartbeat(ctx context.Context) {
-	ident := config.Config.GetHostname()
+	ident := config.Config.Load().GetHostname()
 	req := types.ReportRequest{
 		Ident:       ident,
 		ReportTasks: Locals.ReportTasks(),
@@ -100,7 +100,7 @@ func Start() {
 	Locals.StartAccepting()
 	go func() {
 		defer close(done)
-		heartbeatCron(ctx, config.Config.Ibex)
+		heartbeatCron(ctx, config.Config.Load().Ibex)
 	}()
 }
 

@@ -8,15 +8,15 @@ import (
 )
 
 func TestOutboundIPDNSAddressFamily(t *testing.T) {
-	original := Config
-	t.Cleanup(func() { Config = original })
+	original := Config.Load()
+	t.Cleanup(func() { Config.Store(original) })
 	for _, value := range []string{"", "false", "TRUE", "true"} {
 		t.Run("env="+value, func(t *testing.T) {
 			// InitConfig in other tests freezes the environment; capture it afresh.
 			resetNetworkFamily(t)
 			t.Setenv("PREFER_IPV4_STACK", value)
 			counts := nettest.ObserveDNS(t, "probe.invalid.", net.IPv4(127, 0, 0, 1), nil)
-			Config = &ConfigType{Writers: []WriterOption{{Url: "http://probe.invalid.:18080/write"}}}
+			Config.Store(&ConfigType{Writers: []WriterOption{{Url: "http://probe.invalid.:18080/write"}}})
 			// Exercise startup and repeated refreshes, independently of HTTP pools.
 			for i := 0; i < 5; i++ {
 				ip, err := GetOutboundIP()

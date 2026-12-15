@@ -14,7 +14,7 @@ import (
 )
 
 func runAgent(ag *agent.Agent) {
-	initLog(config.Config.Log.FileName)
+	initLog(config.Config.Load().Log.FileName)
 	if os.Getpid() == 1 {
 		log.Println("W! categraf is running as PID 1; use the official image with tini, docker run --init, or an equivalent init process to reap orphaned children")
 	}
