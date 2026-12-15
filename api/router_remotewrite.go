@@ -24,8 +24,8 @@ func remoteWrite(c *gin.Context) {
 		return
 	}
 
-	ignoreHostname := snapshot.HTTP.IgnoreHostname || QueryBoolWithValues("ignore_hostname")(c)
-	ignoreGlobalLabels := snapshot.HTTP.IgnoreGlobalLabels || QueryBoolWithValues("ignore_global_labels")(c)
+	ignoreHostname := settings(c).IgnoreHostname || QueryBoolWithValues("ignore_hostname")(c)
+	ignoreGlobalLabels := settings(c).IgnoreGlobalLabels || QueryBoolWithValues("ignore_global_labels")(c)
 	for i := 0; i < count; i++ {
 		// 去除重复的数据
 		if duplicateLabelKey(req.Timeseries[i]) {

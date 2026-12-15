@@ -357,6 +357,11 @@ func (c *ConfigType) validate() error {
 	if h := c.HTTP; h != nil && h.Enable && (h.Address == "" || (h.CertFile == "") != (h.KeyFile == "")) {
 		return fmt.Errorf("invalid http.address or certificate pair")
 	}
+	if p := c.Prometheus; p != nil && p.Enable && p.RetentionSize != "" {
+		if _, err := units.ParseBase2Bytes(p.RetentionSize); err != nil {
+			return fmt.Errorf("invalid prometheus.retention_size")
+		}
+	}
 	return nil
 }
 
@@ -376,6 +381,9 @@ func (c *ConfigType) GetHostname() string {
 	return ret
 }
 func (c *ConfigType) GetHostIP() string {
+	if ip, ok := c.candidateHostIP(); ok {
+		return ip
+	}
 	ret := HostInfo.GetIP()
 	if ret == "" {
 		return c.GetHostname()
@@ -468,12 +476,11 @@ func pickLocalIP(policy netx.FamilyPolicy, addrs func(func(net.Addr) bool)) (net
 
 // outboundProbeAddr returns the first usable writer address, or a public
 // resolver address of the policy's family when no writer is configured.
-func outboundProbeAddr(policy netx.FamilyPolicy) string {
+func outboundProbeAddr(writers []WriterOption, policy netx.FamilyPolicy) string {
 	addr := defaultProbeAddr
 	if policy.Family() == netx.FamilyIPv6 {
 		addr = defaultProbeAddrIPv6
 	}
-	writers := Config.Load().Writers
 	if len(writers) == 0 {
 		log.Printf("E! writers is not configured, use %s as default probe address", addr)
 	}
@@ -507,8 +514,11 @@ func outboundProbeAddr(policy netx.FamilyPolicy) string {
 // to a local interface address of the same family without retrying over the
 // other family or a dual-stack lookup.
 func GetOutboundIP() (net.IP, error) {
-	policy := MustModuleFamily(ModuleAgentWriter)
-	addr := outboundProbeAddr(policy)
+	return outboundIP(Config.Load().Writers, MustModuleFamily(ModuleAgentWriter))
+}
+
+func outboundIP(writers []WriterOption, policy netx.FamilyPolicy) (net.IP, error) {
+	addr := outboundProbeAddr(writers, policy)
 
 	conn, err := policy.Dialer(&net.Dialer{}).Dial("udp", addr)
 	if err != nil {

@@ -69,6 +69,17 @@ func LookupFamilyCapability(inputKey string) FamilyCapability {
 // It performs only static checks: values, inheritance and capability. No DNS
 // lookup or dial happens here. A non-nil error means the input must not start.
 func PrepareInputFamily(name string, input Input) error {
+	return prepareInputFamily(name, input, config.CurrentNetworkFamily(), true)
+}
+
+// CheckInputFamily runs the checks of PrepareInputFamily against candidate
+// address-family settings without logging, for a reload to reject settings
+// that would stop a plugin.
+func CheckInputFamily(name string, input Input, n config.NetworkFamily) error {
+	return prepareInputFamily(name, input, n, false)
+}
+
+func prepareInputFamily(name string, input Input, n config.NetworkFamily, verbose bool) error {
 	_, inputKey := ParseInputName(name)
 	capability := LookupFamilyCapability(inputKey)
 	var pluginValue *string
@@ -77,7 +88,7 @@ func PrepareInputFamily(name string, input Input) error {
 		pluginValue = plugin.FamilyValue()
 	}
 	pluginScope := netx.FamilyScope{Source: netx.SourcePlugin, Value: pluginValue}
-	pluginPolicy, err := config.ResolveFamily(pluginScope)
+	pluginPolicy, err := n.Resolve(pluginScope)
 	if err != nil {
 		return fmt.Errorf("ip_family: %w", err)
 	}
@@ -88,7 +99,7 @@ func PrepareInputFamily(name string, input Input) error {
 	var rejected, warned []string
 	localReject := false
 	check := func(scope string, p netx.FamilyPolicy) {
-		switch familyAction(capability, p) {
+		switch familyAction(capability, p, n.Strict()) {
 		case netx.UnsupportedReject:
 			rejected = append(rejected, scope+"="+p.String())
 			localReject = localReject || p.Source().Local()
@@ -97,7 +108,7 @@ func PrepareInputFamily(name string, input Input) error {
 		}
 	}
 	check("plugin", pluginPolicy)
-	if pluginPolicy.Effective() {
+	if verbose && pluginPolicy.Effective() {
 		log.Printf("I! input: %s ip_family %s", name, pluginPolicy)
 	}
 
@@ -106,14 +117,14 @@ func PrepareInputFamily(name string, input Input) error {
 		if !ok {
 			continue
 		}
-		p, err := config.ResolveFamily(netx.FamilyScope{Source: netx.SourceInstance, Value: fc.FamilyValue()}, pluginScope)
+		p, err := n.Resolve(netx.FamilyScope{Source: netx.SourceInstance, Value: fc.FamilyValue()}, pluginScope)
 		if err != nil {
 			return fmt.Errorf("instances[%d] ip_family: %w", i, err)
 		}
 		fc.SetFamilyPolicy(p)
 		if p.Source() == netx.SourceInstance {
 			check(fmt.Sprintf("instances[%d]", i), p)
-			if p.Effective() {
+			if verbose && p.Effective() {
 				log.Printf("I! input: %s instances[%d] ip_family %s", name, i, p)
 			}
 		}
@@ -127,7 +138,7 @@ func PrepareInputFamily(name string, input Input) error {
 		return fmt.Errorf("ip_family not supported by %s (mode: %s, missing: %s): %s; %s",
 			inputKey, capability.Mode, capability.Missing, strings.Join(rejected, ", "), hint)
 	}
-	if len(warned) != 0 {
+	if verbose && len(warned) != 0 {
 		log.Printf("W! input: %s does not support ip_family (mode: %s, missing: %s), keeping the original behavior: %s",
 			name, capability.Mode, capability.Missing, strings.Join(warned, ", "))
 	}
@@ -135,7 +146,7 @@ func PrepareInputFamily(name string, input Input) error {
 }
 
 // familyAction applies the rules in the strict section of docs/ip-family.md.
-func familyAction(c FamilyCapability, p netx.FamilyPolicy) netx.UnsupportedAction {
+func familyAction(c FamilyCapability, p netx.FamilyPolicy, strict bool) netx.UnsupportedAction {
 	switch c.Mode {
 	case FamilyLocal, FamilySupported:
 		return netx.UnsupportedAllow
@@ -146,7 +157,7 @@ func familyAction(c FamilyCapability, p netx.FamilyPolicy) netx.UnsupportedActio
 			return netx.UnsupportedAllow
 		}
 	}
-	return p.Unsupported(config.IPFamilyStrict())
+	return p.Unsupported(strict)
 }
 
 // checkRootFamily rejects a root-level ip_family when a plugin directory has

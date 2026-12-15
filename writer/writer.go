@@ -37,10 +37,7 @@ type Writer struct {
 // newWriter creates a new Writer from config.WriterOption
 func newWriter(opt config.WriterOption) (Writer, error) {
 	tr := &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
-		DialContext: config.MustModuleFamily(config.ModuleAgentWriter).DialContext(&net.Dialer{
-			Timeout: time.Duration(opt.DialTimeout) * time.Millisecond,
-		}),
+		Proxy:                 http.ProxyFromEnvironment,
 		ResponseHeaderTimeout: time.Duration(opt.Timeout) * time.Millisecond,
 		MaxIdleConnsPerHost:   opt.MaxIdleConnsPerHost,
 	}
@@ -57,8 +54,10 @@ func newWriter(opt config.WriterOption) (Writer, error) {
 		return Writer{}, err
 	}
 	cli, err := api.NewClient(api.Config{
-		Address:      opt.Url,
-		RoundTripper: tr,
+		Address: opt.Url,
+		RoundTripper: config.NewFamilyTransport(config.ModuleAgentWriter, tr, &net.Dialer{
+			Timeout: time.Duration(opt.DialTimeout) * time.Millisecond,
+		}),
 	})
 
 	if err != nil {

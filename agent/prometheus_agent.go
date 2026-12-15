@@ -22,7 +22,9 @@ func NewPrometheusAgent() AgentModule {
 }
 
 func (pa *PrometheusAgent) Start() error {
-	go prometheus.Start()
+	if err := prometheus.Start(); err != nil {
+		return err
+	}
 	log.Println("I! prometheus scraping started!")
 	return nil
 }

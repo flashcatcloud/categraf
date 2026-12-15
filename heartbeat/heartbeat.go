@@ -97,10 +97,7 @@ func newHTTPClient(h config.HeartbeatConfig) (*http.Client, error) {
 	timeout := time.Duration(h.Timeout) * time.Millisecond
 
 	trans := &http.Transport{
-		Proxy: proxy,
-		DialContext: config.MustModuleFamily(config.ModuleAgentHeartbeat).DialContext(&net.Dialer{
-			Timeout: time.Duration(h.DialTimeout) * time.Millisecond,
-		}),
+		Proxy:                 proxy,
 		ResponseHeaderTimeout: timeout,
 		MaxIdleConnsPerHost:   h.MaxIdleConnsPerHost,
 	}
@@ -116,8 +113,10 @@ func newHTTPClient(h config.HeartbeatConfig) (*http.Client, error) {
 	}
 
 	client := &http.Client{
-		Transport: trans,
-		Timeout:   timeout,
+		Transport: config.NewFamilyTransport(config.ModuleAgentHeartbeat, trans, &net.Dialer{
+			Timeout: time.Duration(h.DialTimeout) * time.Millisecond,
+		}),
+		Timeout: timeout,
 	}
 
 	return client, nil

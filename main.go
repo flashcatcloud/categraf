@@ -16,7 +16,6 @@ import (
 	"github.com/kardianos/service"
 	"github.com/toolkits/pkg/net/tcpx"
 	"github.com/toolkits/pkg/runner"
-	"gopkg.in/natefinch/lumberjack.v2"
 
 	"flashcat.cloud/categraf/agent"
 	agentInstall "flashcat.cloud/categraf/agent/install"
@@ -59,26 +58,6 @@ func init() {
 	}
 }
 
-func initLog(output string) {
-	switch {
-	case output == "stdout":
-		log.SetOutput(os.Stdout)
-	case output == "stderr":
-		log.SetOutput(os.Stderr)
-	case len(output) != 0:
-		log.SetOutput(&lumberjack.Logger{
-			Filename:   output,
-			MaxSize:    config.Config.Load().Log.MaxSize,
-			MaxAge:     config.Config.Load().Log.MaxAge,
-			MaxBackups: config.Config.Load().Log.MaxBackups,
-			LocalTime:  config.Config.Load().Log.LocalTime,
-			Compress:   config.Config.Load().Log.Compress,
-		})
-	default:
-		log.SetOutput(os.Stdout)
-	}
-}
-
 func main() {
 	flag.Parse()
 
@@ -104,7 +83,7 @@ func main() {
 
 	initWriters()
 
-	go api.Start()
+	api.Start()
 
 	tcpx.WaitHosts()
 	ag, err := agent.NewAgent()

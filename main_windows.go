@@ -17,6 +17,7 @@ import (
 
 	"flashcat.cloud/categraf/agent"
 	"flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/pkg/logoutput"
 	"flashcat.cloud/categraf/pkg/pprof"
 )
 
@@ -32,12 +33,8 @@ var (
 
 func runAgent(ag *agent.Agent) {
 	if !winsvc.IsAnInteractiveSession() {
-		if config.Config.Load().Log.FileName == "stdout" || config.Config.Load().Log.FileName == "stderr" ||
-			config.Config.Load().Log.FileName == "" {
-			initLog("categraf.log")
-		} else {
-			initLog(config.Config.Load().Log.FileName)
-		}
+		logoutput.SetFileFallback("categraf.log")
+		logoutput.Init(config.Config.Load().Log)
 
 		if err := svc.Run(*flagWinSvcName, &winService{ag: ag}); err != nil {
 			log.Fatalln("F! failed to run windows service:", err)

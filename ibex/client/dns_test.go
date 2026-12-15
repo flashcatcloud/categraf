@@ -3,6 +3,7 @@
 package client
 
 import (
+	"context"
 	"net"
 	"net/rpc"
 	"testing"
@@ -18,8 +19,6 @@ type pingRPCService struct{}
 func (*pingRPCService) Ping(_ string, reply *string) error { *reply = "pong"; return nil }
 
 func TestConnectDNSAddressFamily(t *testing.T) {
-	original := config.Config.Load()
-	t.Cleanup(func() { config.Config.Store(original) })
 	ipv4, ipv6, auto := "ipv4", "ipv6", "auto"
 	for _, tc := range []struct {
 		name, env string
@@ -61,8 +60,7 @@ func TestConnectDNSAddressFamily(t *testing.T) {
 			}()
 			t.Cleanup(func() { listener.Close(); <-done })
 			_, port, _ := net.SplitHostPort(listener.Addr().String())
-			config.Config.Store(&config.ConfigType{Ibex: &config.IbexConfig{Servers: []string{net.JoinHostPort("ibex.invalid.", port)}}})
-			client := connect()
+			client := connect(context.Background(), &Settings{Servers: []string{net.JoinHostPort("ibex.invalid.", port)}, Family: config.MustModuleFamily(config.ModuleAgentIbex)})
 			if client == nil {
 				t.Fatal("RPC connection failed")
 			}

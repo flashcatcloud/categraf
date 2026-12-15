@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -121,4 +122,48 @@ func (c *HostInfoCache) update() {
 			c.SetSN(sn)
 		}
 	}
+}
+
+// candidateIP holds the host IP probed for a configuration under
+// preparation, so expanding $ip in that snapshot, for example in
+// http.address, already sees it while the active snapshot keeps the cached IP.
+var candidateIP atomic.Pointer[hostIPCandidate]
+
+type hostIPCandidate struct {
+	c  *ConfigType
+	ip string
+}
+
+func (c *ConfigType) candidateHostIP() (string, bool) {
+	if p := candidateIP.Load(); p != nil && p.c == c {
+		return p.ip, true
+	}
+	return "", false
+}
+
+// probeHostIP probes the host IP of a configuration that is not active yet,
+// using its writers and agent.writer policy. It reports false when HOSTIP is
+// set or the probe fails, so the cached value stays.
+func probeHostIP(c *ConfigType, n NetworkFamily) (string, bool) {
+	if HostInfo == nil || os.Getenv("HOSTIP") != "" {
+		return "", false
+	}
+	ip, err := outboundIP(c.Writers, n.MustModule(ModuleAgentWriter))
+	if err != nil {
+		log.Println("W! host ip probe failed during reload, keeping the previous value:", err)
+		return "", false
+	}
+	return fmt.Sprint(ip), true
+}
+
+// setHostIP stores the IP probed for an activated configuration and returns
+// a function restoring the previous value.
+func setHostIP(ip string) (restore func()) {
+	h := HostInfo
+	prev := h.GetIP()
+	if ip != prev {
+		h.SetIP(ip)
+		log.Printf("I! host ip changed to %s after reload", ip)
+	}
+	return func() { h.SetIP(prev) }
 }

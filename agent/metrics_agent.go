@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -277,20 +278,86 @@ func (ma *MetricsAgent) Stop() error {
 }
 
 // A provider switch prepares every source. Otherwise only rescan local
-// files and leave HTTP polling and its version cache untouched.
-func (ma *MetricsAgent) prepareInputs(next *config.ConfigType, replacing bool) ([]inputConfig, error) {
+// files and leave HTTP polling and its version cache untouched; with changed
+// address-family settings, the inputs of remote providers are read from
+// their cache for the strict check.
+func (ma *MetricsAgent) prepareInputs(next *config.ConfigType, replacing, family bool) ([]inputConfig, error) {
 	var configs []inputConfig
 	for _, p := range ma.InputProviders {
-		if !replacing && p.Name() != "local" {
-			continue
+		var group []inputConfig
+		var err error
+		switch {
+		case replacing || p.Name() == "local":
+			group, err = ma.readProvider(p, next, false)
+		case family:
+			group, err = ma.cachedInputs(p)
 		}
-		group, err := ma.readProvider(p, next, false)
 		if err != nil {
 			return nil, err
 		}
 		configs = append(configs, group...)
 	}
 	return configs, nil
+}
+
+// cachedInputs lists the inputs a provider currently serves without
+// requesting its source.
+func (ma *MetricsAgent) cachedInputs(p inputs.Provider) ([]inputConfig, error) {
+	names, err := p.GetInputs()
+	if err != nil {
+		return nil, err
+	}
+	var configs []inputConfig
+	for _, name := range names {
+		if _, inputKey := inputs.ParseInputName(name); !ma.FilterPass(inputKey) {
+			continue
+		}
+		files, err := p.GetInputConfig(name)
+		if err != nil {
+			return nil, err
+		}
+		configs = append(configs, inputConfig{inputs.FormatInputName(p.Name(), name), files})
+	}
+	return configs, nil
+}
+
+// checkFamily rejects address-family settings that would stop an input
+// accepted under the active settings, such as a fixed global.ip_family for a
+// plugin that cannot apply it in strict mode.
+func (ma *MetricsAgent) checkFamily(configs []inputConfig, next *config.ConfigType) error {
+	candidate, err := config.NetworkFamilyOf(next.Global)
+	if err != nil {
+		return err
+	}
+	current := config.CurrentNetworkFamily()
+	var rejected []string
+	for _, c := range configs {
+		typ, key := inputs.ParseInputName(c.name)
+		creator, ok := inputs.InputCreators[key]
+		if !ok {
+			continue
+		}
+		for _, p := range ma.InputProviders {
+			if p.Name() != typ {
+				continue
+			}
+			decoded, err := p.LoadInputConfig(c.files, creator())
+			if err != nil {
+				continue
+			}
+			for _, in := range decoded {
+				if inputs.CheckInputFamily(c.name, in, candidate) != nil && inputs.CheckInputFamily(c.name, in, current) == nil {
+					rejected = append(rejected, c.name)
+					break
+				}
+			}
+		}
+	}
+	if len(rejected) > 0 {
+		slices.Sort(rejected)
+		return &config.PrepareError{Reason: "global.ip_family settings rejected by inputs " + strings.Join(slices.Compact(rejected), ", ")}
+	}
+	return nil
 }
 
 // undecodable lists the running local inputs whose prepared files fail to
@@ -326,10 +393,28 @@ func (ma *MetricsAgent) undecodable(running *MetricsAgent, configs []inputConfig
 	return bad
 }
 
-func (ma *MetricsAgent) applyInputs(configs []inputConfig, replacing, intervalChanged bool) {
+func (ma *MetricsAgent) applyInputs(configs []inputConfig, replacing, intervalChanged, family bool) {
 	if !replacing {
+		if family {
+			// Pause polling so the cache read below matches the inputs it replaces.
+			for _, p := range ma.InputProviders {
+				if p.Name() != "local" {
+					p.StopReloader()
+					cached, err := ma.cachedInputs(p)
+					if err != nil {
+						log.Println("E! failed to read the inputs of provider:", p.Name())
+						continue
+					}
+					configs = slices.DeleteFunc(configs, func(c inputConfig) bool {
+						provider, _ := inputs.ParseInputName(c.name)
+						return provider == p.Name()
+					})
+					configs = append(configs, cached...)
+				}
+			}
+		}
 		for name := range ma.InputReaders.Iter() {
-			if provider, _ := inputs.ParseInputName(name); provider == "local" {
+			if provider, _ := inputs.ParseInputName(name); provider == "local" || family {
 				ma.DeregisterInput(name, "")
 			}
 		}
@@ -342,6 +427,13 @@ func (ma *MetricsAgent) applyInputs(configs []inputConfig, replacing, intervalCh
 			p.StartReloader()
 		}
 		return
+	}
+	if family {
+		for _, p := range ma.InputProviders {
+			if p.Name() != "local" {
+				p.StartReloader()
+			}
+		}
 	}
 	if intervalChanged {
 		for name, group := range ma.InputReaders.Iter() {

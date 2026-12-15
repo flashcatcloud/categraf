@@ -5,7 +5,9 @@ package ibex
 import (
 	"context"
 	"log"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"flashcat.cloud/categraf/config"
@@ -21,16 +23,63 @@ var lifecycle struct {
 	done   chan struct{}
 }
 
-func heartbeatCron(ctx context.Context, ib *config.IbexConfig) {
+// heartbeatCron reads the interval before each wait, so a reload applies it
+// from the next report on.
+func heartbeatCron(ctx context.Context) {
 	log.Println("I! ibex agent start rolling request Server.Report.")
-	interval := time.Duration(ib.Interval)
 	for {
+		ib := applied.Load()
+		if ib == nil {
+			return
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(interval):
+		case <-time.After(time.Duration(ib.Interval)):
 			heartbeat(ctx)
 		}
+	}
+}
+
+// applied is the [ibex] section the running agent uses. During a reload the
+// snapshot already holds the candidate, which ibex may never apply when
+// another module fails and the reload rolls back.
+var applied atomic.Pointer[config.IbexConfig]
+
+// use applies the [ibex] section and address family of c.
+func use(c *config.ConfigType) {
+	ib := *c.Ibex
+	applied.Store(&ib)
+	family, err := config.NetworkFamilyOf(c.Global)
+	if err != nil {
+		family = config.CurrentNetworkFamily()
+	}
+	client.Configure(&client.Settings{Servers: ib.Servers, Family: family.MustModule(config.ModuleAgentIbex)})
+}
+
+// current returns the applied section, or the snapshot's when ibex is not
+// running, as for tasks restored by tests.
+func current() *config.IbexConfig {
+	if ib := applied.Load(); ib != nil {
+		return ib
+	}
+	if c := config.Config.Load(); c != nil {
+		return c.Ibex
+	}
+	return nil
+}
+
+// Reconfigure applies a changed [ibex] section to the running agent without
+// interrupting tasks. A new server list or address family takes effect on
+// the next connection, and running tasks keep the meta_dir they started with.
+func Reconfigure(_, next *config.ConfigType) {
+	if next.Ibex == nil {
+		return
+	}
+	prev := applied.Load()
+	use(next)
+	if prev == nil || !slices.Equal(prev.Servers, next.Ibex.Servers) {
+		log.Printf("I! ibex servers changed to %v", next.Ibex.Servers)
 	}
 }
 
@@ -43,7 +92,7 @@ func heartbeat(ctx context.Context) {
 
 	var resp types.ReportResponse
 
-	err := client.Call("Server.Report", req, &resp)
+	err := client.CallContext(ctx, "Server.Report", req, &resp)
 
 	if err != nil {
 		log.Println("E! rpc call Server.Report fail:", err)
@@ -97,10 +146,13 @@ func Start() {
 	lifecycle.done = done
 	lifecycle.Unlock()
 
+	// Start runs while the snapshot holds the configuration being applied.
+	use(config.Config.Load())
 	Locals.StartAccepting()
+	log.Printf("I! ibex servers: %v", applied.Load().Servers)
 	go func() {
 		defer close(done)
-		heartbeatCron(ctx, config.Config.Load().Ibex)
+		heartbeatCron(ctx)
 	}()
 }
 
@@ -115,6 +167,11 @@ func Stop() {
 	if cancel != nil {
 		cancel()
 	}
+	// Re-enabling must connect to the servers configured then.
+	defer func() {
+		client.Configure(nil)
+		applied.Store(nil)
+	}()
 
 	Locals.StopAll(shutdownTimeout)
 	if done == nil {

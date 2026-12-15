@@ -69,10 +69,10 @@ func pushgateway(c *gin.Context) {
 		return
 	}
 
-	ignoreHostname := snapshot.HTTP.IgnoreHostname || QueryBoolWithValues("ignore_hostname")(c)
-	ignoreGlobalLabels := snapshot.HTTP.IgnoreGlobalLabels || QueryBoolWithValues("ignore_global_labels")(c)
+	ignoreHostname := settings(c).IgnoreHostname || QueryBoolWithValues("ignore_hostname")(c)
+	ignoreGlobalLabels := settings(c).IgnoreGlobalLabels || QueryBoolWithValues("ignore_global_labels")(c)
 	// 获取 AgentHostTag 的值
-	agentHostTag := snapshot.HTTP.AgentHostTag
+	agentHostTag := settings(c).AgentHostTag
 	if agentHostTag == "" {
 		agentHostTag = c.GetString("agent_host_tag")
 	}
@@ -108,7 +108,7 @@ func pushgateway(c *gin.Context) {
 					samples[i].Labels[agentHostnameLabelKey] = snapshot.GetHostname()
 				}
 			} else {
-				// 从当前现有的 Labels 中找到 key 等于 snapshot.HTTP.AgentHostTag 的值
+				// 从当前现有的 Labels 中找到 key 等于 agent_host_tag 的值
 				if value, exists := samples[i].Labels[agentHostTag]; exists {
 					samples[i].Labels[agentHostnameLabelKey] = value
 				}

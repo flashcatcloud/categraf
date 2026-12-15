@@ -83,8 +83,8 @@ func TestModuleLifecycle(t *testing.T) {
 	defer func() { modules = orig }()
 	persistent, optional := new(trackedModule), new(trackedModule)
 	modules = []moduleSpec{
-		{func(*config.ConfigType) bool { return true }, func() AgentModule { return persistent }},
-		{func(c *config.ConfigType) bool { return c.Ibex != nil && c.Ibex.Enable }, func() AgentModule { return optional }},
+		{enabled: func(*config.ConfigType) bool { return true }, create: func() AgentModule { return persistent }},
+		{enabled: func(c *config.ConfigType) bool { return c.Ibex != nil && c.Ibex.Enable }, create: func() AgentModule { return optional }},
 	}
 	a := &Agent{agents: []AgentModule{persistent, nil}}
 	off := new(config.ConfigType)

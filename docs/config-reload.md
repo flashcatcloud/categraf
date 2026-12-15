@@ -62,11 +62,11 @@ agent 串行处理重载。主配置读取或校验失败时，原有采集和�
 | 重建模块后生效 | `global.providers` | 按新的配置来源集合重建采集模块。切换到 `http` 前，须已配置可用的 `http_provider` |
 | 直接生效 | `writer_opt.batch`、`writer_opt.chan_size`、磁盘队列容量和刷新间隔 | 已接收的数据保留，后续入队和分批使用新值 |
 | 按变化切换 | `writers`、`heartbeat`、`logs` | 见下文“上报链路” |
+| 重建组件后生效 | `http`、`log`、`prometheus`、`global.ip_family`、`global.ip_family_strict`、`global.network_overrides` | 见“服务入口与内嵌组件” |
+| 运行中生效 | `ibex`、`http_provider` | 执行中的任务和已下发的插件不中断，见“服务入口与内嵌组件” |
 | 仅重启生效 | `writer_opt.persist.enable`、`writer_opt.persist.data_dir` | 运行中保留启动值，记录“需重启生效”警告。其他有效变更继续应用 |
 
 省略 `providers` 时默认使用 `local`。为兼容旧配置，启动时已显式配置空列表的进程继续把空列表视为 `local`。其他进程将 `providers` 改为空列表会关闭指标采集。如果没有任何可运行的 agent 模块，重载失败。
-
-当前版本保留其余组件的运行配置。`http`、`log`、`ibex`、`prometheus`、`http_provider` 和全局地址族设置的变更会列入 `deferred`，暂不参与热切换。请同时检查 `result` 和 `deferred`。
 
 ## 上报链路
 
@@ -100,3 +100,38 @@ agent 串行处理重载。主配置读取或校验失败时，原有采集和�
 修改 `[logs]` 后，agent 先停止旧采集并刷新已确认的读取位置，再按新配置启动。未变化的文件从上次确认的位置继续读取，切换 `run_path` 也会继承位置。如果还没有确认记录，agent 会从旧采集器打开文件时的位置续读，避免跳过切换期间写入的首行。新文件按 `start_position` 读取。
 
 如果 TCP 或 UDP 端口绑定失败，或所有日志发送管道都启动失败，重载会报错。agent 会尝试恢复旧监听，并按上述位置恢复文件采集。只修改其他配置段时，日志采集继续运行。
+
+## 服务入口与内嵌组件
+
+| 配置段 | 生效方式 | 对运行中业务的影响 |
+| --- | --- | --- |
+| `http` | 地址、证书、超时、`print_access`、`run_mode` 变化时重建 HTTP 推送入口。`enable` 切换时启动或停止 | 先在新地址完成监听再切换。旧入口停止接收后，已接入的请求处理完再关闭，最长等待 5 秒。地址不变时沿用原端口，切换期间不拒绝连接 |
+| `log` | 输出目标和轮转参数立即生效 | 切换前在原输出写一行 `process log continues in <目标>` |
+| `ibex` | `enable` 切换时启动或停止，重新启用时按当时的 `servers` 建立连接。`servers`、`interval`、`drain_grace`、`meta_dir` 在运行中生效 | 修改 `servers` 会断开当前连接，下一次上报连接新地址。执行中的任务不中断，继续使用开始时的 `meta_dir`。关闭 ibex 时，执行中的任务按 `drain_grace` 处理 |
+| `prometheus` | 任一项变化时重启内嵌 prometheus | 重启期间暂停抓取，WAL 数据保留在原目录。`scrape_config_file` 的文件内容仍由内嵌 prometheus 在收到 `SIGHUP` 时自行重读 |
+| `http_provider` | 地址、凭据、headers、TLS、超时和轮询间隔在下一轮拉取时生效 | 重载时不立即拉取，已下发的插件和版本号保留。轮询间隔从重载时刻重新计时 |
+
+以下情况重载失败，原入口和组件继续运行：新监听地址已被占用、证书无法加载、`run_mode` 不是 `debug`、`release`、`test` 之一、日志文件无法创建、`prometheus.retention_size` 格式错误、内嵌 prometheus 无法监听 `web_address`、无法加载 `scrape_config_file` 或打开 WAL。内嵌 prometheus 启动失败时，原实例按原配置恢复。
+
+### 地址族
+
+`global.ip_family`、`ip_family_strict` 和 `network_overrides` 重载即生效。
+
+- 取值非法或模块名未知时，重载失败。
+- `ip_family_strict` 生效时，如果新设置会让正在运行的插件被拒绝，整次重载失败，`reason` 列出这些插件。
+- 生效后，本地插件和远端下发的插件按新设置重新启动。远端插件使用已缓存的配置，不额外请求配置中心。
+- writer 和心跳的后续请求改用按新地址族建立的连接，旧连接空闲后关闭。http_provider 和 ibex 重新建立连接。内嵌 prometheus 和日志采集在各自模块的地址族变化时重启。
+- 未设置 `HOSTIP` 时，地址族或 `writers` 变化后重新探测主机 IP，`$ip` 生成的主机名和标签随之变化。设置了 `HOSTIP` 时始终以环境变量为准。
+- `PREFER_IPV4_STACK` 仍只在启动时读取。
+
+### 审计日志
+
+以下变更各写一行独立日志。日志只包含监听地址和服务端地址，不包含凭据、路径和查询参数。
+
+| 变更 | 日志 |
+| --- | --- |
+| HTTP 推送入口启停或改地址 | `http server listening on`、`http server listen address changed from <旧> to <新>`、`http server stopped listening on` |
+| 启用 ibex 或修改服务端地址 | `ibex servers: [...]`、`ibex servers changed to [...]` |
+| 修改配置中心地址 | `http provider: remote endpoint changed from <scheme://host> to <scheme://host>` |
+
+这些配置项在重载结果之前还有一行 `config reload high impact field=<配置项>` 告警，用于检索尝试过的变更。

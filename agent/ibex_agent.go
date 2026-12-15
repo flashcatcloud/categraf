@@ -30,3 +30,7 @@ func (ia *IbexAgent) Stop() error {
 	ibex.Stop()
 	return nil
 }
+
+func (ia *IbexAgent) Reconfigure(old, next *coreconfig.ConfigType) {
+	ibex.Reconfigure(old, next)
+}

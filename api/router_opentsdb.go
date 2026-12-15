@@ -151,8 +151,8 @@ func openTSDB(c *gin.Context) {
 		ts   = time.Now().Unix()
 	)
 
-	ignoreHostname := snapshot.HTTP.IgnoreHostname || QueryBoolWithValues("ignore_hostname")(c)
-	ignoreGlobalLabels := snapshot.HTTP.IgnoreGlobalLabels || QueryBoolWithValues("ignore_global_labels")(c)
+	ignoreHostname := settings(c).IgnoreHostname || QueryBoolWithValues("ignore_hostname")(c)
+	ignoreGlobalLabels := settings(c).IgnoreGlobalLabels || QueryBoolWithValues("ignore_global_labels")(c)
 	count := len(list)
 	series := make([]prompb.TimeSeries, 0, count)
 	for i := 0; i < len(list); i++ {

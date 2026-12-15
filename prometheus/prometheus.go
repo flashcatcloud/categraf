@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"log/slog"
 	"math"
 	"net"
@@ -554,28 +555,156 @@ func (opts agentOptions) ToAgentOptions() agent.Options {
 	}
 }
 
-var (
-	stop      = make(chan struct{})
-	isRunning int32
-)
+// stopTimeout bounds Stop. Shutting down flushes the remote write queues for
+// up to their one-minute deadline.
+const stopTimeout = 90 * time.Second
+
+// startTimeout bounds the wait for the WAL to open and the scrape
+// configuration to load.
+const startTimeout = 2 * time.Minute
+
+// errStart hides details the agent logged through its own logger, such as
+// scrape configuration errors, from the reload audit log.
+var errStart = errors.New("embedded prometheus failed to start, see its log")
+
+var running struct {
+	sync.Mutex
+	stop chan struct{}
+	done chan struct{}
+}
+
+// Start runs the embedded agent from the active configuration and returns
+// once its WAL is open and the scrape configuration is loaded. A failure, such
+// as an unusable web_address or scrape_config_file, is returned and leaves
+// nothing running.
+func Start() error {
+	running.Lock()
+	defer running.Unlock()
+	if running.done != nil {
+		select {
+		case <-running.done:
+		default:
+			return nil
+		}
+	}
+	stop, done, ready := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	g, logger, cleanup, err := setup(stop, ready)
+	if err != nil {
+		cleanup()
+		return err
+	}
+	go func() {
+		defer close(done)
+		defer cleanup()
+		if err := g.Run(); err != nil {
+			logger.Error("run error", "err", err)
+		}
+		logger.Info("See you next time!")
+	}()
+	timer := time.NewTimer(startTimeout)
+	defer timer.Stop()
+	select {
+	case <-ready:
+		running.stop, running.done = stop, done
+		return nil
+	case <-done:
+		return errStart
+	case <-timer.C:
+		close(stop)
+		select {
+		case <-done:
+		case <-time.After(stopTimeout):
+		}
+		return errors.New("embedded prometheus did not become ready in time")
+	}
+}
+
+// Stop shuts the embedded agent down and waits, at most stopTimeout, for it
+// to release its listener, storage and collectors.
+func Stop() {
+	running.Lock()
+	defer running.Unlock()
+	if running.stop == nil {
+		return
+	}
+	close(running.stop)
+	done := running.done
+	running.stop, running.done = nil, nil
+	select {
+	case <-done:
+	case <-time.After(stopTimeout):
+		slog.Warn("timed out waiting for the embedded prometheus agent to stop")
+	}
+}
+
+// trackingRegisterer registers on the default registry, where
+// input.self_metrics finds the agent's metrics, and unregisters on release so
+// a restarted agent can register them again.
+type trackingRegisterer struct {
+	mu         sync.Mutex
+	registered []prometheus.Collector
+}
+
+func (r *trackingRegisterer) Register(c prometheus.Collector) error {
+	if err := prometheus.DefaultRegisterer.Register(c); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.registered = append(r.registered, c)
+	r.mu.Unlock()
+	return nil
+}
+
+func (r *trackingRegisterer) MustRegister(cs ...prometheus.Collector) {
+	for _, c := range cs {
+		if err := r.Register(c); err != nil {
+			panic(err)
+		}
+	}
+}
+
+func (r *trackingRegisterer) Unregister(c prometheus.Collector) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i, x := range r.registered {
+		if x == c {
+			r.registered = append(r.registered[:i], r.registered[i+1:]...)
+			break
+		}
+	}
+	return prometheus.DefaultRegisterer.Unregister(c)
+}
+
+func (r *trackingRegisterer) release() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, c := range r.registered {
+		prometheus.DefaultRegisterer.Unregister(c)
+	}
+	r.registered = nil
+}
 
 func debug() bool {
 	return coreconfig.Config.Load().DebugMode && strings.Contains(coreconfig.Config.Load().InputFilters, keyset.PrometheusAgent)
 }
 
-func Start() {
-	var (
-		err error
-	)
-	if atomic.LoadInt32(&isRunning) > 0 {
-		return
+// setup prepares the run group. The group closes ready once the initial
+// configuration is loaded.
+func setup(stop <-chan struct{}, ready chan<- struct{}) (group *run.Group, logger *slog.Logger, cleanup func(), err error) {
+	var cleanups []func()
+	cleanup = func() {
+		for i := len(cleanups) - 1; i >= 0; i-- {
+			cleanups[i]()
+		}
 	}
+	reg := &trackingRegisterer{}
+	cleanups = append(cleanups, reg.release)
 	cfg := flagConfig{
 		notifier: notifier.Options{
-			Registerer: prometheus.DefaultRegisterer,
+			Registerer: reg,
 		},
 		web: web.Options{
-			Registerer: prometheus.DefaultRegisterer,
+			Registerer: reg,
 			Gatherer:   prometheus.DefaultGatherer,
 		},
 		promlogConfig: promlog.Config{
@@ -593,20 +722,24 @@ func Start() {
 		cfg.promlogConfig.Level.Set("info")
 	}
 
-	notifs := notifications.NewNotifications(cfg.maxNotificationsSubscribers, prometheus.DefaultRegisterer)
+	notifs := notifications.NewNotifications(cfg.maxNotificationsSubscribers, reg)
 	cfg.web.NotificationsSub = notifs.Sub
 	cfg.web.NotificationsGetter = notifs.Get
 	notifs.AddNotification(notifications.StartingUp)
 
-	logger := promlog.New(&cfg.promlogConfig)
+	logger = promlog.New(&cfg.promlogConfig)
+	// slog.SetDefault also routes the log package through this handler. Keep
+	// the process log where [log] directs it.
+	output, flags := log.Writer(), log.Flags()
 	slog.SetDefault(logger)
+	log.SetOutput(output)
+	log.SetFlags(flags)
 	if err = cfg.setFeatureListOptions(logger); err != nil {
-		fmt.Fprintln(os.Stderr, fmt.Errorf("%s Error parsing feature list", err))
-		os.Exit(1)
+		return nil, logger, cleanup, fmt.Errorf("%s Error parsing feature list", err)
 	}
 
 	networkPolicy, closeNetworkPolicy := newNetworkPolicyFor(coreconfig.MustModuleFamily(coreconfig.ModuleAgentPrometheus))
-	defer closeNetworkPolicy()
+	cleanups = append(cleanups, closeNetworkPolicy)
 	cfg.notifier.NetworkPolicy = networkPolicy
 	cfg.notifier.HTTPClientOptions = networkPolicy.HTTPOptions()
 	cfg.scrape.HTTPClientOptions = networkPolicy.HTTPOptions()
@@ -614,15 +747,15 @@ func Start() {
 
 	ctxScrape, cancelScrape := context.WithCancel(context.Background())
 	ctxNotify, cancelNotify := context.WithCancel(context.Background())
+	cleanups = append(cleanups, cancelScrape, cancelNotify)
 
-	sdMetrics, err := discovery.CreateAndRegisterSDMetrics(prometheus.DefaultRegisterer)
+	sdMetrics, err := discovery.CreateAndRegisterSDMetrics(reg)
 	if err != nil {
-		logger.Error("failed to register service discovery metrics", "err", err)
-		os.Exit(1)
+		return nil, logger, cleanup, fmt.Errorf("failed to register service discovery metrics: %w", err)
 	}
 
-	discoveryManagerScrape := discovery.NewManager(ctxScrape, logger.With("component", "discovery manager scrape"), prometheus.DefaultRegisterer, sdMetrics, discovery.Name("scrape"), discovery.HTTPClientOptions(networkPolicy.HTTPOptions()...), discovery.NetworkPolicy(networkPolicy))
-	discoveryManagerNotify := discovery.NewManager(ctxNotify, logger.With("component", "discovery manager notify"), prometheus.DefaultRegisterer, sdMetrics, discovery.Name("notify"), discovery.HTTPClientOptions(networkPolicy.HTTPOptions()...), discovery.NetworkPolicy(networkPolicy))
+	discoveryManagerScrape := discovery.NewManager(ctxScrape, logger.With("component", "discovery manager scrape"), reg, sdMetrics, discovery.Name("scrape"), discovery.HTTPClientOptions(networkPolicy.HTTPOptions()...), discovery.NetworkPolicy(networkPolicy))
+	discoveryManagerNotify := discovery.NewManager(ctxNotify, logger.With("component", "discovery manager notify"), reg, sdMetrics, discovery.Name("notify"), discovery.HTTPClientOptions(networkPolicy.HTTPOptions()...), discovery.NetworkPolicy(networkPolicy))
 
 	noStepSubqueryInterval := &safePromQLNoStepSubqueryInterval{}
 	noStepSubqueryInterval.Set(config.DefaultGlobalConfig.EvaluationInterval)
@@ -656,7 +789,7 @@ func Start() {
 	} else {
 		cfg.tsdb.MaxBytes, err = units.ParseBase2Bytes(coreconfig.Config.Load().Prometheus.RetentionSize)
 		if err != nil {
-			panic(fmt.Sprintf("retention_size:%s format error %s", coreconfig.Config.Load().Prometheus.RetentionSize, err))
+			return nil, logger, cleanup, fmt.Errorf("retention_size format error: %w", err)
 		}
 	}
 
@@ -687,7 +820,7 @@ func Start() {
 
 	remoteFlushDeadline := time.Duration(1 * time.Minute)
 	localStoragePath := cfg.agentStoragePath
-	remoteStorage := remote.NewStorage(logger.With("component", "remote"), prometheus.DefaultRegisterer, localStorage.StartTime, localStoragePath, remoteFlushDeadline, scraper, false, networkPolicy)
+	remoteStorage := remote.NewStorage(logger.With("component", "remote"), reg, localStorage.StartTime, localStoragePath, remoteFlushDeadline, scraper, false, networkPolicy)
 	fanoutStorage := storage.NewFanout(logger, localStorage, remoteStorage)
 
 	scrapeManager, err := scrape.NewManager(
@@ -696,11 +829,10 @@ func Start() {
 		logging.NewJSONFileLogger,
 		nil,
 		fanoutStorage,
-		prometheus.DefaultRegisterer,
+		reg,
 	)
 	if err != nil {
-		logger.Error("failed to create a scrape manager", "err", err)
-		os.Exit(1)
+		return nil, logger, cleanup, fmt.Errorf("failed to create a scrape manager: %w", err)
 	}
 	scraper.Set(scrapeManager)
 
@@ -712,8 +844,7 @@ func Start() {
 
 	cfg.web.ExternalURL, err = computeExternalURL(cfg.prometheusURL, cfg.web.ListenAddresses[0])
 	if err != nil {
-		fmt.Fprintln(os.Stderr, fmt.Errorf("%s parse external URL %q", err, cfg.prometheusURL))
-		os.Exit(2)
+		return nil, logger, cleanup, fmt.Errorf("%s parse external URL %q", err, cfg.prometheusURL)
 	}
 
 	if cfg.web.RoutePrefix == "" {
@@ -723,6 +854,7 @@ func Start() {
 	cfg.web.RoutePrefix = "/" + strings.Trim(cfg.web.RoutePrefix, "/")
 
 	ctxWeb, cancelWeb := context.WithCancel(context.Background())
+	cleanups = append(cleanups, cancelWeb)
 	cfg.web.Context = ctxWeb
 	cfg.web.TSDBRetentionDuration = cfg.tsdb.RetentionDuration
 	cfg.web.TSDBMaxBytes = cfg.tsdb.MaxBytes
@@ -740,8 +872,7 @@ func Start() {
 	webHandler := web.New(logger.With("component", "web"), &cfg.web)
 	listener, err := webHandler.Listeners()
 	if err != nil {
-		logger.Info("Unable to start web listener", "err", err)
-		os.Exit(1)
+		return nil, logger, cleanup, fmt.Errorf("unable to start web listener: %w", err)
 	}
 
 	reloaders := []reloader{
@@ -801,6 +932,7 @@ func Start() {
 		// Termination handler.
 		term := make(chan os.Signal, 1)
 		signal.Notify(term, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
+		cleanups = append(cleanups, func() { signal.Stop(term) })
 		cancel := make(chan struct{})
 		g.Add(
 			func() error {
@@ -816,7 +948,6 @@ func Start() {
 				case <-stop:
 					reloadReady.Close()
 				}
-				atomic.StoreInt32(&isRunning, 0)
 				return nil
 			},
 			func(err error) {
@@ -890,6 +1021,7 @@ func Start() {
 		// long and synchronous tsdb init.
 		hup := make(chan os.Signal, 1)
 		signal.Notify(hup, syscall.SIGHUP, syscall.SIGPIPE)
+		cleanups = append(cleanups, func() { signal.Stop(hup) })
 		cancel := make(chan struct{})
 		g.Add(
 			func() error {
@@ -946,6 +1078,7 @@ func Start() {
 				webHandler.SetReady(web.Ready)
 				notifs.DeleteNotification(notifications.StartingUp)
 				logger.Info("server is ready.")
+				close(ready)
 				<-cancel
 				return nil
 			},
@@ -968,7 +1101,7 @@ func Start() {
 				}
 				db, err := agent.Open(
 					logger,
-					prometheus.DefaultRegisterer,
+					reg,
 					remoteStorage,
 					localStoragePath,
 					&opts,
@@ -1044,16 +1177,5 @@ func Start() {
 			},
 		)
 	}
-	atomic.StoreInt32(&isRunning, 1)
-	if err := g.Run(); err != nil {
-		logger.Error("run error", "err", err)
-		os.Exit(1)
-	}
-	logger.Info("See you next time!")
-}
-
-func Stop() {
-	// if stop != nil {
-	// 	close(stop)
-	// }
+	return &g, logger, cleanup, nil
 }

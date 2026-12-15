@@ -89,14 +89,20 @@ func Reload(source string, prepare func(previous, target *ConfigType) (apply fun
 	next.Writers, next.WriterOpt = candidate.Writers, candidate.WriterOpt
 	next.Heartbeat, next.Logs = candidate.Heartbeat, candidate.Logs
 	next.Global = candidate.Global
-	next.Global.IPFamily = old.Global.IPFamily
-	next.Global.IPFamilyStrict = old.Global.IPFamilyStrict
-	next.Global.NetworkOverrides = old.Global.NetworkOverrides
+	next.HTTP = candidate.HTTP
+	next.Log = candidate.Log
+	next.Ibex = candidate.Ibex
+	next.Prometheus = candidate.Prometheus
+	next.HTTPProviderConfig = candidate.HTTPProviderConfig
 	if !next.hasModule() {
 		return errors.New("no enabled agent modules")
 	}
 	if err := next.validateProviders(); err != nil {
 		return err
+	}
+	family, err := NetworkFamilyOf(next.Global)
+	if err != nil {
+		return errors.New("invalid global.ip_family or global.network_overrides")
 	}
 	deferred = changedFields(&next, candidate)
 	for _, key := range fields {
@@ -105,13 +111,43 @@ func Reload(source string, prepare func(previous, target *ConfigType) (apply fun
 			log.Printf("W! config reload high impact field=%s deferred=%t", key, slices.Contains(deferred, key))
 		}
 	}
+	familyChanged := PluginFamilyChanged(old, &next) || slices.ContainsFunc(NetworkModules, func(name string) bool {
+		return ModuleFamilyChanged(old, &next, name)
+	})
+	// Probe before preparation so components that expand $ip, such as the
+	// HTTP push entry, bind with the IP that becomes active with next.
+	ip, probed := "", false
+	if familyChanged || !reflect.DeepEqual(old.Writers, next.Writers) {
+		if ip, probed = probeHostIP(&next, family); probed {
+			candidateIP.Store(&hostIPCandidate{c: &next, ip: ip})
+			defer candidateIP.Store(nil)
+		}
+	}
 	apply, err := prepare(old, &next)
 	if err != nil {
+		var reason *PrepareError
+		if errors.As(err, &reason) {
+			return reason
+		}
 		return errors.New("module preparation failed, previous configuration retained")
 	}
+	oldFamily := networkFamily.Load()
+	networkFamily.Store(family.s)
+	restoreIP := func() {}
+	if probed {
+		restoreIP = setHostIP(ip)
+	}
 	Config.Store(&next)
+	if familyChanged {
+		refreshFamilyTransports()
+	}
 	if err := apply(); err != nil {
+		networkFamily.Store(oldFamily)
 		Config.Store(old)
+		if familyChanged {
+			refreshFamilyTransports()
+		}
+		restoreIP()
 		restore, restoreErr := prepare(&next, old)
 		if restoreErr != nil || restore() != nil {
 			s.Degraded = 1
@@ -119,8 +155,17 @@ func Reload(source string, prepare func(previous, target *ConfigType) (apply fun
 		}
 		return errors.New("module apply failed, previous configuration restored")
 	}
+	if familyChanged {
+		LogNetworkFamilies()
+	}
 	return nil
 }
+
+// PrepareError is a preparation failure whose message contains only
+// configuration names and is safe for the reload audit log.
+type PrepareError struct{ Reason string }
+
+func (e *PrepareError) Error() string { return e.Reason }
 
 func (c *ConfigType) hasModule() bool {
 	return len(c.Global.Providers) > 0 || c.Logs.Enabled() || c.Ibex != nil && c.Ibex.Enable || c.Prometheus != nil && c.Prometheus.Enable

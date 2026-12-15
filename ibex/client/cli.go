@@ -4,21 +4,24 @@ package client
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"math"
+	"net"
 	"net/rpc"
 	"reflect"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
-
-	"net"
 
 	"github.com/ugorji/go/codec"
 
-	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/ibex/types"
+	"flashcat.cloud/categraf/pkg/netx"
 )
 
 var (
@@ -51,7 +54,30 @@ func (c *rpcClient) Close() error {
 	return c.client.Close()
 }
 
-func connect() *rpcClient {
+// Settings are the servers and address family applied by the running ibex
+// agent. A reload publishes its candidate snapshot before ibex applies it, so
+// connections never read the snapshot directly.
+type Settings struct {
+	Servers []string
+	Family  netx.FamilyPolicy
+}
+
+var settings atomic.Pointer[Settings]
+
+// Configure sets what the next connection uses and closes the current one
+// when that changes. nil disables calls until the next Configure.
+func Configure(s *Settings) {
+	prev := settings.Swap(s)
+	if prev == nil || s == nil || !slices.Equal(prev.Servers, s.Servers) || prev.Family != s.Family {
+		CloseCli()
+	}
+}
+
+// handshakeTimeout bounds dialing and the Ping of each server, so a server
+// that accepts but never answers cannot hold the connection lock.
+const handshakeTimeout = 5 * time.Second
+
+func connect(ctx context.Context, s *Settings) *rpcClient {
 	// detect the fastest server
 	var (
 		address  string
@@ -62,12 +88,12 @@ func connect() *rpcClient {
 	// auto close other slow server
 	acm := make(map[string]*rpc.Client)
 
-	servers := config.Config.Load().Ibex.Servers
-	l := len(servers)
-	for i := 0; i < l; i++ {
-		addr := servers[i]
+	for _, addr := range s.Servers {
+		if ctx.Err() != nil {
+			break
+		}
 		begin := time.Now()
-		conn, err := config.MustModuleFamily(config.ModuleAgentIbex).Dialer(&net.Dialer{Timeout: time.Second * 5}).Dial("tcp", addr)
+		conn, err := s.Family.Dialer(&net.Dialer{Timeout: handshakeTimeout}).DialContext(ctx, "tcp", addr)
 		if err != nil {
 			log.Printf("W! dial %s fail: %s", addr, err)
 			continue
@@ -87,12 +113,16 @@ func connect() *rpcClient {
 
 		acm[addr] = c
 
+		_ = conn.SetDeadline(time.Now().Add(handshakeTimeout))
+		cancelled := context.AfterFunc(ctx, func() { _ = conn.Close() })
 		var out string
 		err = c.Call("Server.Ping", "", &out)
+		cancelled()
 		if err != nil {
 			log.Printf("W! ping %s fail: %s", addr, err)
 			continue
 		}
+		_ = conn.SetDeadline(time.Time{})
 		use := time.Since(begin).Nanoseconds()
 
 		if use < duration {
@@ -122,10 +152,19 @@ func connect() *rpcClient {
 	return &rpcClient{client: client, callTimeout: 5 * time.Second}
 }
 
+// ErrDisabled is returned while ibex is not running.
+var ErrDisabled = errors.New("ibex is disabled")
+
 // Call serializes client initialization and keeps CloseCli from closing the
 // selected connection while an RPC is in flight. net/rpc.Client itself permits
 // concurrent calls, so established connections use a shared read lock.
 func Call(method string, args interface{}, reply interface{}, callTimeout ...time.Duration) error {
+	return CallContext(context.Background(), method, args, reply, callTimeout...)
+}
+
+// CallContext is Call that stops waiting for a server when ctx is done or
+// ibex has stopped.
+func CallContext(ctx context.Context, method string, args interface{}, reply interface{}, callTimeout ...time.Duration) error {
 	for {
 		cliMu.RLock()
 		c := cli
@@ -136,14 +175,26 @@ func Call(method string, args interface{}, reply interface{}, callTimeout ...tim
 		}
 		cliMu.RUnlock()
 
+		s := settings.Load()
+		if s == nil {
+			return ErrDisabled
+		}
 		cliMu.Lock()
-		if cli == nil {
-			cli = connect()
+		if cli == nil && settings.Load() == s {
+			cli = connect(ctx, s)
 		}
 		connected := cli != nil
 		cliMu.Unlock()
-		if !connected {
-			time.Sleep(time.Second * 10)
+		if connected {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second * 10):
 		}
 	}
 }

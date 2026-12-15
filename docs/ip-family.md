@@ -34,7 +34,7 @@ labels = { network_family = "ipv6" }
 - 只接受小写的 `auto`、`ipv4`、`ipv6`。不写这个字段表示继承上一级；写空字符串或其他值会报错。
 - `auto` 停止继承：该作用域不固定地址族，同时屏蔽 `PREFER_IPV4_STACK`。
 - `PREFER_IPV4_STACK=true` 仍然有效，优先级最低，相当于 IPv4。环境变量只有值恰好为 `true` 时才生效。
-- 全局和模块配置修改后需要重启。插件配置随原有的加载和更新流程生效。
+- 全局和模块配置修改后执行重载即生效，规则见 [重载主配置](config-reload.md#地址族)。插件配置随原有的加载和更新流程生效。
 
 生效顺序（取第一个已设置的值）：
 
@@ -44,7 +44,7 @@ labels = { network_family = "ipv6" }
 | 独立模块 | `global.network_overrides["模块"]` → `global.ip_family` → `PREFER_IPV4_STACK` → 原行为 |
 | 主机身份 | `HOSTIP` → `agent.writer` 的有效地址族 |
 
-`network_overrides` 可用的模块：`agent.writer`、`agent.heartbeat`、`agent.http_provider`、`agent.ibex`、`agent.upgrade`、`agent.prometheus`、`logs.http`、`logs.tcp`、`logs.kafka`、`logs.docker`、`logs.kubelet`。写了其他键会启动失败。`agent.prometheus` 只作用于内置 Prometheus，不影响 `input.prometheus` 插件。
+`network_overrides` 可用的模块：`agent.writer`、`agent.heartbeat`、`agent.http_provider`、`agent.ibex`、`agent.upgrade`、`agent.prometheus`、`logs.http`、`logs.tcp`、`logs.kafka`、`logs.docker`、`logs.kubelet`。写了其他键会启动失败，重载时则整次重载失败。`agent.prometheus` 只作用于内置 Prometheus，不影响 `input.prometheus` 插件。
 
 `categraf --update --update_url <url>` 不读 `config.toml`，需要时用 `--ip-family ipv4|ipv6|auto` 指定下载使用的地址族。
 
@@ -75,4 +75,4 @@ labels = { network_family = "ipv6" }
 2. 在单个实例或模块上显式设置 `ip_family`，观察日志中的 `ip_family` 行和 DNS 查询。
 3. 最后设置 `global.ip_family`。
 
-回退时删除新增的字段并重启。如果仍设置了 `PREFER_IPV4_STACK=true`，会恢复为 IPv4 兼容行为。
+回退时删除新增的字段并重载。如果启动时设置了 `PREFER_IPV4_STACK=true`，会恢复为 IPv4 兼容行为。修改 `PREFER_IPV4_STACK` 本身仍需重启。

@@ -8,14 +8,19 @@ import (
 	"sync"
 	"time"
 
+	"flashcat.cloud/categraf/api"
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/heartbeat"
+	"flashcat.cloud/categraf/pkg/logoutput"
 	"flashcat.cloud/categraf/writer"
 )
 
 type Agent struct {
-	mu          sync.Mutex
-	agents      []AgentModule
+	mu     sync.Mutex
+	agents []AgentModule
+	// applied is the configuration each module was last reconciled with. A
+	// failed reload stops part way, so recovery starts from these.
+	applied     []*config.ConfigType
 	heartbeat   *heartbeat.Worker
 	unavailable map[int]bool
 	retired     []*MetricsAgent
@@ -35,6 +40,13 @@ type AgentModule interface {
 type moduleSpec struct {
 	enabled func(*config.ConfigType) bool
 	create  func() AgentModule
+	// rebuild reports a change that a running module applies by restarting.
+	rebuild func(old, next *config.ConfigType) bool
+}
+
+// reconfigurer is a running module that applies a changed section in place.
+type reconfigurer interface {
+	Reconfigure(old, next *config.ConfigType)
 }
 
 const (
@@ -42,17 +54,32 @@ const (
 	logsModule
 )
 
+var logsNetworkModules = []string{config.ModuleLogsHTTP, config.ModuleLogsTCP, config.ModuleLogsKafka, config.ModuleLogsDocker, config.ModuleLogsKubelet}
+
 // Keep constructor order stable for startup, reconciliation and shutdown.
 var modules = []moduleSpec{
-	metricsModule: {func(c *config.ConfigType) bool { return len(c.Global.Providers) > 0 }, NewMetricsAgent},
-	{func(c *config.ConfigType) bool { return c.Logs.Enabled() }, NewLogsAgent},
-	{func(c *config.ConfigType) bool { return c.Prometheus != nil && c.Prometheus.Enable }, NewPrometheusAgent},
-	{func(c *config.ConfigType) bool { return c.Ibex != nil && c.Ibex.Enable }, NewIbexAgent},
+	metricsModule: {enabled: func(c *config.ConfigType) bool { return len(c.Global.Providers) > 0 }, create: NewMetricsAgent},
+	logsModule: {
+		enabled: func(c *config.ConfigType) bool { return c.Logs.Enabled() },
+		create:  NewLogsAgent,
+		rebuild: func(old, next *config.ConfigType) bool {
+			return slices.ContainsFunc(logsNetworkModules, func(name string) bool { return config.ModuleFamilyChanged(old, next, name) })
+		},
+	},
+	{
+		enabled: func(c *config.ConfigType) bool { return c.Prometheus != nil && c.Prometheus.Enable },
+		create:  NewPrometheusAgent,
+		rebuild: func(old, next *config.ConfigType) bool {
+			return !reflect.DeepEqual(old.Prometheus, next.Prometheus) || config.ModuleFamilyChanged(old, next, config.ModuleAgentPrometheus)
+		},
+	},
+	{enabled: func(c *config.ConfigType) bool { return c.Ibex != nil && c.Ibex.Enable }, create: NewIbexAgent},
 }
 
 func NewAgent() (*Agent, error) {
-	agent := &Agent{agents: make([]AgentModule, len(modules)), unavailable: map[int]bool{}}
+	agent := &Agent{agents: make([]AgentModule, len(modules)), applied: make([]*config.ConfigType, len(modules)), unavailable: map[int]bool{}}
 	for i, m := range modules {
+		agent.applied[i] = config.Config.Load()
 		if m.enabled(config.Config.Load()) {
 			agent.agents[i] = m.create()
 			if agent.agents[i] == nil {
@@ -145,9 +172,19 @@ var errNotRunning = errors.New("agent is not running")
 type preparedMetrics struct {
 	agent  *MetricsAgent
 	inputs []inputConfig
+	// family re-registers the inputs of remote providers under new
+	// address-family settings.
+	family    bool
+	providers []func()
 }
 
+// prepare builds everything a reload needs while the previous configuration
+// stays active, and returns the function applying it after the switch.
 func (a *Agent) prepare(old, next *config.ConfigType, watched bool) (func() error, error) {
+	commitLog, err := logoutput.Prepare(next.Log)
+	if err != nil {
+		return nil, &config.PrepareError{Reason: err.Error()}
+	}
 	logsChanged := !reflect.DeepEqual(old.Logs, next.Logs)
 	if logsChanged && next.Logs.Enabled() {
 		if err := validateLogs(next); err != nil {
@@ -171,17 +208,33 @@ func (a *Agent) prepare(old, next *config.ConfigType, watched bool) (func() erro
 	if err != nil {
 		return nil, err
 	}
+	discard := func() {
+		if prepared.agent != nil && prepared.agent != a.agents[metricsModule] {
+			_ = prepared.agent.Stop()
+		}
+	}
 	var finish func(bool)
 	if !reflect.DeepEqual(old.Writers, next.Writers) || !reflect.DeepEqual(old.WriterOpt, next.WriterOpt) {
 		finish, err = writer.PrepareReload(next)
 		if err != nil {
-			if prepared.agent != nil && prepared.agent != a.agents[metricsModule] {
-				_ = prepared.agent.Stop()
-			}
+			discard()
 			return nil, err
 		}
 	}
+	commitHTTP, _, err := api.Prepare(old, next)
+	if err != nil {
+		discard()
+		if finish != nil {
+			finish(false)
+		}
+		return nil, err
+	}
 	return func() error {
+		commitLog()
+		commitHTTP()
+		for _, apply := range prepared.providers {
+			apply()
+		}
 		err := a.reconcile(old, next, prepared)
 		if err == nil && heartbeatChanged {
 			a.heartbeat.Stop()
@@ -195,26 +248,46 @@ func (a *Agent) prepare(old, next *config.ConfigType, watched bool) (func() erro
 	}, nil
 }
 
-func (a *Agent) prepareMetrics(old, next *config.ConfigType) (preparedMetrics, error) {
-	var prepared preparedMetrics
-	if len(next.Global.Providers) > 0 {
-		ma, _ := a.agents[metricsModule].(*MetricsAgent)
-		replacing := ma == nil || !slices.Equal(old.Global.Providers, next.Global.Providers)
-		if replacing {
-			var err error
-			ma, err = newMetricsAgent(next)
-			if err != nil {
-				return preparedMetrics{}, err
-			}
+func (a *Agent) prepareMetrics(old, next *config.ConfigType) (prepared preparedMetrics, err error) {
+	if len(next.Global.Providers) == 0 {
+		return prepared, nil
+	}
+	ma, _ := a.agents[metricsModule].(*MetricsAgent)
+	replacing := ma == nil || !slices.Equal(old.Global.Providers, next.Global.Providers)
+	if replacing {
+		if ma, err = newMetricsAgent(next); err != nil {
+			return prepared, err
 		}
-		configs, err := ma.prepareInputs(next, replacing)
-		if err != nil {
-			if replacing {
+		defer func() {
+			if err != nil {
 				_ = ma.Stop()
 			}
-			return preparedMetrics{}, err
+		}()
+	}
+	family := !replacing && config.PluginFamilyChanged(old, next)
+	configs, err := ma.prepareInputs(next, replacing, family)
+	if err != nil {
+		return prepared, err
+	}
+	if config.PluginFamilyChanged(old, next) {
+		if err = ma.checkFamily(configs, next); err != nil {
+			return prepared, err
 		}
-		prepared = preparedMetrics{agent: ma, inputs: configs}
+	}
+	prepared = preparedMetrics{agent: ma, inputs: configs, family: family}
+	if replacing || reflect.DeepEqual(old.HTTPProviderConfig, next.HTTPProviderConfig) && !config.ModuleFamilyChanged(old, next, config.ModuleAgentHTTPProvider) {
+		return prepared, nil
+	}
+	for _, p := range ma.InputProviders {
+		if r, ok := p.(interface {
+			PrepareReconfigure(*config.ConfigType) (func(), error)
+		}); ok {
+			apply, err := r.PrepareReconfigure(next)
+			if err != nil {
+				return prepared, &config.PrepareError{Reason: "invalid http_provider settings"}
+			}
+			prepared.providers = append(prepared.providers, apply)
+		}
 	}
 	return prepared, nil
 }
@@ -222,56 +295,17 @@ func (a *Agent) prepareMetrics(old, next *config.ConfigType) (preparedMetrics, e
 func (a *Agent) reconcile(old, next *config.ConfigType, prepared preparedMetrics) error {
 	// Discard retired agents only once their last in-flight gather has exited.
 	a.retired = slices.DeleteFunc(a.retired, func(ma *MetricsAgent) bool { return ma.drained() })
+	if len(a.applied) != len(modules) {
+		a.applied = make([]*config.ConfigType, len(modules))
+	}
 	for i, m := range modules {
-		active := a.agents[i]
-		was, want := m.enabled(old), m.enabled(next)
-		ma, metrics := active.(*MetricsAgent)
-		rebuild := metrics && ma != prepared.agent
-		if i == logsModule && !reflect.DeepEqual(old.Logs, next.Logs) {
-			rebuild = true
-			delete(a.unavailable, i)
+		if a.applied[i] == nil {
+			a.applied[i] = old
 		}
-		if active != nil && (!want || rebuild) {
-			if err := active.Stop(); err != nil {
-				return err
-			}
-			if logs, ok := active.(*LogsAgent); ok {
-				a.stoppedLogs = logs
-			}
-			if metrics && !ma.drained() {
-				a.retired = append(a.retired, ma)
-			}
-			a.agents[i] = nil
+		if err := a.reconcileModule(i, m, next, prepared); err != nil {
+			return err
 		}
-		if !want {
-			continue
-		}
-		if i == metricsModule && prepared.agent != nil {
-			prepared.agent.applyInputs(prepared.inputs, ma != prepared.agent, old.Interval() != next.Interval())
-			a.agents[i] = prepared.agent
-			delete(a.unavailable, i)
-			continue
-		}
-		if a.agents[i] == nil {
-			// A disabled build tag can make a configured module unavailable.
-			// Do not retry unchanged, unavailable modules on every signal.
-			if was && a.unavailable[i] {
-				continue
-			}
-			replacement := m.create()
-			if replacement == nil {
-				return errors.New("cannot create module")
-			}
-			if logs, ok := replacement.(*LogsAgent); ok {
-				logs.prepareReload(a.stoppedLogs)
-			}
-			if err := replacement.Start(); err != nil {
-				_ = replacement.Stop()
-				return err
-			}
-			a.agents[i] = replacement
-			delete(a.unavailable, i)
-		}
+		a.applied[i] = next
 	}
 	for _, m := range a.agents {
 		if m != nil {
@@ -279,6 +313,65 @@ func (a *Agent) reconcile(old, next *config.ConfigType, prepared preparedMetrics
 		}
 	}
 	return errors.New("no running modules")
+}
+
+// reconcileModule moves one module from the configuration it was last
+// reconciled with to next.
+func (a *Agent) reconcileModule(i int, m moduleSpec, next *config.ConfigType, prepared preparedMetrics) error {
+	old := a.applied[i]
+	active := a.agents[i]
+	was, want := m.enabled(old), m.enabled(next)
+	ma, metrics := active.(*MetricsAgent)
+	rebuild := metrics && ma != prepared.agent || !metrics && was && want && m.rebuild != nil && m.rebuild(old, next)
+	if i == logsModule && !reflect.DeepEqual(old.Logs, next.Logs) {
+		rebuild = true
+		delete(a.unavailable, i)
+	}
+	if r, ok := active.(reconfigurer); ok && was && want && !rebuild {
+		r.Reconfigure(old, next)
+	}
+	if active != nil && (!want || rebuild) {
+		if err := active.Stop(); err != nil {
+			return err
+		}
+		if logs, ok := active.(*LogsAgent); ok {
+			a.stoppedLogs = logs
+		}
+		if metrics && !ma.drained() {
+			a.retired = append(a.retired, ma)
+		}
+		a.agents[i] = nil
+	}
+	if !want {
+		return nil
+	}
+	if i == metricsModule && prepared.agent != nil {
+		prepared.agent.applyInputs(prepared.inputs, ma != prepared.agent, old.Interval() != next.Interval(), prepared.family)
+		a.agents[i] = prepared.agent
+		delete(a.unavailable, i)
+		return nil
+	}
+	if a.agents[i] == nil {
+		// A disabled build tag can make a configured module unavailable.
+		// Do not retry unchanged, unavailable modules on every signal.
+		if was && a.unavailable[i] {
+			return nil
+		}
+		replacement := m.create()
+		if replacement == nil {
+			return errors.New("cannot create module")
+		}
+		if logs, ok := replacement.(*LogsAgent); ok {
+			logs.prepareReload(a.stoppedLogs)
+		}
+		if err := replacement.Start(); err != nil {
+			_ = replacement.Stop()
+			return err
+		}
+		a.agents[i] = replacement
+		delete(a.unavailable, i)
+	}
+	return nil
 }
 
 // WaitStopped waits, at most timeout, for the inputs signalled by Stop to

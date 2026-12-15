@@ -7,12 +7,14 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/pkg/cfg"
+	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/pkg/set"
 	"flashcat.cloud/categraf/pkg/tls"
 )
@@ -36,6 +38,11 @@ type (
 		stopCh   chan struct{}
 		reloader sync.WaitGroup
 		op       InputOperation
+
+		// settingsMu guards the connection settings above, which a reload
+		// replaces while the reloader is polling. wake restarts the wait.
+		settingsMu sync.Mutex
+		wake       chan struct{}
 
 		configMap map[string]map[string]*cfg.ConfigWithFormat
 		version   string
@@ -126,10 +133,27 @@ func (hrp *HTTPProvider) Name() string {
 }
 
 func newHTTPProvider(c *config.ConfigType, op InputOperation) (*HTTPProvider, error) {
+	provider, err := httpProviderSettings(c)
+	if err != nil {
+		return nil, err
+	}
+	provider.stopCh = make(chan struct{}, 1)
+	provider.wake = make(chan struct{}, 1)
+	provider.op = op
+	provider.cache = newInnerCache()
+	return provider, nil
+}
+
+// httpProviderSettings returns a provider holding only the connection settings
+// of c, resolved with the address-family settings of c.
+func httpProviderSettings(c *config.ConfigType) (*HTTPProvider, error) {
 	if c.HTTPProviderConfig == nil {
 		return nil, fmt.Errorf("no http provider config found")
 	}
-
+	family, err := config.NetworkFamilyOf(c.Global)
+	if err != nil {
+		return nil, err
+	}
 	provider := &HTTPProvider{
 		RemoteUrl:      c.HTTPProviderConfig.RemoteUrl,
 		Headers:        c.HTTPProviderConfig.Headers,
@@ -138,19 +162,57 @@ func newHTTPProvider(c *config.ConfigType, op InputOperation) (*HTTPProvider, er
 		ClientConfig:   c.HTTPProviderConfig.ClientConfig,
 		Timeout:        c.HTTPProviderConfig.Timeout,
 		ReloadInterval: c.HTTPProviderConfig.ReloadInterval,
-		stopCh:         make(chan struct{}, 1),
-		op:             op,
-		cache:          newInnerCache(),
 	}
-
-	if err := provider.check(); err != nil {
+	if err := provider.checkWith(family.MustModule(config.ModuleAgentHTTPProvider)); err != nil {
 		return nil, err
 	}
-
 	return provider, nil
 }
 
+// PrepareReconfigure builds the connection settings of next for this running
+// provider. apply makes the next poll use them and restarts the wait with
+// the new interval; the version and the inputs already started are kept.
+func (hrp *HTTPProvider) PrepareReconfigure(next *config.ConfigType) (apply func(), err error) {
+	n, err := httpProviderSettings(next)
+	if err != nil {
+		return nil, err
+	}
+	return func() {
+		hrp.settingsMu.Lock()
+		prev, prevURL := hrp.client, hrp.RemoteUrl
+		hrp.RemoteUrl, hrp.Headers = n.RemoteUrl, n.Headers
+		hrp.AuthUsername, hrp.AuthPassword = n.AuthUsername, n.AuthPassword
+		hrp.ClientConfig, hrp.Timeout, hrp.ReloadInterval = n.ClientConfig, n.Timeout, n.ReloadInterval
+		hrp.client = n.client
+		hrp.settingsMu.Unlock()
+		if prev != nil {
+			prev.CloseIdleConnections()
+		}
+		if from, to := endpoint(prevURL), endpoint(n.RemoteUrl); from != to {
+			log.Printf("I! http provider: remote endpoint changed from %s to %s", from, to)
+		}
+		select {
+		case hrp.wake <- struct{}{}:
+		default:
+		}
+	}, nil
+}
+
+// endpoint returns the scheme and host of a remote URL, leaving out user
+// information, path and query, which may carry credentials.
+func endpoint(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "(invalid url)"
+	}
+	return u.Scheme + "://" + u.Host
+}
+
 func (hrp *HTTPProvider) check() error {
+	return hrp.checkWith(config.MustModuleFamily(config.ModuleAgentHTTPProvider))
+}
+
+func (hrp *HTTPProvider) checkWith(family netx.FamilyPolicy) error {
 	if hrp.Timeout <= 0 {
 		hrp.Timeout = 5
 	}
@@ -168,7 +230,7 @@ func (hrp *HTTPProvider) check() error {
 		return err
 	}
 
-	hrp.client = config.MustModuleFamily(config.ModuleAgentHTTPProvider).HTTPClient(&http.Client{
+	hrp.client = family.HTTPClient(&http.Client{
 		Timeout: time.Duration(hrp.Timeout) * time.Second,
 		Transport: &http.Transport{
 			TLSClientConfig: tlsc,
@@ -179,20 +241,23 @@ func (hrp *HTTPProvider) check() error {
 }
 
 func (hrp *HTTPProvider) doReq(snapshot *config.ConfigType) (*httpProviderResponse, error) {
-	req, err := http.NewRequest("GET", hrp.RemoteUrl, nil)
+	hrp.settingsMu.Lock()
+	remoteURL, headers, user, pass, client := hrp.RemoteUrl, hrp.Headers, hrp.AuthUsername, hrp.AuthPassword, hrp.client
+	hrp.settingsMu.Unlock()
+	req, err := http.NewRequest("GET", remoteURL, nil)
 	if err != nil {
 		return nil, errors.New("http provider: failed to build request")
 	}
 
-	for i := 0; i < len(hrp.Headers); i += 2 {
-		req.Header.Add(hrp.Headers[i], hrp.Headers[i+1])
-		if hrp.Headers[i] == "Host" {
-			req.Host = hrp.Headers[i+1]
+	for i := 0; i < len(headers); i += 2 {
+		req.Header.Add(headers[i], headers[i+1])
+		if headers[i] == "Host" {
+			req.Host = headers[i+1]
 		}
 	}
 
-	if hrp.AuthUsername != "" || hrp.AuthPassword != "" {
-		req.SetBasicAuth(hrp.AuthUsername, hrp.AuthPassword)
+	if user != "" || pass != "" {
+		req.SetBasicAuth(user, pass)
 	}
 
 	// build query parameters
@@ -205,7 +270,7 @@ func (hrp *HTTPProvider) doReq(snapshot *config.ConfigType) (*httpProviderRespon
 	q.Add("agent_hostname", snapshot.GetHostname())
 	req.URL.RawQuery = q.Encode()
 
-	resp, err := hrp.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, errors.New("http provider: request failed")
 	}
@@ -303,8 +368,13 @@ func (hrp *HTTPProvider) StartReloader() {
 	go func() {
 		defer hrp.reloader.Done()
 		for {
+			hrp.settingsMu.Lock()
+			interval := time.Duration(hrp.ReloadInterval) * time.Second
+			hrp.settingsMu.Unlock()
 			select {
-			case <-time.After(time.Duration(hrp.ReloadInterval) * time.Second):
+			case <-hrp.wake:
+				continue
+			case <-time.After(interval):
 				changed, err := hrp.LoadConfig(config.Config.Load())
 				if err != nil {
 					continue
@@ -343,7 +413,10 @@ func (hrp *HTTPProvider) StartReloader() {
 func (hrp *HTTPProvider) StopReloader() {
 	hrp.stopCh <- struct{}{}
 	hrp.reloader.Wait()
-	hrp.client.CloseIdleConnections()
+	hrp.settingsMu.Lock()
+	client := hrp.client
+	hrp.settingsMu.Unlock()
+	client.CloseIdleConnections()
 }
 
 func (hrp *HTTPProvider) GetInputs() ([]string, error) {
