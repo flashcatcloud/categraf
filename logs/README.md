@@ -16,7 +16,17 @@
 
 | 日志字段 | 处理 |
 | --- | --- |
-| `message` | 作为解析成功后，空 `message` 在没有堆栈时仍为空。原始 JSON 默认保留在 `content`，可用 `keep_raw_content = false` 关闭。两种格式共用 Logstash JSON 识别逻辑，无需同时提供 `@version` 和 `logger_name`。
+| `message` | 作为输出 `message`（日志正文）；有 `stack_trace` 时追加到正文并保留换行 |
+| `content` | 原始 JSON 行输出为顶层字段 `content`，兼容按 `_msg` 文本检索 |
+| `@timestamp` | 作为事件时间；无法解析时使用采集时间 |
+| `level` | 映射为 `status`：`TRACE`/`DEBUG` → `debug`，`INFO` → `info`，`WARN`/`WARNING` → `warn`，`ERROR` → `error`，`FATAL`/`CRITICAL` → `critical` |
+| `logger_name` | 输出为顶层字段 `logger` |
+| `thread_name` | 输出为顶层字段 `thread` |
+| `trace_id` / `traceId` | 输出为顶层字段 `trace_id` |
+| `span_id` / `spanId` | 输出为顶层字段 `span_id` |
+| 其他顶层字段（MDC） | 字符串、数字、布尔值统一以字符串输出为同名顶层字段；对象和数组忽略 |
+
+解析成功后，空 `message` 在没有堆栈时仍为空。原始 JSON 默认保留在 `content`，可用 `keep_raw_content = false` 关闭。两种格式共用 Logstash JSON 识别逻辑，`@version` 和 `logger_name` 均可省略。
 
 `mdc_allow_keys` 和 `mdc_deny_keys` 按原始键名筛选要提取的 MDC 标量，拒绝名单优先。由标准字段映射出的 `level`、`logger`、`thread`、`trace_id`、`span_id` 不受影响。例如，拒绝 `logger` 会过滤同名 MDC，仍可从 `logger_name` 提取日志器名称。
 
@@ -26,7 +36,7 @@
 - `spring-boot` 的纯文本回退模式支持 Micrometer 的 `[traceId-spanId]` 和 `trace_id=… span_id=…`，只提取 level/thread/logger/trace_id/span_id，不解析行内时间戳，事件时间使用采集时间。
 - JSON、TCP 和 Proto 编码均优先使用解析到的事件时间。
 - 结构化字段（`content`、`logger`、`thread`、MDC 等）通过 JSON 编码输出；`send_type=tcp`（RawEncoder）或 `use_proto=true`（ProtoEncoder）不会携带这些 extra fields，建议配合 HTTP/Kafka JSON 发送使用。
-- 非 JSON 行和缺少 `@timestamp` 的行保持原样；不支持的 `log_format` 会导致配置校验失败。
+- 未匹配的文本行和缺少 `@timestamp` 的 JSON 行保持原样；不支持的 `log_format` 会导致配置校验失败。
 
 ```toml
 [[logs.items]]
@@ -48,7 +58,7 @@ Spring Boot structured 日志是单行 JSON，不需要配置 `multi_line`。默
 `source` / `service` 的取值优先级：
 
 ```text
-配置字段 source/service > 同名标签 source/service > 运行时 source/service
+配置字段 source/service > 运行时 source/service > 同名标签 source/service
 ```
 
 `[logs]` 下可以配置对所有日志源生效的全局 `tags`；`[[logs.items]]` 下的 `tags` 会追加到对应采集项。同名 key 的优先级为：
@@ -86,7 +96,7 @@ pattern = "^mdc_(.+)$"
 replace_placeholder = "$1"
 ```
 
-规则作用于提取后的字段和全局、运行时、采集项三类标签。字段重名时优先保留未改名的目标字段。多个字段改为同一新键时，取原键字典序最靠前的值。JSON 标签重名时沿用上述标签优先级，`source` 和 `service` 按改名后的标签回退。
+规则作用于提取后的字段和全局、运行时、采集项三类标签。字段重名时优先保留未改名的目标字段。多个字段改为同一新键时，取原键字典序最靠前的值。同一层标签改名冲突时采用相同规则。不同层的 JSON 标签重名时沿用上述标签优先级，`source` 和 `service` 按改名后的标签回退。
 
 ## 文件停止与轮转宽限时间
 

@@ -101,3 +101,36 @@ func TestEmptyMessageRespectsMDCFilter(t *testing.T) {
 		}
 	}
 }
+
+func TestSparseLogstashMessageDoesNotExposeRawContent(t *testing.T) {
+	setupLogHostname(t)
+	keep := false
+	source := logsconfig.NewLogSource("app", &logsconfig.LogsConfig{
+		LogFormat: logsconfig.LogFormatSpringBoot, KeepRawContent: &keep, MDCDenyKeys: []string{"secret"},
+	})
+	for _, tc := range []struct{ line, want string }{
+		{`{"@timestamp":"2026-01-01T00:00:00Z","message":"","secret":"private"}`, ""},
+		{`{"@timestamp":"2026-01-01T00:00:00Z","message":"","stack_trace":"boom","secret":"private"}`, "boom"},
+		{`{"@timestamp":"2026-01-01T00:00:00Z","stack_trace":"boom","secret":"private"}`, "boom"},
+	} {
+		got := flushJSON(t, message.NewMessageWithSource([]byte(tc.line), "", source, 0))
+		if got["message"] != tc.want || got["secret"] != nil || got["content"] != nil {
+			t.Errorf("want only parsed body %q, got %v", tc.want, got)
+		}
+	}
+}
+
+func TestStructuredOutputDenyOnly(t *testing.T) {
+	setupLogHostname(t)
+	source := logsconfig.NewLogSource("app", &logsconfig.LogsConfig{
+		LogFormat: logsconfig.LogFormatLogstash, MDCDenyKeys: []string{"secret", "logger"},
+	})
+	line := []byte(`{"@timestamp":"2026-01-01T00:00:00Z","message":"ok","logger_name":"a.b","level":"INFO","tenant":"t1","secret":"x"}`)
+	got := flushJSON(t, message.NewMessageWithSource(line, "", source, 0))
+	if got["tenant"] != "t1" || got["logger"] != "a.b" || got["level"] != "INFO" || got["content"] != string(line) {
+		t.Fatalf("unexpected payload: %v", got)
+	}
+	if _, exists := got["secret"]; exists {
+		t.Fatal("secret should be denied")
+	}
+}

@@ -18,13 +18,13 @@ import (
 
 // Origin represents the Origin of a message
 type Origin struct {
-	Identifier string
-	LogSource  *logsconfig.LogSource
-	Offset     string
-	service    string
-	source     string
-	tags       []string
-	mergedTags []string
+	Identifier               string
+	LogSource                *logsconfig.LogSource
+	Offset                   string
+	service                  string
+	source                   string
+	runtimeStart, runtimeEnd int
+	mergedTags               []string
 }
 
 // NewOrigin returns a new Origin
@@ -32,7 +32,7 @@ func NewOrigin(source *logsconfig.LogSource) *Origin {
 	o := &Origin{
 		LogSource: source,
 	}
-	o.refreshTags()
+	o.SetTags(nil)
 	return o
 }
 
@@ -109,66 +109,88 @@ func (o *Origin) tagsToStringArray() []string {
 	return tags
 }
 
-func (o *Origin) refreshTags() {
-	var tags []string
-	if o.LogSource != nil {
-		tags = append(tags, o.LogSource.GlobalTags()...)
-		tags = append(tags, o.tags...)
-		if o.LogSource.Config != nil {
-			tags = append(tags, o.LogSource.Config.Tags...)
-		}
-	} else {
-		tags = append(tags, o.tags...)
+func tagKey(tag string) (string, int) {
+	idx := strings.IndexAny(tag, "=:")
+	if idx <= 0 {
+		return "", -1
 	}
-	o.mergedTags = tags
+	return strings.TrimSpace(tag[:idx]), idx
 }
 
 func splitTag(tag string) (string, string, bool) {
-	idx := strings.IndexAny(tag, "=:")
-	if idx < 0 {
-		return "", "", false
-	}
-
-	key := strings.TrimSpace(tag[:idx])
-	value := strings.TrimSpace(tag[idx+1:])
+	key, idx := tagKey(tag)
 	if key == "" {
 		return "", "", false
 	}
-	return key, value, true
+	return key, strings.TrimSpace(tag[idx+1:]), true
 }
 
-// SetTags sets the runtime tags of the origin.
-func (o *Origin) SetTags(tags []string) {
-	o.tags = append([]string(nil), tags...)
-	o.refreshTags()
+// SetTags captures all three tag layers for this message.
+func (o *Origin) SetTags(runtime []string) {
+	var global, item []string
+	if o.LogSource != nil {
+		global = o.LogSource.GlobalTags()
+		if o.LogSource.Config != nil {
+			item = o.LogSource.Config.Tags
+		}
+	}
+	o.runtimeStart = len(global)
+	o.runtimeEnd = len(global) + len(runtime)
+	o.mergedTags = append(o.mergedTags[:0], global...)
+	o.mergedTags = append(o.mergedTags, runtime...)
+	o.mergedTags = append(o.mergedTags, item...)
 }
 
 // RuntimeTags returns a copy of runtime tags.
 func (o *Origin) RuntimeTags() []string {
-	return append([]string(nil), o.tags...)
+	return append([]string(nil), o.mergedTags[o.runtimeStart:o.runtimeEnd]...)
 }
 
 // RenameTagKeys applies a per-message transformation without modifying shared
 // global or item tags. The merged slice retains its original priority order.
 func (o *Origin) RenameTagKeys(rename func(string) string) {
-	for i, tag := range o.mergedTags {
-		idx := strings.IndexAny(tag, "=:")
-		if idx <= 0 {
-			continue
-		}
-		key := strings.TrimSpace(tag[:idx])
+	tags := o.mergedTags
+	runtime := tags[o.runtimeStart:o.runtimeEnd]
+	item := tags[o.runtimeEnd:]
+	out := appendRenamedTags(tags[:0], tags[:o.runtimeStart], rename)
+	o.runtimeStart = len(out)
+	out = appendRenamedTags(out, runtime, rename)
+	o.runtimeEnd = len(out)
+	o.mergedTags = appendRenamedTags(out, item, rename)
+}
+
+// Resolve collisions independently in each layer. An unchanged key wins,
+// then the lexically first alias. Repeated identical keys retain the last value.
+func appendRenamedTags(out, tags []string, rename func(string) string) []string {
+	type winner struct {
+		key   string
+		index int
+	}
+	seen := make(map[string]winner, len(tags))
+	for _, tag := range tags {
+		key, idx := tagKey(tag)
 		if key == "" {
+			out = append(out, tag)
 			continue
 		}
-		if newKey := rename(key); newKey != "" && newKey != key {
-			o.mergedTags[i] = newKey + tag[idx:]
+		target := rename(key)
+		if target == "" {
+			target = key
 		}
+		if target != key {
+			tag = target + tag[idx:]
+		}
+		if old, ok := seen[target]; ok {
+			if key == target || (old.key != target && key <= old.key) {
+				out[old.index] = tag
+				seen[target] = winner{key, old.index}
+			}
+			continue
+		}
+		seen[target] = winner{key, len(out)}
+		out = append(out, tag)
 	}
-	start := 0
-	if o.LogSource != nil {
-		start = len(o.LogSource.GlobalTags())
-	}
-	copy(o.tags, o.mergedTags[start:])
+	return out
 }
 
 // SetSource sets the source of the origin.
@@ -176,25 +198,25 @@ func (o *Origin) SetSource(source string) {
 	o.source = source
 }
 
-// tagOrDefault follows the same last-key-wins order as TagsToJsonString.
-func (o *Origin) tagOrDefault(name, fallback string) string {
+// tagValue follows the same last-key-wins order as TagsToJsonString.
+func (o *Origin) tagValue(name string) string {
 	for i := len(o.mergedTags) - 1; i >= 0; i-- {
 		if key, value, ok := splitTag(o.mergedTags[i]); ok && key == name {
-			if value != "" {
-				return value
-			}
-			break
+			return value
 		}
 	}
-	return fallback
+	return ""
 }
 
-// Source prefers explicit configuration, then tags, then the runtime default.
+// Source prefers explicit configuration, then a runtime value, then tags.
 func (o *Origin) Source() string {
 	if o.LogSource != nil && o.LogSource.Config != nil && o.LogSource.Config.Source != "" {
 		return o.LogSource.Config.Source
 	}
-	return o.tagOrDefault("source", o.source)
+	if o.source != "" {
+		return o.source
+	}
+	return o.tagValue("source")
 }
 
 // SetService sets the service of the origin.
@@ -202,12 +224,15 @@ func (o *Origin) SetService(service string) {
 	o.service = service
 }
 
-// Service prefers explicit configuration, then tags, then the runtime default.
+// Service prefers explicit configuration, then a runtime value, then tags.
 func (o *Origin) Service() string {
 	if o.LogSource != nil && o.LogSource.Config != nil && o.LogSource.Config.Service != "" {
 		return o.LogSource.Config.Service
 	}
-	return o.tagOrDefault("service", o.service)
+	if o.service != "" {
+		return o.service
+	}
+	return o.tagValue("service")
 }
 
 func (o *Origin) GetIdentifier() string {
