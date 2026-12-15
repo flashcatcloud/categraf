@@ -99,20 +99,6 @@ log_format = "logstash"
 
 全局 tags 同样适用于容器日志等非文件采集项。
 
-### 重命名字段和标签
-
-在对应的 `[[logs.items]]` 下添加规则，例如去掉 `mdc_` 前缀。
-
-```toml
-[[logs.items.log_processing_rules]]
-name = "strip-mdc-prefix"
-type = "replace_key"
-pattern = "^mdc_(.+)$"
-replace_placeholder = "$1"
-```
-
-规则作用于提取后的字段和全局、运行时、采集项三类标签。字段重名时优先保留未改名的目标字段。多个字段改为同一新键时，取原键字典序最靠前的值。同一层标签改名冲突时采用相同规则。不同层的 JSON 标签重名时沿用上述标签优先级，`source` 和 `service` 按改名后的标签回退。
-
 ## 文件停止与轮转宽限时间
 
 `file_close_timeout` 控制单个文件采集器（tailer）停止或轮转时的宽限时间，单位为秒。

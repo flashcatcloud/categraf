@@ -99,9 +99,6 @@ func TestOriginTagsPayloadAndHelpers(t *testing.T) {
 	if got := o.TagsToString(); !strings.Contains(got, "sourcecategory:cat") {
 		t.Fatalf("TagsToString() = %q", got)
 	}
-	if rt := o.RuntimeTags(); len(rt) != 1 || rt[0] != "r:v" {
-		t.Fatalf("RuntimeTags() = %v", rt)
-	}
 }
 
 func TestRefreshTagsNilSource(t *testing.T) {

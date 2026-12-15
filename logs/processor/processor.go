@@ -10,8 +10,6 @@ package processor
 import (
 	"context"
 	"log"
-	"maps"
-	"slices"
 	"sync"
 	"time"
 
@@ -97,7 +95,6 @@ func (p *Processor) processMessage(msg *message.Message) {
 	}
 
 	redactedMsg = p.applyStructuredParsing(msg, redactedMsg)
-	p.applyKeyReplaceRules(msg)
 
 	p.diagnosticMessageReceiver.HandleMessage(*msg, redactedMsg)
 
@@ -158,50 +155,4 @@ func (p *Processor) applyStructuredParsing(msg *message.Message, redactedMsg []b
 		msg.ExtraFields = parsed.Fields
 	}
 	return parsed.Content
-}
-
-func (p *Processor) applyKeyReplaceRules(msg *message.Message) {
-	rules := append(p.processingRules, msg.Origin.LogSource.Config.ProcessingRules...)
-	var replaceRules []*logsconfig.ProcessingRule
-	for _, rule := range rules {
-		if rule.Type == logsconfig.ReplaceKey {
-			replaceRules = append(replaceRules, rule)
-		}
-	}
-	if len(replaceRules) == 0 {
-		return
-	}
-
-	if len(msg.ExtraFields) > 0 {
-		renamed := make(map[string]string, len(msg.ExtraFields))
-		// Unchanged keys win. For multiple aliases the first key in
-		// lexical order wins, independent of map traversal order.
-		for _, key := range slices.Sorted(maps.Keys(msg.ExtraFields)) {
-			value := msg.ExtraFields[key]
-			newKey := applyReplaceKeyRules(replaceRules, key)
-			if newKey == "" {
-				newKey = key
-			}
-			if _, exists := renamed[newKey]; exists && newKey != key {
-				continue
-			}
-			renamed[newKey] = value
-		}
-		msg.ExtraFields = renamed
-	}
-
-	msg.Origin.RenameTagKeys(func(key string) string {
-		return applyReplaceKeyRules(replaceRules, key)
-	})
-}
-
-func applyReplaceKeyRules(rules []*logsconfig.ProcessingRule, key string) string {
-	out := key
-	for _, rule := range rules {
-		if rule.Regex == nil {
-			continue
-		}
-		out = rule.Regex.ReplaceAllString(out, rule.ReplacePlaceholder)
-	}
-	return out
 }

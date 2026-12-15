@@ -18,7 +18,6 @@ const (
 	IncludeAtMatch = "include_at_match"
 	MaskSequences  = "mask_sequences"
 	MultiLine      = "multi_line"
-	ReplaceKey     = "replace_key"
 )
 
 // ProcessingRule defines an exclusion or a masking rule to
@@ -45,7 +44,7 @@ func ValidateProcessingRules(rules []*ProcessingRule) error {
 		}
 
 		switch rule.Type {
-		case ExcludeAtMatch, IncludeAtMatch, MaskSequences, MultiLine, ReplaceKey:
+		case ExcludeAtMatch, IncludeAtMatch, MaskSequences, MultiLine:
 			break
 		case "":
 			return fmt.Errorf("type must be set for processing rule `%s`", rule.Name)
@@ -77,8 +76,6 @@ func CompileProcessingRules(rules []*ProcessingRule) error {
 		case MaskSequences:
 			rule.Regex = re
 			rule.Placeholder = []byte(rule.ReplacePlaceholder)
-		case ReplaceKey:
-			rule.Regex = re
 		case MultiLine:
 			rule.Regex, err = regexp.Compile("^" + rule.Pattern)
 			if err != nil {

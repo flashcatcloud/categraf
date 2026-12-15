@@ -18,13 +18,12 @@ import (
 
 // Origin represents the Origin of a message
 type Origin struct {
-	Identifier               string
-	LogSource                *logsconfig.LogSource
-	Offset                   string
-	service                  string
-	source                   string
-	runtimeStart, runtimeEnd int
-	mergedTags               []string
+	Identifier string
+	LogSource  *logsconfig.LogSource
+	Offset     string
+	service    string
+	source     string
+	mergedTags []string
 }
 
 // NewOrigin returns a new Origin
@@ -109,16 +108,12 @@ func (o *Origin) tagsToStringArray() []string {
 	return tags
 }
 
-func tagKey(tag string) (string, int) {
+func splitTag(tag string) (string, string, bool) {
 	idx := strings.IndexAny(tag, "=:")
 	if idx <= 0 {
-		return "", -1
+		return "", "", false
 	}
-	return strings.TrimSpace(tag[:idx]), idx
-}
-
-func splitTag(tag string) (string, string, bool) {
-	key, idx := tagKey(tag)
+	key := strings.TrimSpace(tag[:idx])
 	if key == "" {
 		return "", "", false
 	}
@@ -134,63 +129,9 @@ func (o *Origin) SetTags(runtime []string) {
 			item = o.LogSource.Config.Tags
 		}
 	}
-	o.runtimeStart = len(global)
-	o.runtimeEnd = len(global) + len(runtime)
 	o.mergedTags = append(o.mergedTags[:0], global...)
 	o.mergedTags = append(o.mergedTags, runtime...)
 	o.mergedTags = append(o.mergedTags, item...)
-}
-
-// RuntimeTags returns a copy of runtime tags.
-func (o *Origin) RuntimeTags() []string {
-	return append([]string(nil), o.mergedTags[o.runtimeStart:o.runtimeEnd]...)
-}
-
-// RenameTagKeys applies a per-message transformation without modifying shared
-// global or item tags. The merged slice retains its original priority order.
-func (o *Origin) RenameTagKeys(rename func(string) string) {
-	tags := o.mergedTags
-	runtime := tags[o.runtimeStart:o.runtimeEnd]
-	item := tags[o.runtimeEnd:]
-	out := appendRenamedTags(tags[:0], tags[:o.runtimeStart], rename)
-	o.runtimeStart = len(out)
-	out = appendRenamedTags(out, runtime, rename)
-	o.runtimeEnd = len(out)
-	o.mergedTags = appendRenamedTags(out, item, rename)
-}
-
-// Resolve collisions independently in each layer. An unchanged key wins,
-// then the lexically first alias. Repeated identical keys retain the last value.
-func appendRenamedTags(out, tags []string, rename func(string) string) []string {
-	type winner struct {
-		key   string
-		index int
-	}
-	seen := make(map[string]winner, len(tags))
-	for _, tag := range tags {
-		key, idx := tagKey(tag)
-		if key == "" {
-			out = append(out, tag)
-			continue
-		}
-		target := rename(key)
-		if target == "" {
-			target = key
-		}
-		if target != key {
-			tag = target + tag[idx:]
-		}
-		if old, ok := seen[target]; ok {
-			if key == target || (old.key != target && key <= old.key) {
-				out[old.index] = tag
-				seen[target] = winner{key, old.index}
-			}
-			continue
-		}
-		seen[target] = winner{key, len(out)}
-		out = append(out, tag)
-	}
-	return out
 }
 
 // SetSource sets the source of the origin.
