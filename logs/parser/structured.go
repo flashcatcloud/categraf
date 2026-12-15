@@ -30,9 +30,8 @@ type StructuredLog struct {
 	// Timestamp is the event time from @timestamp. It is zero when the event
 	// has no parseable timestamp.
 	Timestamp time.Time
-	// Fields contains extracted fields that are added to the encoded payload
-	// as top-level fields. For Logstash events this includes the original raw
-	// JSON line under "content" and MDC key/value pairs.
+	// Fields holds extra fields for JSON output. By default, Logstash events
+	// also include the line after masking under "content".
 	Fields map[string]string
 }
 
@@ -50,8 +49,7 @@ func ParseStructuredForSource(source *logsconfig.LogSource, line []byte) *Struct
 	return parsed
 }
 
-// logstashStandardFields are handled explicitly and must not be copied into
-// the generic MDC field set.
+// logstashStandardFields lists keys excluded from generic MDC extraction.
 var logstashStandardFields = map[string]struct{}{
 	"@timestamp":  {},
 	"@version":    {},
@@ -131,19 +129,17 @@ func parseLogstashLine(line []byte, source *logsconfig.LogSource) *StructuredLog
 	}
 }
 
-// springHeader matches Spring Boot's default plain-text file pattern:
-// 2026-12-12T10:00:00.001+08:00  INFO 123 --- [demo] [pool-1] trace_id=... span_id=... a.b.Test    : hello
-// Try a thread without an application name first, so a Micrometer
-// correlation ID following the thread is not mistaken for the thread.
+// springHeader accepts an optional application name before the thread:
+// 2026-01-01T00:00:00.000Z  INFO 123 --- [demo] [main] a.b.App : ready
+// Try the thread alone first so a following correlation ID stays separate.
 var springHeader = regexp.MustCompile(`^\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d[.,]\d+(?:Z|[+-]\d\d:\d\d)? +(?P<level>[A-Z]+) +\d+ +--- +` +
 	`(?:\[[^\]\n]*\] +)??\[(?P<thread>[^\]\n]+)\] +` +
 	`(?:\[(?:(?P<trace_id>[a-fA-F0-9]{32})-(?P<span_id>[a-fA-F0-9]{16})| +)\] +|` +
 	`(?:trace_id=(?P<trace_id>[a-fA-F0-9]{32}) +)?(?:span_id=(?P<span_id>[a-fA-F0-9]{16}) +)?)` +
 	`(?P<logger>[^\s]+) +:`)
 
-// clientHeader matches the Spring Boot client style header used by some
-// internal libraries:
-// 2026-12-12 10:00:00.001 WARN  [123] [worker] [a.b.Client#?:?] - retry
+// clientHeader matches a bracketed PID, thread and logger followed by a dash:
+// 2026-01-01 00:00:00.000 WARN  [123] [worker] [a.b.Client#?:?] - retry
 var clientHeader = regexp.MustCompile(`^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d[.,]\d+ +([A-Z]+) +\[\d+\] +\[([^\]\n]+)\] +\[([^#\]\n]+)(?:#[^\]\n]*)?\] +-`)
 
 func parseSpringBootText(line []byte) *StructuredLog {

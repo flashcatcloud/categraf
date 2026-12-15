@@ -26,8 +26,7 @@ type Message struct {
 	// Optional.
 	// Used in the Serverless Agent
 	Lambda *Lambda
-	// ExtraFields contains optional structured fields extracted from the log
-	// line. They are added to the encoded payload as top-level fields.
+	// ExtraFields contains extracted fields for the JSON encoder.
 	ExtraFields map[string]string
 }
 

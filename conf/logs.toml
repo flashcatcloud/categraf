@@ -3,9 +3,9 @@
 api_key = "ef4ahfbwzwwtlwfpbertgq1i6mq0ab1q"
 ## enable log collect or not
 enable = false
-## optional global tags for all log sources, item-level tags win on duplicate keys
+## optional global tags for all log sources, item-level tags win in JSON output
 ## use key:value or key=value
-# tags = ["namespace:spring-boot", "profile:pre"]
+# tags = ["namespace:demo", "env:test"]
 ## the server receive logs, http/tcp/kafka, only kafka brokers can be multiple ip:ports with concatenation character ","
 send_to = "127.0.0.1:17878"
 ## send logs with protocol: http/tcp/kafka
@@ -91,7 +91,7 @@ container_logs_parser="containerd"
   ##           logging.structured.format.file=logstash
   ## spring-boot: Logstash JSON plus Spring Boot plain-text header fallback
   # log_format = "logstash"
-  ## keep original JSON line as top-level "content" field (default: true)
+  ## keep the line after masking as "content" in JSON output (default: true)
   # keep_raw_content = true
   ## MDC filters apply only to extracted fields. Use mask_sequences to redact raw text.
   # mdc_allow_keys = []

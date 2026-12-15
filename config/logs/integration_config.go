@@ -137,7 +137,8 @@ func (mode TailingMode) String() string {
 	return ""
 }
 
-// KeepRawContentEnabled reports whether to retain the original JSON line by default.
+// KeepRawContentEnabled reports whether to include the line after masking in JSON output.
+// It defaults to true.
 func (c *LogsConfig) KeepRawContentEnabled() bool {
 	if c.KeepRawContent == nil {
 		return true
