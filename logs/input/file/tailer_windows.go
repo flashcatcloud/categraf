@@ -131,8 +131,8 @@ func (t *Tailer) read() (int, error) {
 	if err == io.EOF || os.IsNotExist(err) {
 		return n, nil
 	} else if err != nil {
-		if t.file != nil && t.file.Source != nil {
-			t.file.Source.Status.Error(err)
+		if source := t.source.Load(); source != nil {
+			source.Status.Error(err)
 		}
 		return n, fmt.Errorf("Err: %s", err)
 	}

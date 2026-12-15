@@ -56,6 +56,9 @@ type Tailer struct {
 	// file contains the logs configuration for the file to parse (path, source, ...)
 	// If you are looking for the os.file use to read on the FS, see osFile.
 	file *File
+	// The scan key stays fixed while a pod annotation can change the source
+	// attached to subsequent messages.
+	source atomic.Pointer[logsconfig.LogSource]
 
 	fullpath string
 	osFile   *os.File
@@ -172,7 +175,7 @@ func NewTailerWithCloseTimeout(outputChan chan *message.Message, file *File, sle
 		closeTimeout = DefaultCloseTimeout
 	}
 
-	return &Tailer{
+	t := &Tailer{
 		file:            file,
 		outputChan:      outputChan,
 		decoder:         decoder,
@@ -187,6 +190,36 @@ func NewTailerWithCloseTimeout(outputChan chan *message.Message, file *File, sle
 		forceStopCtx:    forceStopCtx,
 		forceStopCancel: forceStopCancel,
 	}
+	if file != nil {
+		t.source.Store(file.Source)
+	}
+	return t
+}
+
+// refreshPodSource switches formats without reopening the file or modifying
+// the source held by messages that have already been forwarded.
+func (t *Tailer) refreshPodSource(next *logsconfig.LogSource) {
+	current := t.source.Load()
+	if current == next || current == nil || next == nil || current.Config == nil || next.Config == nil {
+		return
+	}
+	if current.Config.LogFormat == next.Config.LogFormat ||
+		next.Config.Identifier == "" || current.Config.Identifier != next.Config.Identifier {
+		return
+	}
+	if current.GetSourceType() != logsconfig.KubernetesSourceType || next.GetSourceType() != logsconfig.KubernetesSourceType {
+		return
+	}
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.started || t.readExiting || t.mode != stopModeNone {
+		return
+	}
+	current.RemoveInput(t.file.Path)
+	next.Status.Success()
+	next.AddInput(t.file.Path)
+	t.source.Store(next)
 }
 
 // Identifier returns a string that uniquely identifies a source.
@@ -217,8 +250,8 @@ func (t *Tailer) Start(offset int64, whence int) error {
 		t.mode = stopModeNormal
 		t.starting = false
 		t.mu.Unlock()
-		if t.file != nil && t.file.Source != nil {
-			t.file.Source.Status.Error(err)
+		if source := t.source.Load(); source != nil {
+			source.Status.Error(err)
 		}
 		t.stopRead()
 		t.forceStopCancel()
@@ -227,9 +260,9 @@ func (t *Tailer) Start(offset int64, whence int) error {
 		})
 		return err
 	}
-	if t.file != nil && t.file.Source != nil {
-		t.file.Source.Status.Success()
-		t.file.Source.AddInput(t.file.Path)
+	if source := t.source.Load(); source != nil {
+		source.Status.Success()
+		source.AddInput(t.file.Path)
 	}
 
 	t.mu.Lock()
@@ -238,8 +271,8 @@ func (t *Tailer) Start(offset int64, whence int) error {
 		removeInput := !t.inputRemoved
 		t.inputRemoved = true
 		t.mu.Unlock()
-		if removeInput && t.file != nil && t.file.Source != nil {
-			t.file.Source.RemoveInput(t.file.Path)
+		if source := t.source.Load(); removeInput && source != nil {
+			source.RemoveInput(t.file.Path)
 		}
 		if t.osFile != nil {
 			_ = t.osFile.Close()
@@ -345,8 +378,8 @@ func (t *Tailer) TryBeginRotation() bool {
 	}
 	t.mu.Unlock()
 
-	if removeInput && t.file != nil && t.file.Source != nil {
-		t.file.Source.RemoveInput(t.file.Path)
+	if source := t.source.Load(); removeInput && source != nil {
+		source.RemoveInput(t.file.Path)
 	}
 	return true
 }
@@ -449,8 +482,8 @@ func (t *Tailer) requestStop(mode stopMode) {
 		t.forceStopCancel()
 		return
 	}
-	if removeInput && t.file != nil && t.file.Source != nil {
-		t.file.Source.RemoveInput(t.file.Path)
+	if source := t.source.Load(); removeInput && source != nil {
+		source.RemoveInput(t.file.Path)
 	}
 }
 
@@ -661,12 +694,7 @@ func (t *Tailer) forwardMessages() {
 			continue
 		}
 
-		var src *logsconfig.LogSource
-		if t.file != nil {
-			src = t.file.Source
-		}
-
-		origin := message.NewOrigin(src)
+		origin := message.NewOrigin(t.source.Load())
 		origin.Identifier = identifier
 		origin.Offset = strconv.FormatInt(offset, 10)
 		origin.SetTags(append(t.tags, t.tagProvider.GetTags()...))
@@ -738,10 +766,10 @@ func (t *Tailer) wait() {
 
 func (t *Tailer) recordBytes(n int64) {
 	atomic.AddInt64(&t.bytesRead, n)
-	if t.file != nil && t.file.Source != nil {
-		t.file.Source.BytesRead.Add(n)
-		if t.file.Source.ParentSource != nil {
-			t.file.Source.ParentSource.BytesRead.Add(n)
+	if source := t.source.Load(); source != nil {
+		source.BytesRead.Add(n)
+		if source.ParentSource != nil {
+			source.ParentSource.BytesRead.Add(n)
 		}
 	}
 }

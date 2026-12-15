@@ -12,7 +12,11 @@
 | `logstash` | 解析 Logstash JSON 事件，适合 Spring Boot `logging.structured.format.file=logstash` |
 | `spring-boot` | 优先解析 Logstash JSON，未匹配时尝试识别下方示例中的两种文本头 |
 
-两种模式匹配到 Logstash JSON 后，按下表生成 JSON 输出。
+解析 Logstash JSON 时，两种模式都要求 `@timestamp` 为非空字符串，允许省略 `@version` 和 `logger_name`。`message` 和 `stack_trace` 出现时必须是字符串。可以只提供非空的 `stack_trace`，也可以将 `message` 设为空字符串。
+
+带有 `"ecs.version"` 或 `"ecs": {"version": …}` 的事件、正文类型不符的 JSON 和其他未匹配的行会保留过滤和脱敏后的原文。即使设置了 `keep_raw_content = false`，这些行也会作为 `message` 发送。
+
+匹配到 Logstash JSON 后，采集器按下表生成 JSON 输出。
 
 | 日志字段 | 处理 |
 | --- | --- |
@@ -24,15 +28,13 @@
 | `thread_name` | 输出为顶层字段 `thread` |
 | `trace_id` / `traceId` | 输出为顶层字段 `trace_id` |
 | `span_id` / `spanId` | 输出为顶层字段 `span_id` |
-| 其他可提取的顶层字段（MDC） | 数字和布尔值转为字符串。字符串去除首尾空白后为空时省略。跳过对象、数组、`null` 和输出保留字段 |
-
-两种模式都允许省略 `@version` 和 `logger_name`。解析成功后，空 `message` 在没有堆栈时仍为空。
+| 其他可提取的顶层字段（MDC） | 数字和布尔值转为字符串。字符串原样保留，包括首尾空白和空字符串。跳过对象、数组、`null` 和输出保留字段 |
 
 `mdc_allow_keys` 和 `mdc_deny_keys` 按原始键名筛选要提取的 MDC 标量，拒绝名单优先。由标准字段映射出的 `level`、`logger`、`thread`、`trace_id`、`span_id` 不受影响。例如，拒绝 `logger` 会过滤同名 MDC，仍可从 `logger_name` 提取日志器名称。
 
 **MDC 过滤只控制提取字段。** 默认的 `content`、正文和未匹配的原始行仍可能包含敏感值。需要脱敏时请使用 `mask_sequences`，该规则在结构化解析之前执行。
 
-要发送 `content`、`logger`、`thread` 和 MDC 等额外字段，请使用 HTTP 或 Kafka 的 JSON 输出。TCP 文本编码和 Proto 编码均不携带这些额外字段。TCP 文本协议按换行分隔消息，解析后带换行的正文或堆栈可能被接收端拆成多条记录。
+要发送 `content`、`logger`、`thread` 和 MDC 等额外字段，请使用 HTTP 或 Kafka 的 JSON 输出。TCP 文本编码和 Proto 编码均不携带这些额外字段。开启结构化解析后，TCP 文本编码将正文和堆栈中的回车、换行分别转义为字面量 `\r` 和 `\n`，保留帧末尾的换行分隔符。
 
 ### 文件采集示例
 
@@ -52,11 +54,11 @@ log_format = "logstash"
 `spring-boot` 模式可识别以下两种文本头。
 
 ```text
-2026-01-01T00:00:00.000Z  INFO 123 --- [demo] [main] a.b.App : ready
+2026-01-01T00:00:00.000Z  INFO 123 --- [demo] [group] [main] a.b.App : ready
 2026-01-01 00:00:00.000 WARN  [123] [worker] [a.b.Client#?:?] - retry
 ```
 
-匹配后保留整行正文，提取日志级别、线程和日志器名称，按级别设置 `status`。第一种格式还可识别线程名之后的 `[traceId-spanId]` 或 `trace_id=… span_id=…`，其中 trace ID 和 span ID 分别为 32 位和 16 位十六进制数。文本模式不解析行内时间戳。未匹配的文本和缺少 `@timestamp` 的 JSON 按原文传递。
+匹配后保留整行正文，提取日志级别、线程和日志器名称，按级别设置 `status`。第一种格式中，线程名之前的应用名和应用组均可省略。线程名之后可带 `[traceId-spanId]` 或 `trace_id=… span_id=…`，其中 trace ID 和 span ID 分别为 32 位和 16 位十六进制数。文本模式不解析行内时间戳。
 
 ### Kubernetes Pod 标准输出
 
@@ -69,7 +71,7 @@ metadata:
     categraf/logs.stdout.log_format: "spring-boot"
 ```
 
-创建日志源时，采集器读取 `logstash` 或 `spring-boot`。如果格式写错，采集器会记录警告并继续按文本采集。对正在采集的 Pod，直接修改或删除注解后，已有的文件采集器可能继续使用旧配置。
+创建日志源时，采集器读取 `logstash` 或 `spring-boot`。如果格式写错，采集器会记录警告并继续按文本采集。添加、修改或删除格式注解后，当采集器为同一容器和文件重新发现日志源时，后续转发的消息使用新格式。删除格式注解可恢复文本采集，已转发的消息仍使用原来的格式。
 
 ## source、service 与 tags
 
