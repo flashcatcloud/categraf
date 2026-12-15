@@ -83,6 +83,15 @@ type (
 	}
 )
 
+// NewLogSourceWithGlobalTags captures the global tags for a configured or discovered source.
+func NewLogSourceWithGlobalTags(name string, cfg *logsconfig.LogsConfig) *logsconfig.LogSource {
+	source := logsconfig.NewLogSource(name, cfg)
+	if Config != nil {
+		source.SetGlobalTags(Config.Logs.Tags)
+	}
+	return source
+}
+
 func GetLogRunPath() string {
 	if len(Config.Logs.RunPath) == 0 {
 		Config.Logs.RunPath = "/opt/categraf/run"

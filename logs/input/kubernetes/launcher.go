@@ -302,11 +302,7 @@ func (l *Launcher) getSource(pod *kubernetes.Pod, container kubernetes.Container
 		return nil, fmt.Errorf("invalid kubernetes annotation: %v", err)
 	}
 
-	source := logsconfig.NewLogSource(l.getSourceName(pod, container), cfg)
-	if coreconfig.Config != nil {
-		source.SetGlobalTags(coreconfig.Config.Logs.Tags)
-	}
-	return source, nil
+	return coreconfig.NewLogSourceWithGlobalTags(l.getSourceName(pod, container), cfg), nil
 }
 
 func buildTags(pod *kubernetes.Pod, container kubernetes.ContainerStatus) []string {
