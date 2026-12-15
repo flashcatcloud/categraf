@@ -36,31 +36,18 @@ type StructuredLog struct {
 	Fields map[string]string
 }
 
-// ParseStructured retains the standalone parser's strict Spring Boot checks
-// and raw fallback for empty events. File collection uses ParseStructuredForSource.
-// It returns nil when the line does not match the requested format; callers
-// should then keep the original line unchanged.
-func ParseStructured(format string, line []byte) *StructuredLog {
-	return parseStructured(format, line, nil)
-}
-
-// ParseStructuredForSource filters MDC keys before mapping standard fields.
+// ParseStructuredForSource parses the application line after filtering and masking.
+// A nil result leaves the line unchanged.
 func ParseStructuredForSource(source *logsconfig.LogSource, line []byte) *StructuredLog {
-	return parseStructured(source.Config.LogFormat, line, source)
-}
-
-func parseStructured(format string, line []byte, source *logsconfig.LogSource) *StructuredLog {
-	switch strings.ToLower(strings.TrimSpace(format)) {
-	case logsconfig.LogFormatLogstash:
-		return parseLogstashLine(line, source, false)
-	case logsconfig.LogFormatSpringBoot:
-		if parsed := parseLogstashLine(line, source, source == nil); parsed != nil {
-			return parsed
-		}
-		return parseSpringBootText(line)
-	default:
+	format, ok := logsconfig.ParseLogFormat(source.Config.LogFormat)
+	if !ok {
 		return nil
 	}
+	parsed := parseLogstashLine(line, source)
+	if parsed == nil && format == logsconfig.LogFormatSpringBoot {
+		return parseSpringBootText(line)
+	}
+	return parsed
 }
 
 // logstashStandardFields are handled explicitly and must not be copied into
@@ -82,7 +69,7 @@ var logstashStandardFields = map[string]struct{}{
 	"spanId":      {},
 }
 
-func parseLogstashLine(line []byte, source *logsconfig.LogSource, strictSpringBoot bool) *StructuredLog {
+func parseLogstashLine(line []byte, source *logsconfig.LogSource) *StructuredLog {
 	trimmed := bytes.TrimSpace(line)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return nil
@@ -102,9 +89,6 @@ func parseLogstashLine(line []byte, source *logsconfig.LogSource, strictSpringBo
 	messageBody := rawString(raw, "message")
 	stackTrace := rawString(raw, "stack_trace")
 
-	if strictSpringBoot && (rawString(raw, "@version") != "1" || logger == "") {
-		return nil
-	}
 	// An explicitly empty string is still a valid Logstash message.
 	rawMessage := raw["message"]
 	hasMessage := len(rawMessage) > 0 && rawMessage[0] == '"'
@@ -116,7 +100,7 @@ func parseLogstashLine(line []byte, source *logsconfig.LogSource, strictSpringBo
 	// Treat every other top-level scalar as an MDC field. Standard fields are
 	// added afterwards so they take precedence over same-named MDC keys.
 	for key, value := range raw {
-		if _, standard := logstashStandardFields[key]; standard || (source != nil && !source.AllowsMDCKey(key)) {
+		if _, standard := logstashStandardFields[key]; standard || !source.AllowsMDCKey(key) {
 			continue
 		}
 		if scalar, ok := rawScalarString(value); ok {
@@ -130,9 +114,7 @@ func parseLogstashLine(line []byte, source *logsconfig.LogSource, strictSpringBo
 	addField(fields, "span_id", firstNonEmpty(rawString(raw, "span_id"), rawString(raw, "spanId")))
 
 	body := []byte(logstashBody(messageBody, stackTrace))
-	if source == nil && len(body) == 0 {
-		body = line
-	} else if source == nil || source.Config.KeepRawContentEnabled() {
+	if source.Config.KeepRawContentEnabled() {
 		fields["content"] = string(line)
 	}
 

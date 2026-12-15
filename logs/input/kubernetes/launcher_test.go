@@ -56,3 +56,31 @@ func TestGetSourceSetsGlobalTags(t *testing.T) {
 		t.Fatalf("GlobalTags() = %v, want [env:pre team:core]", tags)
 	}
 }
+
+func TestGetSourceLogFormatAnnotation(t *testing.T) {
+	l := &Launcher{collectAll: true, serviceNameFunc: ServiceNameFromTags, kubeutil: fakeKubeUtil{}}
+	ctr := kubernetes.ContainerStatus{Name: "app", ID: "containerd://abc123"}
+	for _, tc := range []struct{ value, want string }{
+		{"logstash", "logstash"},
+		{" Spring-Boot ", "spring-boot"},
+		{"logstah", ""},
+		{"", ""},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			pod := &kubernetes.Pod{Metadata: kubernetes.PodMetadata{
+				Name: "demo", Namespace: "default", UID: "uid1",
+				Annotations: map[string]string{
+					"categraf/logs.stdout.log_format": tc.value,
+					AnnotationTopicKey:                "app-logs",
+				},
+			}}
+			src, err := l.getSource(pod, ctr)
+			if err != nil {
+				t.Fatalf("pod collection failed: %v", err)
+			}
+			if src.Config.LogFormat != tc.want || src.Config.Topic != "app-logs" {
+				t.Fatalf("got format %q, topic %q, want %q and app-logs", src.Config.LogFormat, src.Config.Topic, tc.want)
+			}
+		})
+	}
+}

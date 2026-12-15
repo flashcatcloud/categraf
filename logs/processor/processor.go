@@ -160,31 +160,6 @@ func (p *Processor) applyStructuredParsing(msg *message.Message, redactedMsg []b
 	return parsed.Content
 }
 
-var standardStructuredFields = map[string]struct{}{
-	"level":    {},
-	"logger":   {},
-	"thread":   {},
-	"trace_id": {},
-	"span_id":  {},
-	"content":  {},
-}
-
-// filterMDCFields handles already mapped fields. File sources filter original
-// keys during parsing so MDC aliases cannot bypass the deny list.
-func filterMDCFields(fields map[string]string, allow, deny []string) map[string]string {
-	if len(allow) == 0 && len(deny) == 0 {
-		return fields
-	}
-	filter := logsconfig.NewMDCFilter(allow, deny)
-	out := make(map[string]string, len(fields))
-	for key, value := range fields {
-		if _, standard := standardStructuredFields[key]; standard || filter.Allows(key) {
-			out[key] = value
-		}
-	}
-	return out
-}
-
 func (p *Processor) applyKeyReplaceRules(msg *message.Message) {
 	rules := append(p.processingRules, msg.Origin.LogSource.Config.ProcessingRules...)
 	var replaceRules []*logsconfig.ProcessingRule

@@ -49,9 +49,22 @@ log_format = "logstash"
 
 Spring Boot structured 日志是单行 JSON，不需要配置 `multi_line`。默认滚动归档文件以 `.gz` 结尾，categraf 不解压，`path` 不要匹配到 `.gz` 文件。
 
+### Kubernetes Pod 标准输出
+
+在 Pod 的 `metadata.annotations` 中指定应用日志格式。容器运行时的 Docker JSON 或 CRI 外层格式由解码器单独处理。
+
+```yaml
+metadata:
+  annotations:
+    categraf/logs.stdout.collect: "true"
+    categraf/logs.stdout.log_format: "spring-boot"
+```
+
+支持 `logstash` 和 `spring-boot`。如果格式写错，采集器会记录警告并继续按原始文本采集该 Pod 的日志。
+
 ## source、service 与 tags
 
-- `source`：日志来源类型，输出为 `fcsource`，例如 `spring-boot`、`tomcat`、`nginx`。它不是文件路径，也不参与结构化解析；使用 `spring-boot` 便于沿用现有 n9e 看板和 `log-intake.go` 的过滤逻辑。
+- `source`：日志来源类型，输出为 `fcsource`，例如 `spring-boot`、`tomcat`、`nginx`。它不是文件路径，也不参与结构化解析。
 - `service`：服务名，输出为 `fcservice`。
 - `tags`：键值标签，输出到 `fctags`。推荐写成 `key:value` 或 `key=value`；没有分隔符的 tag 不会写入 JSON 的 `fctags`。
 
@@ -60,6 +73,8 @@ Spring Boot structured 日志是单行 JSON，不需要配置 `multi_line`。默
 ```text
 配置字段 source/service > 运行时 source/service > 同名标签 source/service
 ```
+
+**升级注意**：已有采集项如果没有配置 `source` 或 `service`，运行时也没有提供对应值，但存在同名标签，原先为空的 `fcsource` 或 `fcservice` 将使用标签值。依赖空值筛选的查询需要相应调整。
 
 `[logs]` 下可以配置对所有日志源生效的全局 `tags`；`[[logs.items]]` 下的 `tags` 会追加到对应采集项。同名 key 的优先级为：
 
@@ -77,8 +92,8 @@ tags = ["namespace:spring-boot", "profile:pre"]
 type = "file"
 path = "/opt/app/logs/spring.log"
 source = "spring-boot"
-service = "rms-payment"
-tags = ["component:payment"]
+service = "my-app"
+tags = ["component:api"]
 log_format = "logstash"
 ```
 

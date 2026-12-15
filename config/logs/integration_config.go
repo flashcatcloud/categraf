@@ -137,7 +137,7 @@ func (mode TailingMode) String() string {
 	return ""
 }
 
-// Validate returns an error if the config is misconfigured
+// KeepRawContentEnabled reports whether to retain the original JSON line by default.
 func (c *LogsConfig) KeepRawContentEnabled() bool {
 	if c.KeepRawContent == nil {
 		return true
@@ -145,6 +145,18 @@ func (c *LogsConfig) KeepRawContentEnabled() bool {
 	return *c.KeepRawContent
 }
 
+// ParseLogFormat normalizes a supported application log format.
+func ParseLogFormat(value string) (string, bool) {
+	format := strings.ToLower(strings.TrimSpace(value))
+	switch format {
+	case LogFormatLogstash, LogFormatSpringBoot:
+		return format, true
+	default:
+		return "", false
+	}
+}
+
+// Validate returns an error if the config is misconfigured.
 func (c *LogsConfig) Validate() error {
 	switch {
 	case c.Type == "":
@@ -169,9 +181,7 @@ func (c *LogsConfig) Validate() error {
 		if c.Type != FileType {
 			return fmt.Errorf("log_format is only supported for file sources")
 		}
-		switch strings.ToLower(strings.TrimSpace(c.LogFormat)) {
-		case LogFormatLogstash, LogFormatSpringBoot:
-		default:
+		if _, ok := ParseLogFormat(c.LogFormat); !ok {
 			return fmt.Errorf("unsupported log_format '%v' for %v", c.LogFormat, c.Path)
 		}
 	}

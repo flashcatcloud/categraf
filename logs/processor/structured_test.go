@@ -174,37 +174,6 @@ func TestApplyStructuredParsingBranches(t *testing.T) {
 	}
 }
 
-func TestFilterMDCFields(t *testing.T) {
-	fields := map[string]string{"level": "INFO", "logger": "a.b", "tenant": "t1", "secret": "x", "other": "y"}
-	out := filterMDCFields(fields, []string{"tenant", " "}, []string{"secret", ""})
-	if out["level"] != "INFO" || out["logger"] != "a.b" {
-		t.Fatalf("standard fields lost: %v", out)
-	}
-	if out["tenant"] != "t1" {
-		t.Fatalf("tenant missing: %v", out)
-	}
-	if _, ok := out["secret"]; ok {
-		t.Fatalf("secret should be denied: %v", out)
-	}
-	if _, ok := out["other"]; ok {
-		t.Fatalf("other should be filtered: %v", out)
-	}
-}
-
-func TestFilterMDCFieldsDenyOnly(t *testing.T) {
-	fields := map[string]string{"level": "INFO", "tenant": "t1", "secret": "x"}
-	out := filterMDCFields(fields, nil, []string{"secret"})
-	if out["tenant"] != "t1" {
-		t.Fatalf("tenant missing: %v", out)
-	}
-	if _, ok := out["secret"]; ok {
-		t.Fatalf("secret should be denied: %v", out)
-	}
-	if out["level"] != "INFO" {
-		t.Fatalf("level missing: %v", out)
-	}
-}
-
 type noopDiag struct{}
 
 func (noopDiag) HandleMessage(message.Message, []byte) {}

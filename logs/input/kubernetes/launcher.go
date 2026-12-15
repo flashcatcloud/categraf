@@ -34,6 +34,7 @@ const (
 	anyV19LogFile          = "%s_*.log"
 	AnnotationRuleKey      = "categraf/logs.stdout.processing_rules"
 	AnnotationTopicKey     = "categraf/logs.stdout.topic"
+	AnnotationLogFormatKey = "categraf/logs.stdout.log_format"
 	AnnotationTagPrefixKey = "categraf/tags.prefix"
 	AnnotationCollectKey   = "categraf/logs.stdout.collect"
 )
@@ -284,6 +285,14 @@ func (l *Launcher) getSource(pod *kubernetes.Pod, container kubernetes.Container
 		cfg.Service = standardService
 	}
 	cfg.Type = logsconfig.FileType
+	if value := pod.Metadata.Annotations[AnnotationLogFormatKey]; value != "" {
+		if format, ok := logsconfig.ParseLogFormat(value); ok {
+			cfg.LogFormat = format
+		} else {
+			log.Printf("W! Ignoring invalid %s=%q for pod %s/%s, collecting as plain text",
+				AnnotationLogFormatKey, value, pod.Metadata.Namespace, pod.Metadata.Name)
+		}
+	}
 	if v := os.Getenv("HOST_MOUNT_PREFIX"); v != "" && !strings.HasPrefix(basePath, v) {
 		basePath = filepath.Join(v, basePath)
 	}

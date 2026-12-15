@@ -10,10 +10,14 @@ import (
 	"flashcat.cloud/categraf/logs/message"
 )
 
+func testLogSource(format string) *logsconfig.LogSource {
+	return logsconfig.NewLogSource("app", &logsconfig.LogsConfig{LogFormat: format})
+}
+
 func TestParseStructuredLogstash(t *testing.T) {
 	line := []byte(`{"@timestamp":"2024-01-01T10:15:00.111037681+02:00","@version":"1","message":"No active profile set","logger_name":"org.example.Application","thread_name":"main","level":"INFO","level_value":20000,"tenant_id":"t-1","retry":3,"sampled":true,"nested":{"a":1},"list":[1,2]}`)
 
-	parsed := ParseStructured(logsconfig.LogFormatLogstash, line)
+	parsed := ParseStructuredForSource(testLogSource(logsconfig.LogFormatLogstash), line)
 	if parsed == nil {
 		t.Fatal("expected a parsed event")
 	}
@@ -59,7 +63,7 @@ func TestParseStructuredLogstash(t *testing.T) {
 func TestParseStructuredLogstashStackTraceAndAliases(t *testing.T) {
 	line := []byte(`{"@timestamp":"2026-12-12T10:00:00.001Z","@version":"1","message":"failed","logger_name":"a.b.Json","thread_name":"worker-2","level":"ERROR","traceId":"0123456789abcdef0123456789abcdef","spanId":"0123456789abcdef","stack_trace":"boom\n\tat a.b.Json","logger":"mdc-logger"}`)
 
-	parsed := ParseStructured(logsconfig.LogFormatLogstash, line)
+	parsed := ParseStructuredForSource(testLogSource(logsconfig.LogFormatLogstash), line)
 	if parsed == nil {
 		t.Fatal("expected a parsed event")
 	}
@@ -91,7 +95,7 @@ func TestParseStructuredLogstashStackTraceAndAliases(t *testing.T) {
 func TestParseStructuredSpringBootJSON(t *testing.T) {
 	line := []byte(`{"@timestamp":"2026-12-12T10:00:00.001Z","@version":"1","message":"hello","logger_name":"a.b.Json","thread_name":"main","level":"WARN"}`)
 
-	parsed := ParseStructured(logsconfig.LogFormatSpringBoot, line)
+	parsed := ParseStructuredForSource(testLogSource(logsconfig.LogFormatSpringBoot), line)
 	if parsed == nil {
 		t.Fatal("expected a parsed event")
 	}
@@ -142,7 +146,7 @@ func TestParseStructuredSpringBootText(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			parsed := ParseStructured(logsconfig.LogFormatSpringBoot, []byte(tc.line))
+			parsed := ParseStructuredForSource(testLogSource(logsconfig.LogFormatSpringBoot), []byte(tc.line))
 			if parsed == nil {
 				t.Fatal("expected a parsed line")
 			}
@@ -174,13 +178,12 @@ func TestParseStructuredKeepsUnmatchedLines(t *testing.T) {
 		{"invalid json", logsconfig.LogFormatLogstash, "{not json"},
 		{"json without timestamp", logsconfig.LogFormatLogstash, `{"message":"hello","level":"INFO"}`},
 		{"json array", logsconfig.LogFormatLogstash, `[{"@timestamp":"2026-12-12T10:00:00Z","message":"hello"}]`},
-		{"spring boot with wrong version", logsconfig.LogFormatSpringBoot, `{"@timestamp":"2026-12-12T10:00:00Z","@version":"2","message":"hello","logger_name":"a.b"}`},
 		{"spring boot plain unmatched", logsconfig.LogFormatSpringBoot, "hello"},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if parsed := ParseStructured(tc.format, []byte(tc.line)); parsed != nil {
+			if parsed := ParseStructuredForSource(testLogSource(tc.format), []byte(tc.line)); parsed != nil {
 				t.Fatalf("expected no parsed event, got %+v", parsed)
 			}
 		})
@@ -208,14 +211,14 @@ func TestStatusFromLevel(t *testing.T) {
 }
 
 func TestParseStructuredUnknownFormat(t *testing.T) {
-	if got := ParseStructured("json", []byte(`{"@timestamp":"2024-01-01T10:15:00Z","message":"x"}`)); got != nil {
+	if got := ParseStructuredForSource(testLogSource("json"), []byte(`{"@timestamp":"2024-01-01T10:15:00Z","message":"x"}`)); got != nil {
 		t.Fatalf("expected nil, got %+v", got)
 	}
 }
 
 func TestParseStructuredLogstashStackTraceOnly(t *testing.T) {
 	line := []byte(`{"@timestamp":"2026-12-12T10:00:00.001Z","@version":"1","message":"","logger_name":"a.b","thread_name":"main","level":"ERROR","stack_trace":"boom"}`)
-	parsed := ParseStructured(logsconfig.LogFormatLogstash, line)
+	parsed := ParseStructuredForSource(testLogSource(logsconfig.LogFormatLogstash), line)
 	if parsed == nil {
 		t.Fatal("expected parsed")
 	}
@@ -226,7 +229,7 @@ func TestParseStructuredLogstashStackTraceOnly(t *testing.T) {
 
 func TestParseStructuredInvalidTimestampKeepsZero(t *testing.T) {
 	line := []byte(`{"@timestamp":"not-a-time","@version":"1","message":"hello","logger_name":"a.b","thread_name":"main","level":"INFO"}`)
-	parsed := ParseStructured(logsconfig.LogFormatLogstash, line)
+	parsed := ParseStructuredForSource(testLogSource(logsconfig.LogFormatLogstash), line)
 	if parsed == nil {
 		t.Fatal("expected parsed")
 	}
@@ -240,35 +243,22 @@ func TestParseStructuredInvalidTimestampKeepsZero(t *testing.T) {
 
 func TestParseStructuredNonStringTimestamp(t *testing.T) {
 	line := []byte(`{"@timestamp":123,"@version":"1","message":"hello","logger_name":"a.b","thread_name":"main","level":"INFO"}`)
-	if got := ParseStructured(logsconfig.LogFormatLogstash, line); got != nil {
+	if got := ParseStructuredForSource(testLogSource(logsconfig.LogFormatLogstash), line); got != nil {
 		t.Fatalf("expected nil for non-string timestamp, got %+v", got)
 	}
 }
 
-func TestParseStructuredSpringBootMissingLogger(t *testing.T) {
-	line := []byte(`{"@timestamp":"2026-12-12T10:00:00Z","@version":"1","message":"hello","thread_name":"main","level":"INFO"}`)
-	if got := ParseStructured(logsconfig.LogFormatSpringBoot, line); got != nil {
-		t.Fatalf("expected nil, got %+v", got)
-	}
-}
-
-func TestParseStructuredLogstashNoMessageNoStack(t *testing.T) {
-	line := []byte(`{"@timestamp":"2026-12-12T10:00:00.001Z","@version":"1","message":"","logger_name":"a.b","thread_name":"main","level":"ERROR"}`)
-	parsed := ParseStructured(logsconfig.LogFormatLogstash, line)
-	if parsed == nil {
-		t.Fatal("expected parsed")
-	}
-	if got := string(parsed.Content); got != string(line) {
-		t.Fatalf("content = %q, want original line", got)
-	}
-	if _, exists := parsed.Fields["content"]; exists {
-		t.Fatal("content field should not be added when no parsed body")
+func TestSpringBootAcceptsOtherVersionsWithoutLogger(t *testing.T) {
+	line := []byte(`{"@timestamp":"2026-12-12T10:00:00Z","@version":"2","message":"hello","thread_name":"main","level":"INFO"}`)
+	got := ParseStructuredForSource(testLogSource(logsconfig.LogFormatSpringBoot), line)
+	if got == nil || string(got.Content) != "hello" || got.Fields["thread"] != "main" {
+		t.Fatalf("expected a parsed event, got %+v", got)
 	}
 }
 
 func TestParseStructuredLogstashMissingCoreFields(t *testing.T) {
 	line := []byte(`{"@timestamp":"2026-12-12T10:00:00Z","@version":"1","foo":"bar"}`)
-	if got := ParseStructured(logsconfig.LogFormatLogstash, line); got != nil {
+	if got := ParseStructuredForSource(testLogSource(logsconfig.LogFormatLogstash), line); got != nil {
 		t.Fatalf("expected nil, got %+v", got)
 	}
 }
