@@ -19,6 +19,7 @@ import (
 
 	"github.com/cenkalti/backoff"
 
+	coreconfig "flashcat.cloud/categraf/config"
 	logsconfig "flashcat.cloud/categraf/config/logs"
 	"flashcat.cloud/categraf/logs/errors"
 	"flashcat.cloud/categraf/logs/service"
@@ -292,7 +293,11 @@ func (l *Launcher) getSource(pod *kubernetes.Pod, container kubernetes.Container
 		return nil, fmt.Errorf("invalid kubernetes annotation: %v", err)
 	}
 
-	return logsconfig.NewLogSource(l.getSourceName(pod, container), cfg), nil
+	source := logsconfig.NewLogSource(l.getSourceName(pod, container), cfg)
+	if coreconfig.Config != nil {
+		source.SetGlobalTags(coreconfig.Config.Logs.Tags)
+	}
+	return source, nil
 }
 
 func buildTags(pod *kubernetes.Pod, container kubernetes.ContainerStatus) []string {

@@ -3,6 +3,9 @@
 api_key = "ef4ahfbwzwwtlwfpbertgq1i6mq0ab1q"
 ## enable log collect or not
 enable = false
+## optional global tags for all log sources, item-level tags win on duplicate keys
+## use key:value or key=value
+# tags = ["namespace:spring-boot", "profile:pre"]
 ## the server receive logs, http/tcp/kafka, only kafka brokers can be multiple ip:ports with concatenation character ","
 send_to = "127.0.0.1:17878"
 ## send logs with protocol: http/tcp/kafka
@@ -83,3 +86,13 @@ container_logs_parser="containerd"
   path = "/opt/tomcat/logs/*.txt"
   source = "tomcat"
   service = "my_service"
+  ## optional structured log parsing for file inputs
+  ## logstash: parse Logstash JSON lines, e.g. Spring Boot
+  ##           logging.structured.format.file=logstash
+  ## spring-boot: Logstash JSON plus Spring Boot plain-text header fallback
+  # log_format = "logstash"
+  ## keep original JSON line as top-level "content" field (default: true)
+  # keep_raw_content = true
+  ## optional MDC allow/deny keys for structured parsing
+  # mdc_allow_keys = []
+  # mdc_deny_keys = []

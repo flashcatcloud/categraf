@@ -665,6 +665,7 @@ func (t *Tailer) forwardMessages() {
 		if t.file != nil {
 			src = t.file.Source
 		}
+
 		origin := message.NewOrigin(src)
 		origin.Identifier = identifier
 		origin.Offset = strconv.FormatInt(offset, 10)

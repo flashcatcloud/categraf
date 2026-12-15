@@ -50,6 +50,7 @@ type LogSource struct {
 	LatencyStats *StatsTracker
 	// Determine if it is a containerd CRI environment, if yes , containerdFlg is Y
 	containerdFlg string
+	globalTags    []string
 }
 
 // NewLogSource creates a new log source.
@@ -65,6 +66,16 @@ func NewLogSource(name string, config *LogsConfig) *LogSource {
 		info:         make(map[string]InfoProvider),
 		LatencyStats: NewStatsTracker(time.Hour*24, time.Hour),
 	}
+}
+
+// SetGlobalTags sets global [logs].tags captured once at source creation.
+func (s *LogSource) SetGlobalTags(tags []string) {
+	s.globalTags = append([]string(nil), tags...)
+}
+
+// GlobalTags returns the global [logs].tags associated with this source.
+func (s *LogSource) GlobalTags() []string {
+	return s.globalTags
 }
 
 // AddInput registers an input as being handled by this source.

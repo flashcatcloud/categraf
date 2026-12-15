@@ -26,6 +26,9 @@ type Message struct {
 	// Optional.
 	// Used in the Serverless Agent
 	Lambda *Lambda
+	// ExtraFields contains optional structured fields extracted from the log
+	// line. They are added to the encoded payload as top-level fields.
+	ExtraFields map[string]string
 }
 
 // Lambda is a struct storing information about the Lambda function and function execution.
@@ -71,6 +74,11 @@ func (m *Message) GetStatus() string {
 		m.status = StatusInfo
 	}
 	return m.status
+}
+
+// SetStatus sets the status of the message.
+func (m *Message) SetStatus(status string) {
+	m.status = status
 }
 
 // GetLatency returns the latency delta from ingestion time until now

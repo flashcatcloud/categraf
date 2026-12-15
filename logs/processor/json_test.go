@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"flashcat.cloud/categraf/config"
 	logsconfig "flashcat.cloud/categraf/config/logs"
@@ -83,5 +84,128 @@ func checkHTTPDelivery(t *testing.T, payload []byte, apiKey string) {
 	defer destination.Close()
 	if err := destination.Send(payload); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestJSONEncoderExtraFields(t *testing.T) {
+	oldConfig, oldHost := config.Config, config.HostInfo
+	t.Cleanup(func() { config.Config, config.HostInfo = oldConfig, oldHost })
+	config.Config = &config.ConfigType{}
+	config.HostInfo = &config.HostInfoCache{}
+	config.HostInfo.SetHostname("test-agent")
+
+	source := logsconfig.NewLogSource("test", &logsconfig.LogsConfig{Path: "app.log", Source: "spring-boot", Service: "demo"})
+	source.SetSourceType(logsconfig.FileType)
+	msg := message.NewMessageWithSource([]byte("failed\nboom"), message.StatusError, source, 0)
+	msg.Timestamp = time.Date(2024, 1, 1, 8, 15, 0, 111037681, time.UTC)
+	msg.ExtraFields = map[string]string{
+		"level":    "ERROR",
+		"logger":   "a.b.Json",
+		"thread":   "worker-2",
+		"trace_id": "0123456789abcdef0123456789abcdef",
+		"content":  `{"raw":true}`,
+		"fcsource": "must-not-override",
+		"empty":    "",
+	}
+
+	payload, err := processor.JSONEncoder.Encode(msg, msg.Content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record map[string]any
+	if err := json.Unmarshal(payload, &record); err != nil {
+		t.Fatal(err)
+	}
+	if record["message"] != "failed\nboom" || record["status"] != message.StatusError {
+		t.Fatalf("unexpected record: %v", record)
+	}
+	if record["timestamp"] != float64(msg.Timestamp.UnixMilli()) {
+		t.Fatalf("timestamp = %v, want event time", record["timestamp"])
+	}
+	for key, want := range map[string]string{
+		"level":    "ERROR",
+		"logger":   "a.b.Json",
+		"thread":   "worker-2",
+		"trace_id": "0123456789abcdef0123456789abcdef",
+		"content":  `{"raw":true}`,
+		"fcsource": "spring-boot",
+	} {
+		if got := record[key]; got != want {
+			t.Errorf("%s = %v, want %q", key, got, want)
+		}
+	}
+	if _, exists := record["empty"]; exists {
+		t.Error("empty extra field was encoded")
+	}
+}
+
+func TestJSONEncoderReservedMsgKeyAndAccuracy(t *testing.T) {
+	oldConfig, oldHost := config.Config, config.HostInfo
+	t.Cleanup(func() { config.Config, config.HostInfo = oldConfig, oldHost })
+	config.Config = &config.ConfigType{}
+	config.HostInfo = &config.HostInfoCache{}
+	config.HostInfo.SetHostname("test-agent")
+	config.Config.Logs.SendType = "kafka"
+	config.Config.Logs.Topic = "global-topic"
+	config.Config.Logs.Accuracy = "s"
+
+	source := logsconfig.NewLogSource("test", &logsconfig.LogsConfig{Path: "app.log", Source: "spring-boot", Service: "demo", Topic: "item-topic"})
+	source.SetSourceType(logsconfig.FileType)
+	msg := message.NewMessageWithSource([]byte("hello"), message.StatusInfo, source, 0)
+	msg.Timestamp = time.Date(2024, 1, 1, 0, 0, 1, 500000000, time.UTC)
+	msg.ExtraFields = map[string]string{
+		"msg_key": "should-not-override",
+		"empty":   "",
+		"tenant":  "t1",
+	}
+
+	payload, err := processor.JSONEncoder.Encode(msg, msg.Content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record map[string]any
+	if err := json.Unmarshal(payload, &record); err != nil {
+		t.Fatal(err)
+	}
+	if record["topic"] != "item-topic" {
+		t.Fatalf("topic = %v, want item-topic", record["topic"])
+	}
+	if record["msg_key"] != "test-agent/app.log" {
+		t.Fatalf("msg_key = %v, want generated key", record["msg_key"])
+	}
+	if record["timestamp"] != float64(1704067201) {
+		t.Fatalf("timestamp = %v, want seconds", record["timestamp"])
+	}
+	if record["tenant"] != "t1" {
+		t.Fatalf("tenant = %v, want t1", record["tenant"])
+	}
+	if _, exists := record["empty"]; exists {
+		t.Fatal("empty field should be omitted")
+	}
+}
+
+func TestJSONEncoderAccuracyMinute(t *testing.T) {
+	oldConfig, oldHost := config.Config, config.HostInfo
+	t.Cleanup(func() { config.Config, config.HostInfo = oldConfig, oldHost })
+	config.Config = &config.ConfigType{}
+	config.HostInfo = &config.HostInfoCache{}
+	config.HostInfo.SetHostname("test-agent")
+	config.Config.Logs.Accuracy = "m"
+
+	source := logsconfig.NewLogSource("test", &logsconfig.LogsConfig{Path: "app.log", Source: "s", Service: "svc"})
+	msg := message.NewMessageWithSource([]byte("hello"), message.StatusInfo, source, 0)
+	msg.Timestamp = time.Date(2024, 1, 1, 0, 1, 30, 0, time.UTC)
+	msg.ExtraFields = map[string]string{"k": "v"}
+
+	payload, err := processor.JSONEncoder.Encode(msg, msg.Content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record map[string]any
+	if err := json.Unmarshal(payload, &record); err != nil {
+		t.Fatal(err)
+	}
+	if record["timestamp"] != float64(1704067260000/60000) {
+		t.Fatalf("timestamp = %v", record["timestamp"])
 	}
 }

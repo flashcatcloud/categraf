@@ -159,6 +159,14 @@ func NewLogsAgent() AgentModule {
 	}
 }
 
+func newLogSource(name string, cfg *logsconfig.LogsConfig) *logsconfig.LogSource {
+	source := logsconfig.NewLogSource(name, cfg)
+	if coreconfig.Config != nil {
+		source.SetGlobalTags(coreconfig.Config.Logs.Tags)
+	}
+	return source
+}
+
 func (la *LogsAgent) Start() error {
 	la.startInner()
 	if coreconfig.EnableCollectContainer() {
@@ -166,7 +174,7 @@ func (la *LogsAgent) Start() error {
 		if util.Debug() {
 			log.Println("Adding ContainerCollectAll source to the Logs Agent")
 		}
-		kubesource := logsconfig.NewLogSource(logsconfig.ContainerCollectAll,
+		kubesource := newLogSource(logsconfig.ContainerCollectAll,
 			&logsconfig.LogsConfig{
 				Type:    coreconfig.Kubernetes,
 				Service: "docker",
@@ -181,7 +189,7 @@ func (la *LogsAgent) Start() error {
 		if c == nil {
 			continue
 		}
-		source := logsconfig.NewLogSource(c.Name, c)
+		source := newLogSource(c.Name, c)
 		if err := c.Validate(); err != nil {
 			log.Println("W! Invalid logs configuration:", err)
 			source.Status.Error(err)

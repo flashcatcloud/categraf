@@ -2,6 +2,83 @@
 
 日志采集模块源自 Datadog logs-agent。完整配置示例见 [conf/logs.toml](../conf/logs.toml)。
 
+## 结构化日志解析
+
+文件采集项可通过 `log_format` 开启结构化解析；不配置时保持原始日志行。
+
+| `log_format` | 行为 |
+| --- | --- |
+| 不配置 | 按原始文本采集，不解析 |
+| `logstash` | 解析 Logstash JSON 事件，适合 Spring Boot `logging.structured.format.file=logstash` |
+| `spring-boot` | 优先解析 Logstash JSON；不是 JSON 时兼容 Spring Boot 默认文本格式和 client 文本格式 |
+
+`logstash` 的字段映射：
+
+| 日志字段 | 处理 |
+| --- | --- |
+| `message` | 作为输出 `message`（日志正文）；有 `stack_trace` 时追加到正文并保留换行 |
+| `content` | 原始 JSON 行输出为顶层字段 `content`，兼容按 `_msg` 文本检索 |
+| `@timestamp` | 作为事件时间；无法解析时使用采集时间 |
+| `level` | 映射为 `status`：`TRACE`/`DEBUG` → `debug`，`INFO` → `info`，`WARN`/`WARNING` → `warn`，`ERROR` → `error`，`FATAL`/`CRITICAL` → `critical` |
+| `logger_name` | 输出为顶层字段 `logger` |
+| `thread_name` | 输出为顶层字段 `thread` |
+| `trace_id` / `traceId` | 输出为顶层字段 `trace_id` |
+| `span_id` / `spanId` | 输出为顶层字段 `span_id` |
+| 其他顶层字段（MDC） | 字符串、数字、布尔值统一以字符串输出为同名顶层字段；对象和数组忽略 |
+
+输出 `message` 是清理后的日志正文，原始 JSON 默认保留在顶层字段 `content` 中，两者可同时使用。MDC 字段默认全量输出（仅标量）；可按需用 `mdc_allow_keys` / `mdc_deny_keys` 控制 MDC 白/黑名单（标准字段 `level/logger/thread/trace_id/span_id/content` 不受白名单限制），用 `keep_raw_content = false` 关闭原始 JSON 行输出。
+
+说明：
+- `spring-boot` 的纯文本回退模式只提取 level/thread/logger/trace_id/span_id，不解析行内时间戳，事件时间使用采集时间。
+- 结构化字段（`content`、`logger`、`thread`、MDC 等）通过 JSON 编码输出；`send_type=tcp`（RawEncoder）或 `use_proto=true`（ProtoEncoder）不会携带这些 extra fields，建议配合 HTTP/Kafka JSON 发送使用。
+- 非 JSON 行和缺少 `@timestamp` 的行保持原样；不支持的 `log_format` 会导致配置校验失败。
+
+```toml
+[[logs.items]]
+type = "file"
+path = "/opt/logs/spring-boot/spring.log"
+source = "spring-boot"
+service = "my-app"
+log_format = "logstash"
+```
+
+Spring Boot structured 日志是单行 JSON，不需要配置 `multi_line`。默认滚动归档文件以 `.gz` 结尾，categraf 不解压，`path` 不要匹配到 `.gz` 文件。
+
+## source、service 与 tags
+
+- `source`：日志来源类型，输出为 `fcsource`，例如 `spring-boot`、`tomcat`、`nginx`。它不是文件路径，也不参与结构化解析；使用 `spring-boot` 便于沿用现有 n9e 看板和 `log-intake.go` 的过滤逻辑。
+- `service`：服务名，输出为 `fcservice`。
+- `tags`：键值标签，输出到 `fctags`。推荐写成 `key:value` 或 `key=value`；没有分隔符的 tag 不会写入 JSON 的 `fctags`。
+
+`source` / `service` 的取值优先级：
+
+```text
+配置字段 source/service > 运行时 source/service
+```
+
+`[logs]` 下可以配置对所有日志源生效的全局 `tags`；`[[logs.items]]` 下的 `tags` 会追加到对应采集项。同名 key 的优先级为：
+
+```text
+[[logs.items]].tags > 运行时标签（如 filename） > [logs].tags
+```
+
+示例：
+
+```toml
+[logs]
+tags = ["namespace:spring-boot", "profile:pre"]
+
+[[logs.items]]
+type = "file"
+path = "/opt/app/logs/spring.log"
+source = "spring-boot"
+service = "rms-payment"
+tags = ["component:payment"]
+log_format = "logstash"
+```
+
+全局 tags 同样适用于容器日志等非文件采集项。
+
 ## 文件停止与轮转宽限时间
 
 `file_close_timeout` 控制单个文件采集器（tailer）停止或轮转时的宽限时间，单位为秒。

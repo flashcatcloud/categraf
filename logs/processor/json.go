@@ -36,6 +36,18 @@ type jsonPayload struct {
 	MsgKey    string `json:"msg_key,omitempty"`
 }
 
+var reservedPayloadFields = map[string]struct{}{
+	"message":        {},
+	"status":         {},
+	"timestamp":      {},
+	"agent_hostname": {},
+	"fcservice":      {},
+	"fcsource":       {},
+	"fctags":         {},
+	"topic":          {},
+	"msg_key":        {},
+}
+
 // Encode encodes a message into a JSON byte array.
 func (j *jsonEncoder) Encode(msg *message.Message, redactedMsg []byte) ([]byte, error) {
 	ts := time.Now().UTC()
@@ -65,15 +77,40 @@ func (j *jsonEncoder) Encode(msg *message.Message, redactedMsg []byte) ([]byte, 
 		msgKey = msg.GetHostname() + "/" + msg.Origin.GetIdentifier()
 	}
 
-	return json.Marshal(jsonPayload{
-		Message:   toValidUtf8(redactedMsg),
-		Status:    msg.GetStatus(),
-		Timestamp: timestamp,
-		Hostname:  msg.GetHostname(),
-		Service:   msg.Origin.Service(),
-		Source:    msg.Origin.Source(),
-		Tags:      msg.Origin.TagsToJsonString(),
-		Topic:     topic,
-		MsgKey:    msgKey,
-	})
+	if len(msg.ExtraFields) == 0 {
+		return json.Marshal(jsonPayload{
+			Message:   toValidUtf8(redactedMsg),
+			Status:    msg.GetStatus(),
+			Timestamp: timestamp,
+			Hostname:  msg.GetHostname(),
+			Service:   msg.Origin.Service(),
+			Source:    msg.Origin.Source(),
+			Tags:      msg.Origin.TagsToJsonString(),
+			Topic:     topic,
+			MsgKey:    msgKey,
+		})
+	}
+
+	fields := make(map[string]interface{}, 9+len(msg.ExtraFields))
+	fields["message"] = toValidUtf8(redactedMsg)
+	fields["status"] = msg.GetStatus()
+	fields["timestamp"] = timestamp
+	fields["agent_hostname"] = msg.GetHostname()
+	fields["fcservice"] = msg.Origin.Service()
+	fields["fcsource"] = msg.Origin.Source()
+	fields["fctags"] = msg.Origin.TagsToJsonString()
+	fields["topic"] = topic
+	if msgKey != "" {
+		fields["msg_key"] = msgKey
+	}
+	for key, value := range msg.ExtraFields {
+		if value == "" {
+			continue
+		}
+		if _, reserved := reservedPayloadFields[key]; reserved {
+			continue
+		}
+		fields[key] = value
+	}
+	return json.Marshal(fields)
 }
