@@ -92,7 +92,7 @@ func (a *RegistryAuditor) Resuming(id string, mode string) bool {
 
 // Start starts the Auditor
 func (a *RegistryAuditor) Start() {
-	a.createChannels()
+	a.PrepareChannels()
 	recovered := a.recoverRegistry()
 	for id, entry := range a.resume {
 		recovered[id] = &entry
@@ -114,9 +114,14 @@ func (a *RegistryAuditor) Stop() {
 	}
 }
 
-func (a *RegistryAuditor) createChannels() {
+// PrepareChannels lets an idle pipeline connect before the old auditor
+// has released the registry. Start alone opens and updates the registry.
+func (a *RegistryAuditor) PrepareChannels() {
 	a.chansMutex.Lock()
 	defer a.chansMutex.Unlock()
+	if a.inputChan != nil {
+		return
+	}
 	a.inputChan = make(chan *message.Message, config.ChanSize())
 	a.done = make(chan struct{})
 }

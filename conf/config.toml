@@ -2,10 +2,10 @@
 # whether print configs
 print_configs = false
 
-# Reload automatically when config.toml, other files in this directory or
-# input.* directories change, as if SIGHUP was sent. Anyone who can write the
-# configuration directory can then change writers, enable ibex or exec inputs
-# without any other permission, so protect the directory before turning it on.
+# Watch the main configuration and input.* directories. Input-only edits
+# reload just the affected plugins. Prefer manual reloads on NFS or SMB.
+# Restrict write access first. Anyone able to edit these files can redirect
+# data or run commands as the agent through ibex or exec without SIGHUP.
 # The switch itself changes on restart, SIGHUP or Windows paramchange only.
 watch_configs = false
 

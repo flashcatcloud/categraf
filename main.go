@@ -73,6 +73,10 @@ func main() {
 		return
 	}
 
+	// Queue reloads during config loading, WaitHosts and module startup.
+	signal.Notify(signals, syscall.SIGHUP)
+	defer signal.Stop(signals)
+
 	// init configs
 	if err := config.InitConfig(*configDir, *debugLevel, *debugMode, *testMode, *interval, *inputFilters); err != nil {
 		log.Fatalln("F! failed to init config:", err)
@@ -113,11 +117,12 @@ func initWriters() {
 	}
 }
 
-func handleSignal(ag *agent.Agent) {
+var signals = make(chan os.Signal, 16)
 
-	sc := make(chan os.Signal, 16)
+func handleSignal(ag *agent.Agent) {
+	sc := signals
 	// syscall.SIGUSR2 == 0xc , not available on windows
-	signal.Notify(sc, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGPIPE)
+	signal.Notify(sc, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGPIPE)
 
 EXIT:
 	for {

@@ -264,7 +264,7 @@ func TestWatchPartialInputKeepsRunning(t *testing.T) {
 	failures := config.ReloadMetrics().Failure
 	e.write("input.mem/mem.toml", "interval =")
 	e.settle(2)
-	if config.ReloadMetrics().Failure != failures+1 || e.reader("mem") != before || e.logs.count("cannot decode running inputs [local.mem]") != 1 {
+	if config.ReloadMetrics().Failure != failures+1 || e.reader("mem") != before || e.logs.count("failed to decode local.mem") != 1 {
 		t.Fatal("half-written input stopped the running input")
 	}
 	e.write("input.mem/mem.toml", "interval = 40")
@@ -318,7 +318,7 @@ func TestWatchStaleCallbackIgnored(t *testing.T) {
 	}
 	e.write("config.toml", "[global]\nhostname='c'")
 	before := config.ReloadMetrics()
-	e.a.reloadFromWatch(stale)
+	e.a.reloadFromWatch(stale, nil)
 	if config.ReloadMetrics() != before || config.Config.Load().GetHostname() != "b" {
 		t.Fatal("stopped watcher reloaded")
 	}
@@ -339,4 +339,84 @@ func TestWatchManyInputDirs(t *testing.T) {
 	}
 	e.write(fmt.Sprintf("input.x%03d/x.toml", n-1), "")
 	e.settle(2)
+}
+
+func TestWatchOnlyChangedInputs(t *testing.T) {
+	e := newWatchEnv(t, "[global]\nwatch_configs=true")
+	e.write("input.mem/mem.toml", "interval=10")
+	e.write("input.cpu/cpu.toml", "interval=12")
+	e.settle(1)
+	mem, cpu := e.reader("mem"), e.reader("cpu")
+	if mem == nil || cpu == nil {
+		t.Fatal("inputs not started")
+	}
+	base := config.Config.Load()
+	e.write("input.mem/mem.toml", "interval=20")
+	e.settle(2)
+	if e.reader("mem") == mem || e.reader("cpu") != cpu || config.Config.Load() != base {
+		t.Fatal("input-only reload touched another reader or the main snapshot")
+	}
+	mem = e.reader("mem")
+	e.write("input.mem/mem.toml", "interval=20")
+	e.settle(3)
+	if e.reader("mem") != mem {
+		t.Fatal("identical contents restarted reader")
+	}
+
+	// A failed main change must not block later plugin-only edits.
+	e.write("config.toml", "[invalid")
+	e.settle(4)
+	e.write("input.mem/mem.toml", "interval=40")
+	e.settle(5)
+	if r := e.reader("mem"); r == nil || time.Duration(r.input.GetInterval()) != 40*time.Second || e.reader("cpu") != cpu {
+		t.Fatal("plugin-only edit depended on invalid main configuration")
+	}
+	e.write("input.mem/mem.toml", "interval=50")
+	e.write("config.toml", "[global]\nwatch_configs=true\nhostname='mixed'")
+	e.settle(6)
+	if config.Config.Load().GetHostname() != "mixed" || e.reader("cpu") == cpu || time.Duration(e.reader("mem").input.GetInterval()) != 50*time.Second {
+		t.Fatal("mixed batch did not perform one full reload")
+	}
+}
+
+func TestWatchRetryReadWithoutAnotherEvent(t *testing.T) {
+	e := newWatchEnv(t, "[global]\nwatch_configs=true")
+	path := filepath.Join(e.dir, "config.toml")
+	e.write("config.toml", "[global]\nwatch_configs=true\nhostname='retry'")
+	if err := os.Chmod(path, 0); err != nil {
+		t.Skip(err)
+	}
+	if _, err := os.ReadFile(path); err == nil {
+		_ = os.Chmod(path, 0600)
+		t.Skip("current user can read mode 000")
+	}
+	failures := config.ReloadMetrics().Failure
+	time.Sleep(watchQuiet + 150*time.Millisecond)
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	e.settle(1)
+	if config.Config.Load().GetHostname() != "retry" || config.ReloadMetrics().Failure != failures {
+		t.Fatal("failed to retry locked configuration")
+	}
+}
+
+func TestReloadUnreadableInput(t *testing.T) {
+	e := newWatchEnv(t, "[global]\nhostname='before'")
+	e.write("input.mem/mem.toml", "interval=10")
+	if err := e.a.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	mem := e.reader("mem")
+	if err := os.Symlink("missing", filepath.Join(e.dir, "input.mem", "missing.toml")); err != nil {
+		t.Skip(err)
+	}
+	e.write("input.cpu/cpu.toml", "interval=20")
+	e.write("config.toml", "[global]\nhostname='after'")
+	if err := e.a.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if mem == nil || e.reader("mem") != mem || e.reader("cpu") == nil || config.Config.Load().GetHostname() != "after" || e.logs.count("failed to read local.mem") != 1 {
+		t.Fatal("unreadable file interrupted reload or silently retired its reader")
+	}
 }

@@ -1,11 +1,12 @@
 package agent
 
 import (
-	"bytes"
 	"errors"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,7 +17,7 @@ import (
 )
 
 // watchSource is the reload trigger reported for file changes.
-const watchSource = "file_watch"
+const watchSource = config.WatchSource
 
 // Saving one file emits several events (truncate, write, an editor's rename),
 // and distribution tools write several files in a row. Reload once after the
@@ -55,7 +56,7 @@ func (a *Agent) syncWatch() {
 			return
 		}
 		a.watch = cw
-		go cw.run(func() { a.reloadFromWatch(cw) })
+		go cw.run(func(keys []string) { a.reloadFromWatch(cw, keys) })
 		log.Printf("I! config file watch enabled dir=%s", cw.dir)
 	case !want && a.watch != nil:
 		a.watch.stop()
@@ -64,46 +65,25 @@ func (a *Agent) syncWatch() {
 	}
 }
 
-var errIncomplete = errors.New("configuration file incomplete")
-
 // reloadFromWatch reloads for cw only while it is still the active watcher:
 // an explicit reload may have stopped it while this call waited for the lock.
 // A file-triggered reload never starts or stops watching, so a truncated file
 // cannot switch it off; the switch follows restarts and explicit reloads.
-func (a *Agent) reloadFromWatch(cw *configWatcher) {
+func (a *Agent) reloadFromWatch(cw *configWatcher, keys []string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.running || a.watch != cw {
 		return
 	}
+	if len(keys) != 0 {
+		if ma, ok := a.agents[metricsModule].(*MetricsAgent); ok {
+			_ = config.ReloadInputs(keys, func() error { return ma.reloadLocalInputs(keys) })
+		}
+		return
+	}
 	if a.reloadLocked(watchSource, true) == nil && !config.Config.Load().Global.WatchConfigs {
 		log.Println("W! config file watch stays on until the next explicit reload or restart")
 	}
-}
-
-// prepareWatchedMetrics also rejects files caught in the middle of a write, which an
-// explicit trigger would apply as they are: an empty main configuration, or a
-// running local input whose files no longer decode. The previous inputs and
-// the watcher keep running, and finishing the write triggers another reload.
-func (a *Agent) prepareWatchedMetrics(old, next *config.ConfigType) (preparedMetrics, error) {
-	main, err := os.ReadFile(filepath.Join(next.ConfigDir, "config.toml"))
-	if err != nil || len(bytes.TrimSpace(main)) == 0 {
-		log.Println("W! config file watch: config.toml is empty")
-		return preparedMetrics{}, errIncomplete
-	}
-	prepared, err := a.prepareMetrics(old, next)
-	if err != nil {
-		return preparedMetrics{}, err
-	}
-	running, _ := a.agents[metricsModule].(*MetricsAgent)
-	if bad := prepared.agent.undecodable(running, prepared.inputs); len(bad) > 0 {
-		log.Printf("W! config file watch: cannot decode running inputs %v", bad)
-		if prepared.agent != running {
-			_ = prepared.agent.Stop()
-		}
-		return preparedMetrics{}, errIncomplete
-	}
-	return prepared, nil
 }
 
 func newConfigWatcher(dir string) (*configWatcher, error) {
@@ -173,13 +153,14 @@ func (cw *configWatcher) stop() {
 	_ = cw.w.Close()
 }
 
-func (cw *configWatcher) run(reload func()) {
+func (cw *configWatcher) run(reload func([]string)) {
 	// Since Go 1.23 Stop and Reset discard a pending tick, so no drain is needed.
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
 	defer timer.Stop()
 	var first time.Time
-	pending := false
+	pending, full := false, false
+	keys := make(map[string]struct{})
 	schedule := func() {
 		now := time.Now()
 		if !pending {
@@ -197,6 +178,7 @@ func (cw *configWatcher) run(reload func()) {
 			}
 			log.Printf("W! config file watch: %v", err)
 			if errors.Is(err, fsnotify.ErrEventOverflow) {
+				full = true
 				schedule()
 			}
 		case ev, ok := <-cw.w.Events:
@@ -204,6 +186,15 @@ func (cw *configWatcher) run(reload func()) {
 				return
 			}
 			if cw.relevant(ev) {
+				dir := filepath.Clean(ev.Name)
+				if filepath.Dir(dir) != cw.dir {
+					dir = filepath.Dir(dir)
+				}
+				if key, ok := strings.CutPrefix(filepath.Base(dir), inputDirPrefix); ok && key != "" {
+					keys[key] = struct{}{}
+				} else {
+					full = true
+				}
 				schedule()
 			}
 		case <-timer.C:
@@ -213,7 +204,13 @@ func (cw *configWatcher) run(reload func()) {
 				return
 			default:
 			}
-			reload()
+			if full {
+				reload(nil)
+			} else {
+				reload(slices.Sorted(maps.Keys(keys)))
+			}
+			clear(keys)
+			full = false
 		}
 	}
 }

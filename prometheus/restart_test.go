@@ -3,17 +3,88 @@
 package prometheus
 
 import (
+	"errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	coreconfig "flashcat.cloud/categraf/config"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/prometheus/storage/remote"
+	"github.com/prometheus/prometheus/tsdb/agent"
 )
+
+func TestInterruptedWALOpen(t *testing.T) {
+	for _, mode := range []string{"stop", "readiness"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			scrape := filepath.Join(dir, "scrape.yaml")
+			if err := os.WriteFile(scrape, []byte("global: {}\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			prev := coreconfig.Config.Swap(&coreconfig.ConfigType{Prometheus: &coreconfig.Prometheus{
+				Enable: true, LogLevel: "error", ScrapeConfigFile: scrape, WebAddress: freeAddr(t), StoragePath: filepath.Join(dir, "wal"),
+			}})
+			// Hold the real WAL lock before readyStorage has received the DB.
+			orig := openWAL
+			opened, release := make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			openWAL = func(l *slog.Logger, reg prometheus.Registerer, rs *remote.Storage, path string, opts *agent.Options) (*agent.DB, error) {
+				db, err := orig(l, reg, rs, path, opts)
+				if err != nil {
+					t.Errorf("opening WAL: %v", err)
+				}
+				close(opened)
+				<-release
+				return db, err
+			}
+			t.Cleanup(func() {
+				unblock()
+				if err := Stop(); err != nil {
+					<-running.done
+					_ = Stop()
+				}
+				openWAL = orig
+				coreconfig.Config.Store(prev)
+			})
+			if mode == "stop" {
+				if err := StartAsync(); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := start(100 * time.Millisecond); err == nil {
+				t.Fatal("start unexpectedly ready")
+			}
+			select {
+			case <-opened:
+			case <-time.After(10 * time.Second):
+				t.Fatal("WAL did not open")
+			}
+			if mode == "stop" && !errors.Is(stopWithin(50*time.Millisecond), errStopping) {
+				t.Fatal("stop timeout was not reported")
+			}
+			if !errors.Is(Stop(), errStopping) || !errors.Is(Start(), errStopping) || !errors.Is(StartAsync(), errStopping) {
+				t.Fatal("instance still holding the WAL was not fenced off")
+			}
+			unblock()
+			select {
+			case <-running.done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("interrupted instance did not exit")
+			}
+			openWAL = orig
+			if err := Start(); err != nil {
+				t.Fatalf("could not reuse the same WAL and listener: %v", err)
+			}
+		})
+	}
+}
 
 func freeAddr(t *testing.T) string {
 	t.Helper()
@@ -105,6 +176,17 @@ func TestRestartWithNewSettings(t *testing.T) {
 	coreconfig.Config.Store(&coreconfig.ConfigType{Prometheus: &coreconfig.Prometheus{
 		Enable: true, LogLevel: "error", ScrapeConfigFile: filepath.Join(dir, "missing.yaml"), WebAddress: missing, StoragePath: filepath.Join(dir, "wal"),
 	}})
+	// A missing scrape file fails after WAL replay. Process startup must
+	// return before that result, while reload must observe the failure.
+	if err := StartAsync(); err != nil {
+		t.Fatalf("startup waited for the initial scrape configuration: %v", err)
+	}
+	select {
+	case <-running.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("failed asynchronous start did not exit")
+	}
+	Stop()
 	if Start() == nil {
 		t.Fatal("started without a scrape configuration")
 	}

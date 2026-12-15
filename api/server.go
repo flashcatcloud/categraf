@@ -97,7 +97,7 @@ func Prepare(_, next *config.ConfigType) (commit, abort func(), err error) {
 	default:
 		return nil, nil, &config.PrepareError{Reason: "invalid http.run_mode"}
 	}
-	if conf.CertFile != "" {
+	if conf.CertFile != "" && conf.KeyFile != "" {
 		if _, err := tls.LoadX509KeyPair(conf.CertFile, conf.KeyFile); err != nil {
 			return nil, nil, &config.PrepareError{Reason: "cannot load http.cert_file or http.key_file: " + err.Error()}
 		}
@@ -209,7 +209,7 @@ func (e *endpoint) serve() {
 	go func() {
 		defer close(e.done)
 		var err error
-		if e.conf.CertFile != "" {
+		if e.conf.CertFile != "" && e.conf.KeyFile != "" {
 			e.srv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 			err = e.srv.ServeTLS(e.gate, e.conf.CertFile, e.conf.KeyFile)
 		} else {

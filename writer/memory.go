@@ -60,7 +60,14 @@ func (s *memorySender) run() {
 }
 
 func (s *memorySender) send(items []prompb.TimeSeries) {
-	if err := s.client.Load().write(s.ctx, items); err != nil {
+	w := s.client.Load()
+	err := w.write(s.ctx, items)
+	// The client can retire between Load and the request obtaining a
+	// connection. Close any connections returned after the swap as well.
+	if w != s.client.Load() {
+		w.closeIdle()
+	}
+	if err != nil {
 		select {
 		case <-s.drain:
 			s.dropped.Add(uint64(len(items)))

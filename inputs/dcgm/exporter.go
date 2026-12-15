@@ -359,7 +359,13 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 }
 
 func (ins *Instance) Drop() {
-	ins.registry.Cleanup()
-	ins.plCleanup()
-	ins.dcgmCleanup()
+	if ins.registry != nil {
+		ins.registry.Cleanup()
+	}
+	if ins.plCleanup != nil {
+		ins.plCleanup()
+	}
+	if ins.dcgmCleanup != nil {
+		ins.dcgmCleanup()
+	}
 }

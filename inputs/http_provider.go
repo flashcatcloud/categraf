@@ -43,6 +43,7 @@ type (
 		// replaces while the reloader is polling. wake restarts the wait.
 		settingsMu sync.Mutex
 		wake       chan struct{}
+		refresh    chan struct{}
 
 		configMap map[string]map[string]*cfg.ConfigWithFormat
 		version   string
@@ -139,6 +140,7 @@ func newHTTPProvider(c *config.ConfigType, op InputOperation) (*HTTPProvider, er
 	}
 	provider.stopCh = make(chan struct{}, 1)
 	provider.wake = make(chan struct{}, 1)
+	provider.refresh = make(chan struct{}, 1)
 	provider.op = op
 	provider.cache = newInnerCache()
 	return provider, nil
@@ -363,6 +365,15 @@ func (hrp *HTTPProvider) preStop(inputKey string) error {
 	return nil
 }
 
+// Refresh coalesces explicit reload requests. Only the poller updates the
+// cache and registers inputs, even when a request is already in flight.
+func (hrp *HTTPProvider) Refresh() {
+	select {
+	case hrp.refresh <- struct{}{}:
+	default:
+	}
+}
+
 func (hrp *HTTPProvider) StartReloader() {
 	hrp.reloader.Add(1)
 	go func() {
@@ -374,37 +385,38 @@ func (hrp *HTTPProvider) StartReloader() {
 			select {
 			case <-hrp.wake:
 				continue
-			case <-time.After(interval):
-				changed, err := hrp.LoadConfig(config.Config.Load())
-				if err != nil {
-					continue
-				}
-				if changed {
-					if hrp.add.len() > 0 {
-						log.Println("I! http provider: new or updated input count:", hrp.add.len())
-						for inputKey, cm := range hrp.add.snapshot() {
-							hrp.preStop(inputKey)
-							for _, conf := range cm {
-								hrp.op.RegisterInput(FormatInputName(hrp.Name(), inputKey), []cfg.ConfigWithFormat{conf})
-							}
-						}
-					}
-
-					if hrp.del.len() > 0 {
-						log.Println("I! http provider: deleted input count:", hrp.del.len())
-						for inputKey, cm := range hrp.del.snapshot() {
-							if hrp.serviceInput(inputKey) {
-								continue
-							}
-							for sum := range cm {
-								hrp.op.DeregisterInput(FormatInputName(hrp.Name(), inputKey), sum)
-							}
-						}
-					}
-
-				}
 			case <-hrp.stopCh:
 				return
+			case <-hrp.refresh:
+			case <-time.After(interval):
+			}
+			changed, err := hrp.LoadConfig(config.Config.Load())
+			if err != nil {
+				continue
+			}
+			if changed {
+				if hrp.add.len() > 0 {
+					log.Println("I! http provider: new or updated input count:", hrp.add.len())
+					for inputKey, cm := range hrp.add.snapshot() {
+						hrp.preStop(inputKey)
+						for _, conf := range cm {
+							hrp.op.RegisterInput(FormatInputName(hrp.Name(), inputKey), []cfg.ConfigWithFormat{conf})
+						}
+					}
+				}
+
+				if hrp.del.len() > 0 {
+					log.Println("I! http provider: deleted input count:", hrp.del.len())
+					for inputKey, cm := range hrp.del.snapshot() {
+						if hrp.serviceInput(inputKey) {
+							continue
+						}
+						for sum := range cm {
+							hrp.op.DeregisterInput(FormatInputName(hrp.Name(), inputKey), sum)
+						}
+					}
+				}
+
 			}
 		}
 	}()

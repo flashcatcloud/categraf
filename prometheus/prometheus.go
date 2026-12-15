@@ -566,24 +566,35 @@ const startTimeout = 2 * time.Minute
 // errStart hides details the agent logged through its own logger, such as
 // scrape configuration errors, from the reload audit log.
 var errStart = errors.New("embedded prometheus failed to start, see its log")
+var errStopping = errors.New("embedded prometheus is still stopping")
+var openWAL = agent.Open
 
 var running struct {
 	sync.Mutex
-	stop chan struct{}
+	stop chan struct{} // nil after shutdown has been requested
 	done chan struct{}
 }
 
 // Start runs the embedded agent from the active configuration and returns
 // once its WAL is open and the scrape configuration is loaded. A failure, such
-// as an unusable web_address or scrape_config_file, is returned and leaves
-// nothing running.
-func Start() error {
+// as an unusable web_address or scrape_config_file, is returned to the agent.
+func Start() error { return start(startTimeout) }
+
+// StartAsync leaves WAL replay to the run group without a readiness deadline.
+// Publish the stop handle before returning so even an immediate Stop is safe.
+func StartAsync() error { return start(0) }
+
+func start(readyTimeout time.Duration) error {
 	running.Lock()
 	defer running.Unlock()
 	if running.done != nil {
 		select {
 		case <-running.done:
+			running.stop, running.done = nil, nil
 		default:
+			if running.stop == nil {
+				return errStopping
+			}
 			return nil
 		}
 	}
@@ -593,6 +604,7 @@ func Start() error {
 		cleanup()
 		return err
 	}
+	running.stop, running.done = stop, done
 	go func() {
 		defer close(done)
 		defer cleanup()
@@ -601,39 +613,53 @@ func Start() error {
 		}
 		logger.Info("See you next time!")
 	}()
-	timer := time.NewTimer(startTimeout)
+	if readyTimeout == 0 {
+		return nil
+	}
+	timer := time.NewTimer(readyTimeout)
 	defer timer.Stop()
 	select {
 	case <-ready:
-		running.stop, running.done = stop, done
 		return nil
 	case <-done:
+		running.stop, running.done = nil, nil
 		return errStart
 	case <-timer.C:
+		// Keep done until cleanup releases the WAL and collectors. Recovery
+		// must not start another instance or repeat the shutdown wait.
 		close(stop)
-		select {
-		case <-done:
-		case <-time.After(stopTimeout):
-		}
+		running.stop = nil
 		return errors.New("embedded prometheus did not become ready in time")
 	}
 }
 
 // Stop shuts the embedded agent down and waits, at most stopTimeout, for it
 // to release its listener, storage and collectors.
-func Stop() {
+func Stop() error { return stopWithin(stopTimeout) }
+
+func stopWithin(timeout time.Duration) error {
 	running.Lock()
 	defer running.Unlock()
+	if running.done == nil {
+		return nil
+	}
 	if running.stop == nil {
-		return
+		select {
+		case <-running.done:
+			running.done = nil
+			return nil
+		default:
+			return errStopping
+		}
 	}
 	close(running.stop)
-	done := running.done
-	running.stop, running.done = nil, nil
+	running.stop = nil
 	select {
-	case <-done:
-	case <-time.After(stopTimeout):
-		slog.Warn("timed out waiting for the embedded prometheus agent to stop")
+	case <-running.done:
+		running.done = nil
+		return nil
+	case <-time.After(timeout):
+		return errStopping
 	}
 }
 
@@ -1093,13 +1119,20 @@ func setup(stop <-chan struct{}, ready chan<- struct{}) (group *run.Group, logge
 		cancel := make(chan struct{})
 		g.Add(
 			func() error {
+				// Only this actor owns the storage. An interrupt can arrive
+				// during Open, before localStorage knows which DB to close.
+				defer func() {
+					if err := fanoutStorage.Close(); err != nil {
+						logger.Error("Error stopping storage", "err", err)
+					}
+				}()
 				logger.Info("Starting WAL storage ...")
 				if cfg.agent.WALSegmentSize != 0 {
 					if cfg.agent.WALSegmentSize < 10*1024*1024 || cfg.agent.WALSegmentSize > 256*1024*1024 {
 						return errors.New("flag 'storage.agent.wal-segment-size' must be set between 10MB and 256MB")
 					}
 				}
-				db, err := agent.Open(
+				db, err := openWAL(
 					logger,
 					reg,
 					remoteStorage,
@@ -1129,14 +1162,16 @@ func setup(stop <-chan struct{}, ready chan<- struct{}) (group *run.Group, logge
 
 				db.SetWriteNotified(remoteStorage)
 				localStorage.Set(db, 0)
+				select {
+				case <-cancel:
+					return nil
+				default:
+				}
 				close(dbOpen)
 				<-cancel
 				return nil
 			},
 			func(e error) {
-				if err := fanoutStorage.Close(); err != nil {
-					logger.Error("Error stopping storage", "err", err)
-				}
 				close(cancel)
 			},
 		)

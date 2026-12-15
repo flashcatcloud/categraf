@@ -1,6 +1,8 @@
 package writer
 
 import (
+	"context"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,7 +12,39 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/types"
+	"github.com/prometheus/client_golang/api"
+	"github.com/prometheus/prometheus/prompb"
 )
+
+type retiringClient struct {
+	api.Client
+	swap func()
+	idle bool
+}
+
+func (c *retiringClient) Do(context.Context, *http.Request) (*http.Response, []byte, error) {
+	c.swap()
+	c.idle = true
+	return &http.Response{StatusCode: http.StatusOK}, nil, nil
+}
+
+func (c *retiringClient) CloseIdleConnections() { c.idle = false }
+
+func TestMemoryCloseIdleAfterClientSwap(t *testing.T) {
+	s := &memorySender{ctx: t.Context()}
+	old := &retiringClient{}
+	opt := config.WriterOption{Url: "http://example.invalid/write"}
+	s.client.Store(&Writer{Opts: opt, Client: old})
+	ws := &Writers{memory: map[string]*memorySender{opt.Url: s}}
+	old.swap = func() {
+		opt.Timeout = 1000
+		ws.replaceMemory([]Writer{{Opts: opt, Client: &retiringClient{}}}, config.WriterOpt{}, time.Second)
+	}
+	s.send([]prompb.TimeSeries{{}})
+	if old.idle || s.client.Load().Client == old {
+		t.Fatal("request returned an idle connection to the retired client")
+	}
+}
 
 func reloadWriters(t *testing.T, c *config.ConfigType) {
 	t.Helper()

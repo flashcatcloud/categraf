@@ -638,7 +638,9 @@ func fastPingRtt(ip string, timeout int, policy netx.FamilyPolicy, networks ...s
 }
 
 func (ins *Instance) Drop() {
-	close(ins.stop)
+	if ins.stop != nil {
+		close(ins.stop)
+	}
 	for _, rt := range ins.agentRuntimes {
 		if rt != nil {
 			rt.close()

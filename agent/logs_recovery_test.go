@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/IBM/sarama"
+
 	"flashcat.cloud/categraf/config"
 )
 
@@ -109,13 +111,13 @@ func TestLogsReloadBeforeFirstAck(t *testing.T) {
 				}
 				time.Sleep(time.Millisecond)
 			}
-			// Append deterministically between the two scanners, without relying
-			// on scheduling or on the size of the reload window.
+			// Append while the replacement is being prepared. The old tailer
+			// must still own this file until the pipeline is ready.
 			create := modules[logsModule].create
 			defer func() { modules[logsModule].create = create }()
 			modules[logsModule].create = func() AgentModule {
-				if len(src.GetInputs()) != 0 || len(old.auditor.GetAllEntries()) != 0 {
-					t.Fatal("expected stopped tailer without an acknowledgement")
+				if len(src.GetInputs()) == 0 || len(old.auditor.GetAllEntries()) != 0 {
+					t.Fatal("expected active tailer without an acknowledgement")
 				}
 				f.append("first-line\n")
 				return create()
@@ -137,11 +139,10 @@ func TestLogsReloadFailedPipelineResumes(t *testing.T) {
 	a := f.start(items)
 	f.expect("already-acknowledged", "")
 	previous := a.agents[logsModule]
-	// Invalid SASL settings make the real Kafka producer fail locally during
-	// initialization, after the previous logs agent has stopped.
+	// Invalid SASL settings fail before the old pipeline is stopped.
 	f.configure("send_type='kafka'\nsasl_enable=true", items)
-	if err := a.Reload(); err == nil || a.agents[logsModule] == previous || a.agents[logsModule] == nil || config.ReloadMetrics().Degraded != 0 {
-		t.Fatalf("failed to exercise pipeline recovery: %v", err)
+	if err := a.Reload(); err == nil || a.agents[logsModule] != previous || config.ReloadMetrics().Degraded != 0 {
+		t.Fatalf("failed to preserve active pipeline: %v", err)
 	}
 	f.append("after-rollback\n")
 	f.expect("after-rollback", "already-acknowledged")
@@ -216,5 +217,134 @@ func TestLogsReloadOccupiedPort(t *testing.T) {
 			}
 			send(busy, "new-port")
 		})
+	}
+}
+
+func TestUnavailableKafkaKeepsLogPipeline(t *testing.T) {
+	f := newLogFixture(t)
+	f.append("")
+	items := fmt.Sprintf("[[logs.items]]\ntype='file'\npath=%q\nstart_position='beginning'", filepath.Join(f.dir, "input.log"))
+	a := f.start(items)
+	old := a.agents[logsModule]
+	f.sink = "127.0.0.1:1"
+	f.configure("send_type='kafka'\nscan_period=2", items)
+	if err := a.Reload(); err == nil || a.agents[logsModule] != old || config.ReloadMetrics().Degraded != 0 {
+		t.Fatalf("unavailable broker displaced the old pipeline: %v", err)
+	}
+	f.append("still-running\n")
+	f.expect("still-running", "")
+}
+
+func TestKafkaOfflineDuringScanPeriodChange(t *testing.T) {
+	f := newLogFixture(t)
+	f.append("")
+	items := fmt.Sprintf("[[logs.items]]\ntype='file'\npath=%q", filepath.Join(f.dir, "input.log"))
+	broker := sarama.NewMockBroker(t, 0)
+	broker.SetHandlerByMap(map[string]sarama.MockResponse{
+		"ApiVersionsRequest": sarama.NewMockApiVersionsResponse(t),
+		"MetadataRequest":    sarama.NewMockMetadataResponse(t).SetBroker(broker.Addr(), 0).SetLeader("logs", 0, 0),
+	})
+	f.sink = broker.Addr()
+	f.configure("send_type='kafka'\nscan_period=3", items)
+	a := startAgent(t, f.dir, "mem")
+	old := a.agents[logsModule].(*LogsAgent)
+	broker.Close()
+	if !old.pipelineProvider.Ready() {
+		t.Fatal("initial Kafka pipeline unavailable")
+	}
+	f.configure("send_type='kafka'\nscan_period=4", items)
+	if err := a.Reload(); err == nil || a.agents[logsModule] != old || old.stopping() || config.ReloadMetrics().Degraded != 0 {
+		t.Fatalf("offline broker stopped running pipeline: %v", err)
+	}
+}
+
+func TestKafkaTopicDuringFailedReload(t *testing.T) {
+	f := newLogFixture(t)
+	f.append("")
+	items := fmt.Sprintf("[[logs.items]]\ntype='file'\npath=%q\nstart_position='beginning'", filepath.Join(f.dir, "input.log"))
+	broker := sarama.NewMockBroker(t, 0)
+	t.Cleanup(broker.Close)
+	// Make both topics writable on A so a misrouted record is observable.
+	broker.SetHandlerByMap(map[string]sarama.MockResponse{
+		"ApiVersionsRequest": sarama.NewMockApiVersionsResponse(t),
+		"MetadataRequest": sarama.NewMockMetadataResponse(t).SetBroker(broker.Addr(), 0).
+			SetLeader("X", 0, 0).SetLeader("Y", 0, 0),
+		"ProduceRequest": sarama.NewMockProduceResponse(t),
+	})
+	f.sink = broker.Addr()
+	f.configure("send_type='kafka'\ntopic='X'", items)
+	a := startAgent(t, f.dir, "mem")
+	expectX := func(want int) {
+		t.Helper()
+		// MockProduceResponse mirrors the topics in each Produce request.
+		deadline := time.Now().Add(6 * time.Second)
+		for {
+			count := 0
+			for _, pair := range broker.History() {
+				if res, ok := pair.Response.(*sarama.ProduceResponse); ok {
+					for topic := range res.Blocks {
+						if topic != "X" {
+							t.Fatalf("broker A received topic %q, want X", topic)
+						}
+						count++
+					}
+				}
+			}
+			if count == want {
+				return
+			}
+			if count > want || time.Now().After(deadline) {
+				t.Fatalf("broker A received %d writes, want %d", count, want)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	f.append("before\n")
+	expectX(1)
+
+	// Accept B's connection but withhold the handshake until A has sent
+	// the next line. Closing the listener also rejects subsequent retries.
+	b, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	f.sink = b.Addr().String()
+	f.configure("send_type='kafka'\ntopic='Y'", items)
+	result := make(chan error, 1)
+	go func() { result <- a.Reload() }()
+	b.SetDeadline(time.Now().Add(6 * time.Second))
+	conn, err := b.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	f.append("during\n")
+	expectX(2)
+	b.Close()
+	conn.Close()
+	if err := <-result; err == nil {
+		t.Fatal("reload with unavailable broker B succeeded")
+	}
+	f.append("after\n")
+	expectX(3)
+}
+
+func TestLogShutdownStillInProgress(t *testing.T) {
+	f := newLogFixture(t)
+	f.append("")
+	items := fmt.Sprintf("[[logs.items]]\ntype='file'\npath=%q", filepath.Join(f.dir, "input.log"))
+	a := f.start(items)
+	old := a.agents[logsModule].(*LogsAgent)
+	// Simulate a previous stop that reached its deadline without closing done.
+	old.stopDone = make(chan struct{})
+	defer func() { old.stopDone = nil }()
+	f.configure("send_type='http'\nscan_period=42", items)
+	if err := a.Reload(); err == nil || a.agents[logsModule] != old || config.ReloadMetrics().Degraded != 1 {
+		t.Fatalf("started a second pipeline while stopping: %v", err)
+	}
+	old.stopDone = nil
+	if err := a.Reload(); err != nil || config.ReloadMetrics().Degraded != 0 {
+		t.Fatalf("recovery: %v", err)
 	}
 }

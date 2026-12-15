@@ -10,6 +10,7 @@ import (
 )
 
 type PrometheusAgent struct {
+	stopPending bool
 }
 
 func NewPrometheusAgent() AgentModule {
@@ -22,15 +23,20 @@ func NewPrometheusAgent() AgentModule {
 }
 
 func (pa *PrometheusAgent) Start() error {
-	if err := prometheus.Start(); err != nil {
-		return err
-	}
-	log.Println("I! prometheus scraping started!")
-	return nil
+	return prometheus.StartAsync()
 }
 
+func (pa *PrometheusAgent) StartForReload() error {
+	return prometheus.Start()
+}
+
+func (pa *PrometheusAgent) stopping() bool { return pa.stopPending }
+
 func (pa *PrometheusAgent) Stop() error {
-	prometheus.Stop()
+	if err := prometheus.Stop(); err != nil {
+		pa.stopPending = true
+		return err
+	}
 	log.Println("I! prometheus scraping stopped!")
 	return nil
 }

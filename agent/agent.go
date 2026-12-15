@@ -153,7 +153,15 @@ func (a *Agent) ReloadFrom(source string) error {
 		log.Printf("W! config reload source=%s ignored: agent is not running", source)
 		return errNotRunning
 	}
+	before := a.agents[metricsModule]
 	err := a.reloadLocked(source, false)
+	if ma, ok := before.(*MetricsAgent); err == nil && source == "SIGHUP" && ok && ma == a.agents[metricsModule] {
+		for _, p := range ma.InputProviders {
+			if r, ok := p.(interface{ Refresh() }); ok {
+				r.Refresh()
+			}
+		}
+	}
 	a.syncWatch()
 	return err
 }
@@ -162,8 +170,10 @@ func (a *Agent) ReloadFrom(source string) error {
 // pipeline, even when a failed replacement left the module slot empty.
 func (a *Agent) reloadLocked(source string, watched bool) error {
 	defer func() { a.stoppedLogs = nil }()
-	return config.Reload(source, func(old, next *config.ConfigType) (func() error, error) {
-		return a.prepare(old, next, watched)
+	return config.Reload(source, func(_, next *config.ConfigType) (func() error, error) {
+		// Heartbeat and writers commit only after all modules succeed. On
+		// rollback the published snapshot already matches those components.
+		return a.prepare(config.Config.Load(), next, watched)
 	})
 }
 
@@ -200,11 +210,13 @@ func (a *Agent) prepare(old, next *config.ConfigType, watched bool) (func() erro
 			return nil, err
 		}
 	}
-	prepareMetrics := a.prepareMetrics
-	if watched {
-		prepareMetrics = a.prepareWatchedMetrics
+	// A failed rollback can leave the metrics agent on a different provider,
+	// endpoint or address family from the published snapshot.
+	metricsBase := old
+	if len(a.applied) > metricsModule && a.applied[metricsModule] != nil {
+		metricsBase = a.applied[metricsModule]
 	}
-	prepared, err := prepareMetrics(old, next)
+	prepared, err := a.prepareMetrics(metricsBase, next, watched)
 	if err != nil {
 		return nil, err
 	}
@@ -232,9 +244,6 @@ func (a *Agent) prepare(old, next *config.ConfigType, watched bool) (func() erro
 	return func() error {
 		commitLog()
 		commitHTTP()
-		for _, apply := range prepared.providers {
-			apply()
-		}
 		err := a.reconcile(old, next, prepared)
 		if err == nil && heartbeatChanged {
 			a.heartbeat.Stop()
@@ -248,7 +257,7 @@ func (a *Agent) prepare(old, next *config.ConfigType, watched bool) (func() erro
 	}, nil
 }
 
-func (a *Agent) prepareMetrics(old, next *config.ConfigType) (prepared preparedMetrics, err error) {
+func (a *Agent) prepareMetrics(old, next *config.ConfigType, watched bool) (prepared preparedMetrics, err error) {
 	if len(next.Global.Providers) == 0 {
 		return prepared, nil
 	}
@@ -265,7 +274,7 @@ func (a *Agent) prepareMetrics(old, next *config.ConfigType) (prepared preparedM
 		}()
 	}
 	family := !replacing && config.PluginFamilyChanged(old, next)
-	configs, err := ma.prepareInputs(next, replacing, family)
+	configs, err := ma.prepareInputs(next, replacing, family, watched)
 	if err != nil {
 		return prepared, err
 	}
@@ -327,11 +336,32 @@ func (a *Agent) reconcileModule(i int, m moduleSpec, next *config.ConfigType, pr
 		rebuild = true
 		delete(a.unavailable, i)
 	}
+	var pending *LogsAgent
+	// A timed-out stop cannot be undone by restoring the old snapshot.
+	if m, ok := active.(interface{ stopping() bool }); ok && m.stopping() {
+		rebuild = true
+	}
+	if _, ok := active.(*LogsAgent); ok {
+		if want && rebuild {
+			var ok bool
+			pending, ok = m.create().(*LogsAgent)
+			if !ok {
+				return errors.New("cannot create log pipeline")
+			}
+			if err := pending.connect(); err != nil {
+				pending.discard()
+				return err
+			}
+		}
+	}
 	if r, ok := active.(reconfigurer); ok && was && want && !rebuild {
 		r.Reconfigure(old, next)
 	}
 	if active != nil && (!want || rebuild) {
 		if err := active.Stop(); err != nil {
+			if pending != nil {
+				pending.discard()
+			}
 			return err
 		}
 		if logs, ok := active.(*LogsAgent); ok {
@@ -346,6 +376,21 @@ func (a *Agent) reconcileModule(i int, m moduleSpec, next *config.ConfigType, pr
 		return nil
 	}
 	if i == metricsModule && prepared.agent != nil {
+		if ma == prepared.agent {
+			if old == next {
+				// A failed input preparation left the readers untouched.
+				return nil
+			}
+			// Init captures the address family and may expand $hostname in
+			// endpoints. Labels and concurrency are read on each gather.
+			reuse := !prepared.family && old.Global.Hostname == next.Global.Hostname
+			if err := ma.prepareLocalReplacements(prepared.inputs, reuse); err != nil {
+				return err
+			}
+		}
+		for _, apply := range prepared.providers {
+			apply()
+		}
 		prepared.agent.applyInputs(prepared.inputs, ma != prepared.agent, old.Interval() != next.Interval(), prepared.family)
 		a.agents[i] = prepared.agent
 		delete(a.unavailable, i)
@@ -357,15 +402,27 @@ func (a *Agent) reconcileModule(i int, m moduleSpec, next *config.ConfigType, pr
 		if was && a.unavailable[i] {
 			return nil
 		}
-		replacement := m.create()
+		var replacement AgentModule
+		if pending != nil {
+			replacement = pending
+		} else {
+			replacement = m.create()
+		}
 		if replacement == nil {
 			return errors.New("cannot create module")
 		}
 		if logs, ok := replacement.(*LogsAgent); ok {
 			logs.prepareReload(a.stoppedLogs)
 		}
-		if err := replacement.Start(); err != nil {
-			_ = replacement.Stop()
+		start := replacement.Start
+		if r, ok := replacement.(interface{ StartForReload() error }); ok {
+			start = r.StartForReload
+		}
+		if err := start(); err != nil {
+			if stopErr := replacement.Stop(); stopErr != nil {
+				a.agents[i] = replacement
+				return stopErr
+			}
 			return err
 		}
 		a.agents[i] = replacement

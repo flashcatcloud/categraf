@@ -251,6 +251,12 @@ func InitConfig(configDir string, debugLevel int, debugMode, testMode bool, inte
 		c.Global.Providers = []string{"local"}
 		opts.emptyMeansLocal = true
 	}
+	switch c.Global.Precision {
+	case "ms", "m", "s":
+	default:
+		log.Print("W! unrecognized global.precision, using ms")
+		c.Global.Precision = "ms"
+	}
 	if err = c.validate(); err != nil {
 		return err
 	}
@@ -275,13 +281,15 @@ func InitConfig(configDir string, debugLevel int, debugMode, testMode bool, inte
 	return nil
 }
 
-func (o options) read() (*ConfigType, error) {
+func (o options) read() (*ConfigType, error) { return o.readMain(false) }
+
+func (o options) readMain(rejectEmpty bool) (*ConfigType, error) {
 	configFile := path.Join(o.dir, "config.toml")
 	if !file.IsExist(configFile) {
 		return nil, fmt.Errorf("configuration file(%s) not found", configFile)
 	}
 	c := new(ConfigType)
-	if err := cfg.LoadConfigByDir(o.dir, c); err != nil {
+	if err := cfg.LoadMain(o.dir, c, rejectEmpty); err != nil {
 		return nil, fmt.Errorf("failed to load configs of dir: %s err:%w", o.dir, err)
 	}
 	c.ConfigDir, c.DebugLevel, c.DebugMode, c.TestMode, c.InputFilters = o.dir, o.debugLevel, o.debug, o.test, o.filters
@@ -354,8 +362,8 @@ func (c *ConfigType) validate() error {
 	if h := c.Heartbeat; h != nil && h.Enable && !validEndpoint(h.Url, h.Headers) {
 		return fmt.Errorf("invalid heartbeat.url or headers")
 	}
-	if h := c.HTTP; h != nil && h.Enable && (h.Address == "" || (h.CertFile == "") != (h.KeyFile == "")) {
-		return fmt.Errorf("invalid http.address or certificate pair")
+	if h := c.HTTP; h != nil && h.Enable && h.Address == "" {
+		return fmt.Errorf("invalid http.address")
 	}
 	if p := c.Prometheus; p != nil && p.Enable && p.RetentionSize != "" {
 		if _, err := units.ParseBase2Bytes(p.RetentionSize); err != nil {
@@ -514,7 +522,11 @@ func outboundProbeAddr(writers []WriterOption, policy netx.FamilyPolicy) string 
 // to a local interface address of the same family without retrying over the
 // other family or a dual-stack lookup.
 func GetOutboundIP() (net.IP, error) {
-	return outboundIP(Config.Load().Writers, MustModuleFamily(ModuleAgentWriter))
+	c := Config.Load()
+	if c == nil {
+		return nil, fmt.Errorf("no active configuration")
+	}
+	return outboundIP(c.Writers, MustModuleFamily(ModuleAgentWriter))
 }
 
 func outboundIP(writers []WriterOption, policy netx.FamilyPolicy) (net.IP, error) {

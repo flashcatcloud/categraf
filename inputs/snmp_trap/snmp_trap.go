@@ -302,6 +302,14 @@ func (s *Instance) start() error {
 	return nil
 }
 
+func (s *SnmpTrap) Drop() {
+	for _, ins := range s.Instances {
+		if ins.Initialized() {
+			ins.Drop()
+		}
+	}
+}
+
 func (s *Instance) Drop() {
 	s.listener.Close()
 	err := <-s.errCh

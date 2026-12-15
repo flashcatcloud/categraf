@@ -9,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"flashcat.cloud/categraf/pkg/cfg"
 )
 
 var reloadMu sync.Mutex
@@ -26,31 +28,70 @@ func ReloadMetrics() ReloadStats {
 	return ReloadStats{}
 }
 
+const WatchSource = "file_watch"
+
+// RetryFileRead retries only file I/O and decoding. Validation, application
+// and audit accounting must each run at most once for one change.
+func RetryFileRead(watched bool, read func() error) error {
+	err := read()
+	if watched {
+		for _, delay := range []time.Duration{100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond} {
+			if err == nil {
+				break
+			}
+			time.Sleep(delay)
+			err = read()
+		}
+	}
+	return err
+}
+
+func recordReload(source string, changed, deferred []string, err error, degraded int64) {
+	s := ReloadMetrics()
+	s.Degraded = degraded
+	result, reason := "success", "-"
+	if err != nil {
+		result, reason = "failure", err.Error()
+		s.Failure++
+	} else {
+		s.Success++
+		s.LastSuccess = time.Now().Unix()
+	}
+	stats.Store(&s)
+	log.Printf("config reload source=%s result=%s reason=%q changed=%v deferred=%v degraded=%d", source, result, reason, changed, deferred, s.Degraded)
+}
+
+// ReloadInputs audits a local-only batch without reading or publishing the
+// main configuration. It cannot recover a degraded module from a full reload.
+func ReloadInputs(names []string, apply func() error) error {
+	reloadMu.Lock()
+	defer reloadMu.Unlock()
+	err := apply()
+	recordReload(WatchSource, names, nil, err, ReloadMetrics().Degraded)
+	return err
+}
+
 // Reload prepares the change while readers still see the last good snapshot.
 // Only the returned apply function runs with the new snapshot installed.
 func Reload(source string, prepare func(previous, target *ConfigType) (apply func() error, err error)) (err error) {
 	reloadMu.Lock()
 	defer reloadMu.Unlock()
-	s := ReloadMetrics()
 	var changed, deferred []string
-	defer func() {
-		result, reason := "success", "-"
-		if err != nil {
-			result, reason = "failure", err.Error()
-			s.Failure++
-		} else {
-			s.Success++
-			s.LastSuccess = time.Now().Unix()
-			s.Degraded = 0
-		}
-		stats.Store(&s)
-		log.Printf("config reload source=%s result=%s reason=%q changed=%v deferred=%v degraded=%d", source, result, reason, changed, deferred, s.Degraded)
-	}()
+	degraded := ReloadMetrics().Degraded
+	defer func() { recordReload(source, changed, deferred, err, degraded) }()
 
 	old := Config.Load()
-	candidate, err := startup.read()
+	var candidate *ConfigType
+	err = RetryFileRead(source == WatchSource, func() error {
+		var readErr error
+		candidate, readErr = startup.readMain(source == WatchSource)
+		return readErr
+	})
 	if err != nil {
-		// Parser diagnostics may quote the entire offending line, including credentials.
+		if errors.Is(err, cfg.ErrEmptyMain) {
+			return cfg.ErrEmptyMain
+		}
+		// Parser diagnostics can quote credentials.
 		return errors.New("cannot read or decode main configuration")
 	}
 	p := &candidate.WriterOpt.Persist
@@ -76,13 +117,11 @@ func Reload(source string, prepare func(previous, target *ConfigType) (apply fun
 	fields := changedFields(old, candidate)
 	changed = append(changed, fields...)
 	if validation != nil {
-		// Report only trusted field names, never values from a loader or validator.
 		return validation
 	}
 	if !candidate.hasModule() {
 		return errors.New("no enabled agent modules")
 	}
-
 	// Keep the live settings of components without a reload handler. Publishing
 	// their file values here would change individual reads underneath live clients.
 	next := *old
@@ -150,11 +189,12 @@ func Reload(source string, prepare func(previous, target *ConfigType) (apply fun
 		restoreIP()
 		restore, restoreErr := prepare(&next, old)
 		if restoreErr != nil || restore() != nil {
-			s.Degraded = 1
+			degraded = 1
 			return errors.New("apply and recovery failed, 当前配置未完全生效")
 		}
 		return errors.New("module apply failed, previous configuration restored")
 	}
+	degraded = 0
 	if familyChanged {
 		LogNetworkFamilies()
 	}

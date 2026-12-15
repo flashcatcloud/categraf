@@ -13,13 +13,16 @@ import (
 	"sync"
 	"time"
 
+	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/logs/util/containers"
+	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/pkg/retry"
 )
 
 var (
 	globalDockerUtil      *DockerUtil
 	globalDockerUtilMutex sync.Mutex
+	globalFamily          netx.FamilyPolicy
 	invalidationInterval  = 5 * time.Minute
 )
 
@@ -27,7 +30,9 @@ var (
 func GetDockerUtilWithRetrier() (*DockerUtil, *retry.Retrier) {
 	globalDockerUtilMutex.Lock()
 	defer globalDockerUtilMutex.Unlock()
-	if globalDockerUtil == nil {
+	family := config.MustModuleFamily(config.ModuleLogsDocker)
+	if globalDockerUtil == nil || family != globalFamily {
+		globalFamily = family
 		globalDockerUtil = &DockerUtil{}
 		globalDockerUtil.initRetry.SetupRetrier(&retry.Config{ //nolint:errcheck
 			Name:              "dockerutil",
@@ -59,6 +64,7 @@ func GetDockerUtil() (*DockerUtil, error) {
 func EnableTestingMode() {
 	globalDockerUtilMutex.Lock()
 	defer globalDockerUtilMutex.Unlock()
+	globalFamily = config.MustModuleFamily(config.ModuleLogsDocker)
 	globalDockerUtil = &DockerUtil{}
 	globalDockerUtil.initRetry.SetupRetrier(&retry.Config{ //nolint:errcheck
 		Name:     "dockerutil",

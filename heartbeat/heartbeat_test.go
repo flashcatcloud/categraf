@@ -2,12 +2,18 @@ package heartbeat
 
 import (
 	"bytes"
+	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
+	"net/url"
 	"runtime"
+	"syscall"
 	"testing"
+	"time"
 
 	cpuUtil "github.com/shirou/gopsutil/v4/cpu"
 
@@ -95,5 +101,53 @@ func TestCPUUsageWithInterrupts(t *testing.T) {
 	}
 	if ps.calls != 2 {
 		t.Errorf("CPU samples = %d, want 2", ps.calls)
+	}
+}
+
+func TestStopDuringUpdate(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	w := &Worker{cancel: cancel, done: make(chan struct{})}
+	started, release := make(chan struct{}), make(chan struct{})
+	defer func() {
+		close(release)
+		updateMu.Lock()
+		updateMu.Unlock()
+	}()
+	go func() {
+		defer close(w.done)
+		runUpdate(ctx, func() {
+			close(started)
+			<-release
+		})
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("update did not start")
+	}
+	stopped := make(chan struct{})
+	go func() { w.Stop(); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("worker waited for the upgrade")
+	}
+	runUpdate(t.Context(), func() { t.Error("replacement worker started a second update") })
+}
+
+func TestRequestFailureRedactsURL(t *testing.T) {
+	for _, tc := range []struct {
+		cause error
+		want  string
+	}{
+		{&net.DNSError{Name: "private-host"}, "DNS lookup failed"},
+		{&tls.CertificateVerificationError{}, "TLS handshake failed"},
+		{syscall.ECONNREFUSED, "connection refused"},
+		{context.DeadlineExceeded, "timeout"},
+	} {
+		err := &url.Error{Op: "POST", URL: "https://username:secret@host?token=private", Err: tc.cause}
+		if got := requestFailure(err); got != tc.want {
+			t.Fatalf("got %q, want %q", got, tc.want)
+		}
 	}
 }

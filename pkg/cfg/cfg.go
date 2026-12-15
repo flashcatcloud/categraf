@@ -3,6 +3,7 @@ package cfg
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"strings"
@@ -45,7 +46,13 @@ func GuessFormat(fpath string) ConfigFormat {
 	return TomlFormat
 }
 
+var ErrEmptyMain = errors.New("config.toml is empty")
+
 func LoadConfigByDir(configDir string, configPtr interface{}) error {
+	return LoadMain(configDir, configPtr, false)
+}
+
+func LoadMain(configDir string, configPtr interface{}, rejectEmpty bool) error {
 	var (
 		tBuf []byte
 	)
@@ -64,6 +71,9 @@ func LoadConfigByDir(configDir string, configPtr interface{}) error {
 		switch {
 		case strings.HasSuffix(fpath, ".toml"):
 			s.Read(path.Join(configDir, fpath))
+			if rejectEmpty && fpath == "config.toml" && s.Err() == nil && len(bytes.TrimSpace(s.Data())) == 0 {
+				return ErrEmptyMain
+			}
 			tBuf = append(tBuf, s.Data()...)
 			tBuf = append(tBuf, []byte("\n")...)
 		case strings.HasSuffix(fpath, ".json"):

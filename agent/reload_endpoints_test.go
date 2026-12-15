@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,8 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/netx"
+	"flashcat.cloud/categraf/types"
 )
 
 type reconfiguredModule struct {
@@ -84,6 +87,52 @@ func TestModuleRebuildAndReconfigure(t *testing.T) {
 }
 
 const familyTestInput = "family_reload_test"
+
+type reloadCandidate struct {
+	fragmentInput
+	Fail    bool `toml:"fail"`
+	dropped *int
+}
+
+func (in *reloadCandidate) Init() error {
+	if in.Fail {
+		return errors.New("temporary init failure")
+	}
+	if len(in.Instances) == 0 {
+		return types.ErrInstancesEmpty
+	}
+	return nil
+}
+
+func (in *reloadCandidate) Drop() { (*in.dropped)++ }
+
+func TestLocalInputReplacement(t *testing.T) {
+	setupFamilyInput(t, inputs.FamilySupported)
+	drops := 0
+	inputs.InputCreators[familyTestInput] = func() inputs.Input { return &reloadCandidate{dropped: &drops} }
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "config.toml"), "[global]\n")
+	path := filepath.Join(dir, "input."+familyTestInput, "a.toml")
+	writeFile(t, path, "[[instances]]\n")
+	a := startAgent(t, dir, familyTestInput)
+	ma := a.agents[metricsModule].(*MetricsAgent)
+	reader := func() *InputReader {
+		r, _ := ma.InputReaders.GetInput("local." + familyTestInput)
+		return r["default"]
+	}
+	old := reader()
+	if err := a.Reload(); err != nil || old == nil || reader() != old || drops != 0 {
+		t.Fatalf("unchanged input restarted: %v", err)
+	}
+	writeFile(t, path, "fail=true\n[[instances]]\n")
+	if err := a.Reload(); err == nil || reader() != old || drops != 1 || config.ReloadMetrics().Degraded != 0 {
+		t.Fatalf("failed replacement: err=%v drops=%d", err, drops)
+	}
+	writeFile(t, path, "# [[instances]]\n")
+	if err := ma.reloadLocalInputs([]string{familyTestInput}); err != nil || reader() != nil || drops != 3 {
+		t.Fatalf("empty input: err=%v drops=%d", err, drops)
+	}
+}
 
 func setupFamilyInput(t *testing.T, mode inputs.FamilyMode) {
 	t.Helper()
@@ -157,6 +206,50 @@ func TestReloadFamilyRejectedByInput(t *testing.T) {
 	}
 }
 
+func TestReloadFamilyWithUnreadableLocalInput(t *testing.T) {
+	for _, mode := range []inputs.FamilyMode{inputs.FamilyExternal, inputs.FamilySupported} {
+		t.Run(mode.String(), func(t *testing.T) {
+			setupFamilyInput(t, mode)
+			dir := t.TempDir()
+			main := filepath.Join(dir, "config.toml")
+			inputDir := filepath.Join(dir, "input."+familyTestInput)
+			writeFile(t, main, "[global]\n")
+			body := "[[instances]]\n"
+			if mode == inputs.FamilySupported {
+				body += "[[instances]]\nip_family='ipv4'\n"
+			}
+			writeFile(t, filepath.Join(inputDir, "a.toml"), body)
+			a := startAgent(t, dir, familyTestInput)
+			ma := a.agents[metricsModule].(*MetricsAgent)
+			name := "local." + familyTestInput
+			old, _ := ma.InputReaders.GetInput(name)
+			if old["default"] == nil {
+				t.Fatal("input not started")
+			}
+			if err := os.Symlink("missing", filepath.Join(inputDir, "missing.toml")); err != nil {
+				t.Skip(err)
+			}
+			before := config.Config.Load()
+			writeFile(t, main, "[global]\nip_family='ipv6'\n")
+			err := a.Reload()
+			now, _ := ma.InputReaders.GetInput(name)
+			if mode == inputs.FamilyExternal {
+				if err == nil || !strings.Contains(err.Error(), name) || config.Config.Load() != before || now["default"] != old["default"] {
+					t.Fatalf("strict change bypassed unreadable input: %v", err)
+				}
+				return
+			}
+			if err != nil || now["default"] == nil || now["default"] == old["default"] {
+				t.Fatalf("input was not rebuilt under the new family: %v", err)
+			}
+			instances := now["default"].input.(*fragmentInput).Instances
+			if len(instances) != 2 || instances[0].FamilyPolicy().Family() != netx.FamilyIPv6 || instances[1].FamilyPolicy().Family() != netx.FamilyIPv4 {
+				t.Fatal("lost inherited family or per-instance override")
+			}
+		})
+	}
+}
+
 type providerRemote struct {
 	*httptest.Server
 	requests atomic.Int32
@@ -181,6 +274,49 @@ func providerConfig(remote string, extra string) string {
 	return fmt.Sprintf("[global]\nproviders=['http']\n%s\n[http_provider]\nremote_url=%q\nreload_interval=1\n", extra, remote)
 }
 
+func TestReloadProviderAfterFailedRecovery(t *testing.T) {
+	var offline atomic.Bool
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if offline.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = io.WriteString(w, `{"version":"1","configs":{"input.mem":{"v1":{"format":"toml","config":"interval=60"}}}}`)
+	}))
+	t.Cleanup(remote.Close)
+	// Fail after metrics has switched to local. Restoring HTTP also fails
+	// until the remote is back, so the snapshot and running agent diverge.
+	original := modules
+	t.Cleanup(func() { modules = original })
+	modules = append(modules[:len(modules):len(modules)], moduleSpec{
+		enabled: func(c *config.ConfigType) bool { return c.Global.Hostname == "broken" },
+		create:  func() AgentModule { return nil },
+	})
+	dir := t.TempDir()
+	main := filepath.Join(dir, "config.toml")
+	base := providerConfig(remote.URL, "")
+	writeFile(t, main, base)
+	writeFile(t, filepath.Join(dir, "input.mem", "mem.toml"), "interval=60")
+	a := startAgent(t, dir, "mem")
+	has := func(name string) bool {
+		readers, _ := a.agents[metricsModule].(*MetricsAgent).InputReaders.GetInput(name)
+		return len(readers) > 0
+	}
+	offline.Store(true)
+	writeFile(t, main, "[global]\nproviders=['local']\nhostname='broken'")
+	if err := a.Reload(); err == nil || config.ReloadMetrics().Degraded != 1 || !has("local.mem") {
+		t.Fatalf("expected partial application: %v", err)
+	}
+	writeFile(t, main, base)
+	if err := a.Reload(); err == nil || config.ReloadMetrics().Degraded != 1 || !has("local.mem") {
+		t.Fatalf("unavailable HTTP provider reported recovered: %v", err)
+	}
+	offline.Store(false)
+	if err := a.Reload(); err != nil || config.ReloadMetrics().Degraded != 0 || !has("http.mem") || has("local.mem") {
+		t.Fatalf("failed to restore the HTTP provider: %v", err)
+	}
+}
+
 // A new provider address is used from the next poll on, with the version
 // already received, and the running inputs are kept.
 func TestReloadHTTPProviderEndpoint(t *testing.T) {
@@ -197,8 +333,8 @@ func TestReloadHTTPProviderEndpoint(t *testing.T) {
 	if err := a.Reload(); err != nil {
 		t.Fatal(err)
 	}
-	if b.requests.Load() != 0 || a.agents[metricsModule] != ma {
-		t.Fatal("reload fetched immediately or rebuilt the metrics agent")
+	if a.agents[metricsModule] != ma {
+		t.Fatal("reload rebuilt the metrics agent")
 	}
 	seenA := a1.requests.Load()
 	select {
@@ -228,7 +364,7 @@ func TestReloadFamilyRestartsProviderInputs(t *testing.T) {
 	readers, _ := ma.InputReaders.GetInput("http.mem")
 	requests := remote.requests.Load()
 	writeFile(t, filepath.Join(dir, "config.toml"), strings.Replace(providerConfig(remote.URL, "ip_family='ipv4'"), "reload_interval=1", "reload_interval=3600", 1))
-	if err := a.Reload(); err != nil {
+	if err := a.ReloadFrom("paramchange"); err != nil {
 		t.Fatal(err)
 	}
 	after, _ := ma.InputReaders.GetInput("http.mem")
@@ -237,5 +373,48 @@ func TestReloadFamilyRestartsProviderInputs(t *testing.T) {
 	}
 	if remote.requests.Load() != requests {
 		t.Fatal("family change requested the remote")
+	}
+}
+
+func TestSIGHUPRefreshesExistingProvider(t *testing.T) {
+	remote := newProviderRemote(t)
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "config.toml"), strings.Replace(providerConfig(remote.URL, ""), "reload_interval=1", "reload_interval=3600", 1))
+	a := startAgent(t, dir, "mem")
+	<-remote.versions
+	if err := a.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case v := <-remote.versions:
+		if v != "1" {
+			t.Fatalf("lost cached version: %q", v)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("SIGHUP did not refresh the remote provider")
+	}
+}
+
+func TestWatchInputFamilyAndFilter(t *testing.T) {
+	setupFamilyInput(t, inputs.FamilyExternal)
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "config.toml"), "[global]\n")
+	path := filepath.Join(dir, "input."+familyTestInput, "a.toml")
+	writeFile(t, path, "[[instances]]\n")
+	a := startAgent(t, dir, familyTestInput)
+	ma := a.agents[metricsModule].(*MetricsAgent)
+	name := "local." + familyTestInput
+	before, _ := ma.InputReaders.GetInput(name)
+	writeFile(t, path, "[[instances]]\nip_family='ipv4'\n")
+	writeFile(t, filepath.Join(dir, "input.cpu", "cpu.toml"), "")
+	if err := ma.reloadLocalInputs([]string{familyTestInput, "cpu"}); err == nil {
+		t.Fatal("unsupported family accepted")
+	}
+	after, _ := ma.InputReaders.GetInput(name)
+	if before["default"] == nil || after["default"] != before["default"] {
+		t.Fatal("old reader lost")
+	}
+	if _, ok := ma.InputReaders.GetInput("local.cpu"); ok {
+		t.Fatal("ignored --inputs filter")
 	}
 }

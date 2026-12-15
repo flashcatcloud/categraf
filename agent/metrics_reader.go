@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"crypto/sha256"
 	"log"
 	"sync"
 	"sync/atomic"
@@ -8,6 +9,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/cfg"
 	"flashcat.cloud/categraf/pkg/runtimex"
 	"flashcat.cloud/categraf/types"
 	"flashcat.cloud/categraf/writer"
@@ -15,6 +17,8 @@ import (
 
 type InputReader struct {
 	inputName       string
+	checksum        [sha256.Size]byte
+	localFiles      []cfg.ConfigWithFormat
 	input           inputs.Input
 	quitChan        chan struct{}
 	done            chan struct{} // closed when startInput returns

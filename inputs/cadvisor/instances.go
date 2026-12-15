@@ -90,10 +90,6 @@ func (ins *Instance) Init() error {
 		ins.Type = NodeType
 	}
 
-	ins.stop = make(chan struct{})
-	ins.BasicCache = cache.NewBasicCache[string]()
-	go ins.cache()
-
 	if ins.Timeout <= 0 {
 		ins.Timeout = config.Duration(time.Second * 3)
 	}
@@ -129,6 +125,9 @@ func (ins *Instance) Init() error {
 		return err
 	}
 
+	ins.stop = make(chan struct{})
+	ins.BasicCache = cache.NewBasicCache[string]()
+	go ins.cache()
 	return nil
 }
 
@@ -182,8 +181,10 @@ func cacheKey(ns, pod string) string {
 }
 
 func (ins *Instance) Drop() {
-	log.Println("I! cadvisor instance stop")
-	close(ins.stop)
+	if ins.stop != nil {
+		log.Println("I! cadvisor instance stop")
+		close(ins.stop)
+	}
 }
 
 func (ins *Instance) createHTTPClient() (*http.Client, error) {

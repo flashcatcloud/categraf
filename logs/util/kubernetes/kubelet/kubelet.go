@@ -23,6 +23,7 @@ import (
 	"flashcat.cloud/categraf/logs/util/containers/providers"
 	"flashcat.cloud/categraf/pkg/cache"
 	"flashcat.cloud/categraf/pkg/kubernetes"
+	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/pkg/retry"
 )
 
@@ -39,6 +40,7 @@ var (
 	globalKubeConfig    config.KubeConfig
 	globalKubeUtil      *KubeUtil
 	globalKubeUtilMutex sync.Mutex
+	globalFamily        netx.FamilyPolicy
 )
 
 // KubeUtil is a struct to hold the kubelet api url
@@ -118,7 +120,9 @@ func GetKubeUtilWithRetrier() (KubeUtilInterface, *retry.Retrier) {
 	globalKubeUtilMutex.Lock()
 	defer globalKubeUtilMutex.Unlock()
 	// A new logs agent must not inherit the old API endpoint or TLS settings.
-	if c := config.Config.Load(); c != nil && globalKubeConfig != c.Logs.KubeConfig {
+	family := config.MustModuleFamily(config.ModuleLogsKubelet)
+	if c := config.Config.Load(); c != nil && (globalKubeConfig != c.Logs.KubeConfig || family != globalFamily) {
+		globalFamily = family
 		globalKubeConfig = c.Logs.KubeConfig
 		globalKubeUtil = nil
 		ResetCache()

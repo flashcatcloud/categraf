@@ -56,6 +56,7 @@ type LogsAgent struct {
 	auditor                   *auditor.RegistryAuditor
 	files                     *file.Scanner
 	reloading                 bool
+	stopDone                  chan struct{}
 	stopScan                  context.CancelFunc
 	destinationsCtx           *client.DestinationsContext
 	pipelineProvider          pipeline.Provider
@@ -240,10 +241,33 @@ func (la *LogsAgent) Start() error {
 	return nil
 }
 
-// startInner starts all the elements of the data pipeline
-// in the right order to prevent data loss
+// Connect producers without starting readers, opening the registry or binding
+// sockets. A failed connection must leave the running pipeline intact.
+func (a *LogsAgent) connect() error {
+	a.destinationsCtx.Start()
+	a.auditor.PrepareChannels()
+	a.pipelineProvider.Start()
+	if !a.pipelineProvider.Ready() {
+		return errors.New("no active log pipelines")
+	}
+	return nil
+}
+
+func (a *LogsAgent) discard() {
+	auditor.UnregisterCollector(a.auditor)
+	a.pipelineProvider.Stop()
+	a.destinationsCtx.Stop()
+}
+
 func (a *LogsAgent) startInner() {
-	starter := restart.NewStarter(a.destinationsCtx, a.auditor, a.pipelineProvider, a.diagnosticMessageReceiver)
+	if !a.pipelineProvider.Ready() {
+		a.destinationsCtx.Start()
+	}
+	a.auditor.Start()
+	if !a.pipelineProvider.Ready() {
+		a.pipelineProvider.Start()
+	}
+	starter := restart.NewStarter(a.diagnosticMessageReceiver)
 	for _, input := range a.inputs {
 		starter.Add(input)
 	}
@@ -257,7 +281,17 @@ func (a *LogsAgent) Flush(ctx context.Context) {
 
 // Stop stops all the elements of the data pipeline
 // in the right order to prevent data loss
+func (a *LogsAgent) stopping() bool { return a.stopDone != nil }
+
 func (a *LogsAgent) Stop() error {
+	if a.stopping() {
+		select {
+		case <-a.stopDone:
+			return nil
+		default:
+			return errors.New("log pipeline still stopping")
+		}
+	}
 	if a.stopScan != nil {
 		a.stopScan()
 	}
@@ -280,6 +314,7 @@ func (a *LogsAgent) Stop() error {
 	// flushed before stopping.
 	// TODO: Add this feature in the stopper.
 	c := make(chan struct{})
+	a.stopDone = c
 	go func() {
 		stopper.Stop()
 		close(c)
@@ -300,7 +335,7 @@ func (a *LogsAgent) Stop() error {
 		select {
 		case <-c:
 		case <-timeout.C:
-			log.Println("W! Force close of the Logs LogsAgent, dumping the Go routines.")
+			return errors.New("timed out waiting for log pipeline to stop")
 		}
 	}
 	return nil

@@ -7,6 +7,14 @@ import (
 	"flashcat.cloud/categraf/internal/nettest"
 )
 
+func TestOutboundIPWithoutActiveConfig(t *testing.T) {
+	previous := Config.Swap(nil)
+	t.Cleanup(func() { Config.Store(previous) })
+	if ip, err := GetOutboundIP(); err == nil || ip != nil {
+		t.Fatalf("GetOutboundIP without config = %v, %v", ip, err)
+	}
+}
+
 func TestOutboundIPDNSAddressFamily(t *testing.T) {
 	original := Config.Load()
 	t.Cleanup(func() { Config.Store(original) })

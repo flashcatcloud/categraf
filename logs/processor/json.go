@@ -17,11 +17,17 @@ import (
 
 const nanoToMillis = 1000000
 
-// JSONEncoder is a shared json encoder.
-var JSONEncoder Encoder = &jsonEncoder{}
+// NewJSONEncoder keeps the pipeline's defaults while a replacement connects
+// and while the old sender drains its queue.
+func NewJSONEncoder(logs config.Logs) Encoder {
+	return &jsonEncoder{topic: logs.Topic, accuracy: logs.Accuracy, kafka: logs.SendType == "kafka"}
+}
 
-// jsonEncoder transforms a message into a JSON byte array.
-type jsonEncoder struct{}
+type jsonEncoder struct {
+	topic    string
+	accuracy string
+	kafka    bool
+}
 
 // JSON representation of a message.
 type jsonPayload struct {
@@ -42,9 +48,7 @@ func (j *jsonEncoder) Encode(msg *message.Message, redactedMsg []byte) ([]byte, 
 	if !msg.Timestamp.IsZero() {
 		ts = msg.Timestamp
 	}
-	snapshot := config.Config.Load()
-	hostname := snapshot.GetHostname()
-	accuracy := snapshot.Logs.Accuracy
+	accuracy := j.accuracy
 	if msg.Origin.LogSource.Config.Accuracy != "" {
 		accuracy = msg.Origin.LogSource.Config.Accuracy
 	}
@@ -58,12 +62,13 @@ func (j *jsonEncoder) Encode(msg *message.Message, redactedMsg []byte) ([]byte, 
 	case "m":
 		timestamp = timestamp / 60000
 	}
-	topic := snapshot.Logs.Topic
+	topic := j.topic
 	if msg.Origin.LogSource.Config.Topic != "" {
 		topic = msg.Origin.LogSource.Config.Topic
 	}
+	hostname := msg.GetHostname()
 	var msgKey string
-	if snapshot.Logs.SendType == "kafka" {
+	if j.kafka {
 		msgKey = hostname + "/" + msg.Origin.GetIdentifier()
 	}
 

@@ -267,3 +267,24 @@ func TestReloadRemovingSectionDrainsPush(t *testing.T) {
 		t.Fatal("removed section still listening")
 	}
 }
+
+func TestIncompleteCertificatePairUsesPlainHTTP(t *testing.T) {
+	resetServer(t)
+	addr := freeAddr(t)
+	c := httpConfig(addr)
+	c.HTTP.CertFile = "unused.crt"
+	config.Config.Store(c)
+	Start()
+	t.Cleanup(func() { Shutdown(time.Second) })
+	if err := ping(addr); err != nil {
+		t.Fatal(err)
+	}
+	c = httpConfig(addr)
+	c.HTTP.KeyFile = "unused.key"
+	if err := reload(t, c); err != nil {
+		t.Fatal(err)
+	}
+	if err := ping(addr); err != nil {
+		t.Fatal(err)
+	}
+}

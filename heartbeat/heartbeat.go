@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net"
@@ -14,6 +16,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	keyset "flashcat.cloud/categraf/set/key"
@@ -217,7 +221,7 @@ func (w *Worker) work(ctx context.Context, ps *system.SystemPS) {
 	res, err := w.client.Do(req)
 	if err != nil {
 		if ctx.Err() == nil {
-			log.Println("E! heartbeat request failed")
+			log.Println("E! heartbeat request failed:", requestFailure(err))
 		}
 		return
 	}
@@ -245,22 +249,65 @@ func (w *Worker) work(ctx context.Context, ps *system.SystemPS) {
 		return
 	}
 	if len(hr.Data.NewVersion) != 0 && len(hr.Data.UpdateURL) != 0 && hr.Data.NewVersion != shortVersion && hr.Data.NewVersion != config.Version {
-		exe, err := os.Executable()
-		if err != nil {
-			log.Println("E! failed to get current executable:", err)
-			return
-		}
-		cmd := osExec.CommandContext(ctx, exe, "-update", "-update_url", hr.Data.UpdateURL)
-		err, timeout := cmdx.RunTimeout(cmd, time.Second*300)
-		if timeout {
-			log.Print("E! heartbeat update timeout")
-			return
-		}
-		if err != nil {
-			log.Print("E! failed to update categraf")
-			return
-		}
+		runUpdate(ctx, func() { update(hr.Data.UpdateURL) })
+	}
+}
+
+// An upgrade belongs to the process. Retiring a worker stops waiting for
+// it, but a replacement worker must not launch a concurrent upgrade.
+var updateMu sync.Mutex
+
+func runUpdate(ctx context.Context, run func()) {
+	if ctx.Err() != nil || !updateMu.TryLock() {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer updateMu.Unlock()
+		run()
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+func update(url string) {
+	exe, err := os.Executable()
+	if err != nil {
+		log.Println("E! failed to get current executable:", err)
+		return
+	}
+	cmd := osExec.Command(exe, "-update", "-update_url", url)
+	err, timeout := cmdx.RunTimeout(cmd, 300*time.Second)
+	switch {
+	case timeout:
+		log.Print("E! heartbeat update timeout")
+	case err != nil:
+		log.Print("E! failed to update categraf")
+	default:
 		log.Printf("updated categraf(%s) successfully", version())
+	}
+}
+
+// Classify transport errors without logging URLs, credentials or server text.
+func requestFailure(err error) string {
+	var dns *net.DNSError
+	var cert *tls.CertificateVerificationError
+	var record tls.RecordHeaderError
+	var netErr net.Error
+	switch {
+	case errors.As(err, &dns):
+		return "DNS lookup failed"
+	case errors.As(err, &cert), errors.As(err, &record):
+		return "TLS handshake failed"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "connection refused"
+	case errors.As(err, &netErr) && netErr.Timeout():
+		return "timeout"
+	default:
+		return "transport error"
 	}
 }
 

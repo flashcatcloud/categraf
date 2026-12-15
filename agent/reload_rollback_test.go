@@ -98,9 +98,7 @@ func TestReloadRollbackFromPartialApply(t *testing.T) {
 	first := listenAddr(t)
 	writeFile(t, filepath.Join(dir, "config.toml"), "[global]\n"+prom(first)+ibex)
 	a := startAgent(t, dir, "mem")
-	if !ready(first) {
-		t.Fatal("embedded prometheus not ready after start")
-	}
+	waitFor(t, "initial prometheus readiness", func() bool { return ready(first) })
 	waitFor(t, "ibex reports", func() bool { return server.reports.Load() >= 2 })
 	before := config.Config.Load()
 

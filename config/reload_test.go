@@ -239,3 +239,20 @@ flush_interval="2s"
 		t.Fatal("unexpected writer_opt after reload")
 	}
 }
+
+func TestStartupPrecisionFallback(t *testing.T) {
+	write := setupReload(t, "[global]\ninterval=5")
+	host := HostInfo
+	t.Cleanup(func() { HostInfo = host; ResetNetworkFamily() })
+	t.Setenv("HOSTIP", "127.0.0.1")
+	write("[global]\nprecision='legacy'\n[http]\nenable=true\naddress='127.0.0.1:9100'\ncert_file='unused.crt'")
+	if err := InitConfig(startup.dir, 0, false, true, 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if Config.Load().Global.Precision != "ms" {
+		t.Fatal("expected ms fallback")
+	}
+	if err := Reload("SIGHUP", prepareNoop); err == nil || !strings.Contains(err.Error(), "global.precision") {
+		t.Fatalf("expected strict reload validation: %v", err)
+	}
+}

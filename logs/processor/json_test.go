@@ -34,8 +34,9 @@ func TestJSONEncoderTransportMetadata(t *testing.T) {
 
 	for _, mode := range []string{"http", "kafka", ""} {
 		t.Run("send_type="+mode, func(t *testing.T) {
-			config.Config.Store(&config.ConfigType{Logs: config.Logs{APIKey: apiKey, SendType: mode}})
-			payload, err := processor.JSONEncoder.Encode(msg, msg.Content)
+			logs := config.Logs{APIKey: apiKey, SendType: mode}
+			config.Config.Store(&config.ConfigType{Logs: logs})
+			payload, err := processor.NewJSONEncoder(logs).Encode(msg, msg.Content)
 			if err != nil {
 				t.Fatal(err)
 			}
