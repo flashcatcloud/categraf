@@ -11,6 +11,7 @@ import (
 	"flashcat.cloud/categraf/api"
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/heartbeat"
+	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/logoutput"
 	"flashcat.cloud/categraf/writer"
 )
@@ -25,6 +26,7 @@ type Agent struct {
 	unavailable map[int]bool
 	retired     []*MetricsAgent
 	stoppedLogs *LogsAgent
+	shutdown    chan struct{}
 	running     bool
 	watch       *configWatcher
 }
@@ -77,7 +79,7 @@ var modules = []moduleSpec{
 }
 
 func NewAgent() (*Agent, error) {
-	agent := &Agent{agents: make([]AgentModule, len(modules)), applied: make([]*config.ConfigType, len(modules)), unavailable: map[int]bool{}}
+	agent := &Agent{shutdown: make(chan struct{}), agents: make([]AgentModule, len(modules)), applied: make([]*config.ConfigType, len(modules)), unavailable: map[int]bool{}}
 	for i, m := range modules {
 		agent.applied[i] = config.Config.Load()
 		if m.enabled(config.Config.Load()) {
@@ -126,6 +128,9 @@ func (a *Agent) Stop() {
 	defer a.mu.Unlock()
 
 	log.Println("I! agent stopping")
+	if a.running && a.shutdown != nil {
+		close(a.shutdown)
+	}
 	a.running = false
 	a.syncWatch()
 	a.heartbeat.Stop()
@@ -155,7 +160,7 @@ func (a *Agent) ReloadFrom(source string) error {
 	}
 	before := a.agents[metricsModule]
 	err := a.reloadLocked(source, false)
-	if ma, ok := before.(*MetricsAgent); err == nil && source == "SIGHUP" && ok && ma == a.agents[metricsModule] {
+	if ma, ok := before.(*MetricsAgent); err == nil && (source == "SIGHUP" || source == "paramchange") && ok && ma == a.agents[metricsModule] {
 		for _, p := range ma.InputProviders {
 			if r, ok := p.(interface{ Refresh() }); ok {
 				r.Refresh()
@@ -274,9 +279,17 @@ func (a *Agent) prepareMetrics(old, next *config.ConfigType, watched bool) (prep
 		}()
 	}
 	family := !replacing && config.PluginFamilyChanged(old, next)
-	configs, err := ma.prepareInputs(next, replacing, family, watched)
+	configs, err := ma.prepareInputs(next, replacing, family)
 	if err != nil {
 		return prepared, err
+	}
+	if watched && a.watch != nil {
+		for _, c := range configs {
+			if c.readFailed {
+				_, key := inputs.ParseInputName(c.name)
+				a.watch.retryInput(key)
+			}
+		}
 	}
 	if config.PluginFamilyChanged(old, next) {
 		if err = ma.checkFamily(configs, next); err != nil {
@@ -341,17 +354,17 @@ func (a *Agent) reconcileModule(i int, m moduleSpec, next *config.ConfigType, pr
 	if m, ok := active.(interface{ stopping() bool }); ok && m.stopping() {
 		rebuild = true
 	}
-	if _, ok := active.(*LogsAgent); ok {
-		if want && rebuild {
-			var ok bool
-			pending, ok = m.create().(*LogsAgent)
-			if !ok {
-				return errors.New("cannot create log pipeline")
-			}
-			if err := pending.connect(); err != nil {
-				pending.discard()
-				return err
-			}
+	// A pipeline still stopping owns the registry. Let Stop below
+	// report that state without connecting a producer we cannot use.
+	if logs, ok := active.(*LogsAgent); ok && !logs.stopping() && want && rebuild {
+		var ok bool
+		pending, ok = m.create().(*LogsAgent)
+		if !ok {
+			return errors.New("cannot create log pipeline")
+		}
+		if err := pending.connect(); err != nil {
+			pending.discard()
+			return err
 		}
 	}
 	if r, ok := active.(reconfigurer); ok && was && want && !rebuild {
@@ -359,6 +372,9 @@ func (a *Agent) reconcileModule(i int, m moduleSpec, next *config.ConfigType, pr
 	}
 	if active != nil && (!want || rebuild) {
 		if err := active.Stop(); err != nil {
+			if logs, ok := active.(*LogsAgent); ok {
+				logs.resumeAfterStop(a)
+			}
 			if pending != nil {
 				pending.discard()
 			}
@@ -376,15 +392,11 @@ func (a *Agent) reconcileModule(i int, m moduleSpec, next *config.ConfigType, pr
 		return nil
 	}
 	if i == metricsModule && prepared.agent != nil {
-		if ma == prepared.agent {
-			if old == next {
-				// A failed input preparation left the readers untouched.
-				return nil
-			}
-			// Init captures the address family and may expand $hostname in
-			// endpoints. Labels and concurrency are read on each gather.
-			reuse := !prepared.family && old.Global.Hostname == next.Global.Hostname
-			if err := ma.prepareLocalReplacements(prepared.inputs, reuse); err != nil {
+		if ma == prepared.agent && old == next {
+			return nil
+		}
+		if prepared.family && config.IPFamilyStrict() {
+			if err := ma.stageFamilyInputs(prepared.inputs); err != nil {
 				return err
 			}
 		}

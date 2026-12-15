@@ -285,7 +285,13 @@ func update(url string) {
 	case timeout:
 		log.Print("E! heartbeat update timeout")
 	case err != nil:
-		log.Print("E! failed to update categraf")
+		// stderr and command arguments can contain the signed download URL.
+		var exit *osExec.ExitError
+		if errors.As(err, &exit) {
+			log.Printf("E! failed to update categraf: exit code %d", exit.ExitCode())
+		} else {
+			log.Printf("E! failed to start categraf update: %T", err)
+		}
 	default:
 		log.Printf("updated categraf(%s) successfully", version())
 	}
@@ -297,7 +303,16 @@ func requestFailure(err error) string {
 	var cert *tls.CertificateVerificationError
 	var record tls.RecordHeaderError
 	var netErr net.Error
+	var op *net.OpError
 	switch {
+	case errors.As(err, &op) && op.Op == "proxyconnect":
+		return "proxy connection failed"
+	case errors.Is(err, syscall.ENETUNREACH):
+		return "network unreachable"
+	case errors.Is(err, syscall.EHOSTUNREACH):
+		return "host unreachable"
+	case errors.Is(err, syscall.ECONNRESET):
+		return "connection reset"
 	case errors.As(err, &dns):
 		return "DNS lookup failed"
 	case errors.As(err, &cert), errors.As(err, &record):

@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/inputs/cadvisor"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -118,4 +120,131 @@ func TestReloadLabelsKeepsTrapListener(t *testing.T) {
 		t.Fatalf("disabled trap listener still holds its address: %v", err)
 	}
 	conn.Close()
+}
+
+func TestTrapStartupKeepsAvailableListener(t *testing.T) {
+	free, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := free.LocalAddr().String()
+	busy, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	free.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "config.toml"), "[global]\n")
+	writeFile(t, filepath.Join(dir, "input.snmp_trap", "trap.toml"),
+		"[[instances]]\nservice_address='udp://"+addr+"'\n[[instances]]\nservice_address='udp://"+busy.LocalAddr().String()+"'")
+	a := startAgent(t, dir, "snmp_trap")
+	if localReader(a, "snmp_trap") == nil {
+		t.Fatal("busy port prevented startup of the available listener")
+	}
+	if conn, err := net.ListenPacket("udp4", addr); err == nil {
+		conn.Close()
+		t.Fatal("available listener was closed during startup")
+	} else if !errors.Is(err, syscall.EADDRINUSE) {
+		t.Fatal(err)
+	}
+}
+
+func TestReloadExclusiveTrap(t *testing.T) {
+	reserve := func() net.PacketConn {
+		t.Helper()
+		conn, err := net.ListenPacket("udp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return conn
+	}
+	free, busy := reserve(), reserve()
+	defer busy.Close()
+	addr := free.LocalAddr().String()
+	free.Close()
+	dir := t.TempDir()
+	main := filepath.Join(dir, "config.toml")
+	file := filepath.Join(dir, "input.snmp_trap", "trap.toml")
+	writeFile(t, main, "[global]\nhostname='before'")
+	body := "[[instances]]\nservice_address='udp://" + addr + "'\n"
+	writeFile(t, file, body)
+	a := startAgent(t, dir, "snmp_trap")
+	original := localReader(a, "snmp_trap")
+	if original == nil {
+		t.Fatal("trap not started")
+	}
+	writeFile(t, main, "[global]\nhostname='after'\nip_family='ipv4'")
+	if err := a.Reload(); err != nil || config.Config.Load().GetHostname() != "after" || localReader(a, "snmp_trap") != original {
+		t.Fatalf("unrelated changes interrupted listener: %v", err)
+	}
+	ma := a.agents[metricsModule].(*MetricsAgent)
+	writeFile(t, file, body+"# edited\n")
+	if err := ma.reloadLocalInputs([]string{"snmp_trap"}); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, file, body+"version='1'\n")
+	if err := a.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		r := localReader(a, "snmp_trap")
+		if r == nil || r.checksum == original.checksum {
+			t.Fatal("edited trap config is not active")
+		}
+		if conn, err := net.ListenPacket("udp4", addr); err == nil {
+			conn.Close()
+			t.Fatal("trap listener missing")
+		} else if !errors.Is(err, syscall.EADDRINUSE) {
+			t.Fatal(err)
+		}
+	}
+	check()
+	// A partial bind must release every candidate socket before restoration.
+	writeFile(t, file, body+"[[instances]]\nservice_address='udp://"+busy.LocalAddr().String()+"'")
+	if err := ma.reloadLocalInputs([]string{"snmp_trap"}); err == nil {
+		t.Fatal("partial bind accepted")
+	}
+	check()
+	writeFile(t, main, "[global]\nhostname='last'\nip_family='ipv4'")
+	if err := a.Reload(); err != nil || config.Config.Load().GetHostname() != "last" {
+		t.Fatalf("plugin rolled back main: %v", err)
+	}
+	check()
+}
+
+func TestReloadSkipsInvalidLocalInput(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "config.toml"), "[global]\n")
+	path := filepath.Join(dir, "input.cpu", "cpu.toml")
+	mem := filepath.Join(dir, "input.mem", "mem.toml")
+	writeFile(t, path, "interval=5")
+	writeFile(t, mem, "interval=5")
+	a := startAgent(t, dir, "cpu:mem")
+	cpu := localReader(a, "cpu")
+	writeFile(t, path, "interval=")
+	writeFile(t, mem, "interval=10")
+	writeFile(t, filepath.Join(dir, "config.toml"), "[global]\nhostname='new'\n[global.labels]\nRegion='north'")
+	if err := a.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	c := config.Config.Load()
+	if cpu == nil || localReader(a, "cpu") != cpu || localReader(a, "mem").input.GetInterval() != config.Duration(10*time.Second) || c.Global.Labels["Region"] != "north" || c.GetHostname() != "new" {
+		t.Fatal("invalid cpu interfered with healthy inputs or main")
+	}
+}
+
+func TestReloadLocalHostIP(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "config.toml"), "[global]\n")
+	writeFile(t, filepath.Join(dir, "input.cadvisor", "cadvisor.toml"), "[[instances]]\nurl='http://$ip/metrics'\ntype='cadvisor'\ninterval_times=100")
+	a := startAgent(t, dir, "cadvisor")
+	config.HostInfo.SetIP("127.0.0.2")
+	if err := a.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if got := localReader(a, "cadvisor").input.(*cadvisor.Cadvisor).Instances[0].URL; got != "http://127.0.0.2/metrics" {
+		t.Fatal(got)
+	}
 }

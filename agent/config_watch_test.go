@@ -420,3 +420,63 @@ func TestReloadUnreadableInput(t *testing.T) {
 		t.Fatal("unreadable file interrupted reload or silently retired its reader")
 	}
 }
+
+func TestWatchRetriesOnlyUnreadableFiles(t *testing.T) {
+	old := watchRetryDelays
+	watchRetryDelays = []time.Duration{80 * time.Millisecond, 400 * time.Millisecond}
+	t.Cleanup(func() { watchRetryDelays = old })
+	e := newWatchEnv(t, "[global]\nwatch_configs=true")
+	failures := config.ReloadMetrics().Failure
+	// Create the target outside the watched directory, so it will not
+	// generate a second event when the file becomes readable.
+	target := filepath.Join(t.TempDir(), "mem.toml")
+	dir := filepath.Join(e.dir, "input.mem")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "mem.toml")); err != nil {
+		t.Skip(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for e.logs.count("retrying read of") < 2 {
+		if time.Now().After(deadline) {
+			t.Fatal("missing delayed read retries")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	writeFile(t, target, "interval=5")
+	e.settle(1)
+	if e.reader("mem") == nil || config.ReloadMetrics().Failure != failures {
+		t.Fatal("delayed read did not recover")
+	}
+	e.write("input.mem.bak/mem.toml", "interval=")
+	e.settle(2)
+	if config.ReloadMetrics().Failure != failures {
+		t.Fatal("backup directory counted as failure")
+	}
+	e.write("config.toml", "[global")
+	e.settle(3)
+	if e.logs.count("retrying read of") != 2 || config.ReloadMetrics().Failure != failures+1 {
+		t.Fatal("invalid main retried")
+	}
+	e.write("input.mem/broken.toml", "interval=")
+	e.settle(4)
+	if e.logs.count("retrying read of") != 2 || config.ReloadMetrics().Failure != failures+2 {
+		t.Fatal("invalid plugin retried")
+	}
+}
+
+func TestWatchReadRetryExhausted(t *testing.T) {
+	old := watchRetryDelays
+	watchRetryDelays = []time.Duration{30 * time.Millisecond, 60 * time.Millisecond}
+	t.Cleanup(func() { watchRetryDelays = old })
+	e := newWatchEnv(t, "[global]\nwatch_configs=true")
+	failures := config.ReloadMetrics().Failure
+	if err := os.Remove(filepath.Join(e.dir, "config.toml")); err != nil {
+		t.Fatal(err)
+	}
+	e.settle(1)
+	if e.logs.count("retrying read of") != 2 || config.ReloadMetrics().Failure != failures+1 {
+		t.Fatal("missing main should count once after retries")
+	}
+}

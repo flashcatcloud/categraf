@@ -19,6 +19,7 @@ type InputReader struct {
 	inputName       string
 	checksum        [sha256.Size]byte
 	localFiles      []cfg.ConfigWithFormat
+	initKey         string
 	input           inputs.Input
 	quitChan        chan struct{}
 	done            chan struct{} // closed when startInput returns
@@ -39,6 +40,10 @@ func newInputReader(inputName string, in inputs.Input) *InputReader {
 
 func (r *InputReader) Stop() {
 	r.quitChan <- struct{}{}
+	if _, exclusive := r.input.(inputs.ExclusiveInput); exclusive {
+		// In particular, no DCGM gather may use the library during cleanup.
+		<-r.done
+	}
 	inputs.MayDrop(r.input)
 }
 

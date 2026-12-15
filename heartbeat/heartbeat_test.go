@@ -143,6 +143,10 @@ func TestRequestFailureRedactsURL(t *testing.T) {
 		{&net.DNSError{Name: "private-host"}, "DNS lookup failed"},
 		{&tls.CertificateVerificationError{}, "TLS handshake failed"},
 		{syscall.ECONNREFUSED, "connection refused"},
+		{syscall.ENETUNREACH, "network unreachable"},
+		{syscall.EHOSTUNREACH, "host unreachable"},
+		{syscall.ECONNRESET, "connection reset"},
+		{&net.OpError{Op: "proxyconnect", Err: syscall.ECONNREFUSED}, "proxy connection failed"},
 		{context.DeadlineExceeded, "timeout"},
 	} {
 		err := &url.Error{Op: "POST", URL: "https://username:secret@host?token=private", Err: tc.cause}

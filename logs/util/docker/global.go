@@ -32,6 +32,9 @@ func GetDockerUtilWithRetrier() (*DockerUtil, *retry.Retrier) {
 	defer globalDockerUtilMutex.Unlock()
 	family := config.MustModuleFamily(config.ModuleLogsDocker)
 	if globalDockerUtil == nil || family != globalFamily {
+		if globalDockerUtil != nil && globalDockerUtil.cli != nil {
+			_ = globalDockerUtil.cli.Close()
+		}
 		globalFamily = family
 		globalDockerUtil = &DockerUtil{}
 		globalDockerUtil.initRetry.SetupRetrier(&retry.Config{ //nolint:errcheck

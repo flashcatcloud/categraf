@@ -633,6 +633,31 @@ func start(readyTimeout time.Duration) error {
 	}
 }
 
+// StartForReload catches an unreadable or malformed scrape file before
+// accepting the reload. Listener setup is synchronous, WAL replay is not.
+func StartForReload() error {
+	if _, err := config.LoadFile(coreconfig.Config.Load().Prometheus.ScrapeConfigFile, true, slog.New(slog.DiscardHandler)); err != nil {
+		return errStart
+	}
+	return StartAsync()
+}
+
+// Exited lets the next reload retry a failed asynchronous startup even
+// when the Prometheus section has not changed.
+func Exited() bool {
+	running.Lock()
+	defer running.Unlock()
+	if running.done == nil {
+		return true
+	}
+	select {
+	case <-running.done:
+		return true
+	default:
+		return false
+	}
+}
+
 // Stop shuts the embedded agent down and waits, at most stopTimeout, for it
 // to release its listener, storage and collectors.
 func Stop() error { return stopWithin(stopTimeout) }

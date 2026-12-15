@@ -64,7 +64,7 @@ func LoadMain(configDir string, configPtr interface{}, rejectEmpty bool) error {
 
 	files, err := file.FilesUnder(configDir)
 	if err != nil {
-		return fmt.Errorf("failed to list files under: %s : %v", configDir, err)
+		return fmt.Errorf("failed to list files under: %s : %w", configDir, err)
 	}
 	s := NewFileScanner()
 	for _, fpath := range files {

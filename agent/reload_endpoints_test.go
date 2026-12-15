@@ -15,6 +15,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/inputs/snmp"
 	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/types"
 )
@@ -125,7 +126,8 @@ func TestLocalInputReplacement(t *testing.T) {
 		t.Fatalf("unchanged input restarted: %v", err)
 	}
 	writeFile(t, path, "fail=true\n[[instances]]\n")
-	if err := a.Reload(); err == nil || reader() != old || drops != 1 || config.ReloadMetrics().Degraded != 0 {
+	writeFile(t, filepath.Join(dir, "config.toml"), "[global]\nhostname='updated'")
+	if err := a.Reload(); err != nil || config.Config.Load().GetHostname() != "updated" || reader() != old || drops != 1 || config.ReloadMetrics().Degraded != 0 {
 		t.Fatalf("failed replacement: err=%v drops=%d", err, drops)
 	}
 	writeFile(t, path, "# [[instances]]\n")
@@ -203,6 +205,86 @@ func TestReloadFamilyRejectedByInput(t *testing.T) {
 	}
 	if r, _ := ma.InputReaders.GetInput(name); len(r) != 1 || !config.MustModuleFamily(config.ModuleAgentWriter).Fixed() {
 		t.Fatal("non-strict family not applied")
+	}
+}
+
+func TestReloadFamilyRejectsSNMPTarget(t *testing.T) {
+	dir := t.TempDir()
+	main := filepath.Join(dir, "config.toml")
+	path := filepath.Join(dir, "input.snmp", "snmp.toml")
+	const target = "[[instances]]\ninterval_times=100\nagents=['udp://192.0.2.1:161']\n"
+	writeFile(t, main, "[global]\nip_family='ipv4'")
+	writeFile(t, path, target)
+	a := startAgent(t, dir, "snmp")
+	old := localReader(a, "snmp")
+	if old == nil {
+		t.Fatal("SNMP did not start")
+	}
+	before, stats := config.Config.Load(), config.ReloadMetrics()
+	writeFile(t, main, "[global]\nip_family='ipv6'")
+	for i := range 2 {
+		err := a.Reload()
+		if err == nil || !strings.Contains(err.Error(), "local.snmp") || strings.Contains(err.Error(), "192.0.2.1") {
+			t.Errorf("attempt %d: expected a rejection naming only the input, got %v", i+1, err)
+		}
+		if config.Config.Load() != before || a.applied[metricsModule] != before || localReader(a, "snmp") != old ||
+			config.MustModuleFamily(config.ModuleAgentWriter).Family() != netx.FamilyIPv4 {
+			t.Errorf("attempt %d: changed snapshot, applied policy or reader", i+1)
+		}
+	}
+	if now := config.ReloadMetrics(); now.Failure != stats.Failure+2 || now.Success != stats.Success || now.Degraded != stats.Degraded {
+		t.Errorf("reload counters: before=%+v after=%+v", stats, now)
+	}
+
+	// An explicit instance policy takes precedence over the new global family.
+	writeFile(t, path, target+"ip_family='ipv4'\n")
+	if err := a.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	active := localReader(a, "snmp")
+	if active == nil || config.MustModuleFamily(config.ModuleAgentWriter).Family() != netx.FamilyIPv6 ||
+		active.input.(*snmp.Snmp).Instances[0].FamilyPolicy().Family() != netx.FamilyIPv4 {
+		t.Fatal("lost the global family or SNMP instance override")
+	}
+}
+
+func TestReloadFamilyWithBrokenPluginEdit(t *testing.T) {
+	dir := t.TempDir()
+	main := filepath.Join(dir, "config.toml")
+	path := filepath.Join(dir, "input.snmp", "snmp.toml")
+	const target = "[[instances]]\ninterval_times=100\nagents=['udp://192.0.2.1:161']\n"
+	writeFile(t, main, "[global]\nip_family='ipv4'")
+	writeFile(t, path, target)
+	a := startAgent(t, dir, "snmp")
+	old, before := localReader(a, "snmp"), config.Config.Load()
+	if old == nil {
+		t.Fatal("SNMP did not start")
+	}
+	// A broken file must not let the still-active IPv4 target bypass preflight.
+	writeFile(t, main, "[global]\nip_family='ipv6'")
+	writeFile(t, path, "interval=")
+	if err := a.Reload(); err == nil || !strings.Contains(err.Error(), "local.snmp") || config.Config.Load() != before {
+		t.Fatalf("skipped last good target: %v", err)
+	}
+	// The edited target passes static checks, but its translator fails Init.
+	// The last good target cannot be restarted under IPv6 either.
+	writeFile(t, path, strings.Replace(target, "192.0.2.1", "[2001:db8::1]", 1)+"translator='invalid'\n")
+	if err := a.Reload(); err == nil || config.Config.Load() != before || localReader(a, "snmp") != old || config.ReloadMetrics().Degraded != 0 {
+		t.Fatalf("failed replacement left stale policy: %v", err)
+	}
+	// A compatible global change can proceed with the last good files.
+	writeFile(t, main, "[global]\nip_family='auto'\nhostname='updated'")
+	if err := a.Reload(); err != nil || config.Config.Load().GetHostname() != "updated" {
+		t.Fatalf("broken plugin blocked compatible change: %v", err)
+	}
+	now := localReader(a, "snmp")
+	if now == nil || now == old || now.checksum != old.checksum || now.input.(*snmp.Snmp).Instances[0].FamilyPolicy().Fixed() {
+		t.Fatal("last good configuration did not adopt the new policy")
+	}
+	writeFile(t, path, "[[instances]]\nagents=[]")
+	writeFile(t, main, "[global]\nip_family='ipv6'")
+	if err := a.Reload(); err != nil || localReader(a, "snmp") != nil {
+		t.Fatalf("empty target list should stop SNMP: %v", err)
 	}
 }
 
@@ -416,5 +498,24 @@ func TestWatchInputFamilyAndFilter(t *testing.T) {
 	}
 	if _, ok := ma.InputReaders.GetInput("local.cpu"); ok {
 		t.Fatal("ignored --inputs filter")
+	}
+}
+
+func TestParamChangeRefreshesHTTPProvider(t *testing.T) {
+	remote := newProviderRemote(t)
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "config.toml"), strings.Replace(providerConfig(remote.URL, ""), "reload_interval=1", "reload_interval=600", 1))
+	a := startAgent(t, dir, "mem")
+	<-remote.versions
+	if err := a.ReloadFrom("paramchange"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case v := <-remote.versions:
+		if v != "1" {
+			t.Fatalf("version=%q", v)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("paramchange did not refresh http provider")
 	}
 }

@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"io/fs"
 	"log"
 	"reflect"
 	"slices"
@@ -14,6 +15,29 @@ import (
 )
 
 var reloadMu sync.Mutex
+
+// Log senders can still be draining while a replacement connects. Keep
+// their identity stable until the entire change commits or rolls back.
+var logHost struct {
+	sync.RWMutex
+	previous *string
+}
+
+// Serialize the two transitions with hostname reads, never with pipeline I/O.
+func setPreviousLogHost(name *string) {
+	logHost.Lock()
+	logHost.previous = name
+	logHost.Unlock()
+}
+
+func LogHostname() string {
+	logHost.RLock()
+	defer logHost.RUnlock()
+	if logHost.previous != nil {
+		return *logHost.previous
+	}
+	return Config.Load().GetHostname()
+}
 
 type ReloadStats struct {
 	Success, Failure, LastSuccess, Degraded int64
@@ -30,20 +54,14 @@ func ReloadMetrics() ReloadStats {
 
 const WatchSource = "file_watch"
 
-// RetryFileRead retries only file I/O and decoding. Validation, application
-// and audit accounting must each run at most once for one change.
-func RetryFileRead(watched bool, read func() error) error {
-	err := read()
-	if watched {
-		for _, delay := range []time.Duration{100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond} {
-			if err == nil {
-				break
-			}
-			time.Sleep(delay)
-			err = read()
-		}
-	}
-	return err
+var ErrFileRead = errors.New("failed to read configuration")
+
+// The watcher schedules I/O retries outside the reload locks. Only the
+// final failed read counts against the reload failure counter.
+func WatchReadFailed(keys []string) {
+	reloadMu.Lock()
+	defer reloadMu.Unlock()
+	recordReload(WatchSource, keys, nil, ErrFileRead, ReloadMetrics().Degraded)
 }
 
 func recordReload(source string, changed, deferred []string, err error, degraded int64) {
@@ -67,7 +85,9 @@ func ReloadInputs(names []string, apply func() error) error {
 	reloadMu.Lock()
 	defer reloadMu.Unlock()
 	err := apply()
-	recordReload(WatchSource, names, nil, err, ReloadMetrics().Degraded)
+	if !errors.Is(err, ErrFileRead) {
+		recordReload(WatchSource, names, nil, err, ReloadMetrics().Degraded)
+	}
 	return err
 }
 
@@ -78,16 +98,19 @@ func Reload(source string, prepare func(previous, target *ConfigType) (apply fun
 	defer reloadMu.Unlock()
 	var changed, deferred []string
 	degraded := ReloadMetrics().Degraded
-	defer func() { recordReload(source, changed, deferred, err, degraded) }()
+	defer func() {
+		if source != WatchSource || !errors.Is(err, ErrFileRead) {
+			recordReload(source, changed, deferred, err, degraded)
+		}
+	}()
 
 	old := Config.Load()
-	var candidate *ConfigType
-	err = RetryFileRead(source == WatchSource, func() error {
-		var readErr error
-		candidate, readErr = startup.readMain(source == WatchSource)
-		return readErr
-	})
+	candidate, err := startup.readMain(source == WatchSource)
 	if err != nil {
+		var pathErr *fs.PathError
+		if errors.Is(err, ErrFileRead) || errors.As(err, &pathErr) {
+			return ErrFileRead
+		}
 		if errors.Is(err, cfg.ErrEmptyMain) {
 			return cfg.ErrEmptyMain
 		}
@@ -169,6 +192,11 @@ func Reload(source string, prepare func(previous, target *ConfigType) (apply fun
 			return reason
 		}
 		return errors.New("module preparation failed, previous configuration retained")
+	}
+	if old.Logs.Enabled() && HostInfo != nil {
+		host := old.GetHostname()
+		setPreviousLogHost(&host)
+		defer setPreviousLogHost(nil)
 	}
 	oldFamily := networkFamily.Load()
 	networkFamily.Store(family.s)

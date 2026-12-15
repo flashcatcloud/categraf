@@ -25,3 +25,5 @@ func (*LogsAgent) stopping() bool { return false }
 
 func validateLogs(*config.ConfigType) error { return nil }
 func (*LogsAgent) prepareReload(*LogsAgent) {}
+
+func (*LogsAgent) resumeAfterStop(*Agent) {}

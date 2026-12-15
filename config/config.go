@@ -286,7 +286,7 @@ func (o options) read() (*ConfigType, error) { return o.readMain(false) }
 func (o options) readMain(rejectEmpty bool) (*ConfigType, error) {
 	configFile := path.Join(o.dir, "config.toml")
 	if !file.IsExist(configFile) {
-		return nil, fmt.Errorf("configuration file(%s) not found", configFile)
+		return nil, fmt.Errorf("%w: configuration file(%s) not found", ErrFileRead, configFile)
 	}
 	c := new(ConfigType)
 	if err := cfg.LoadMain(o.dir, c, rejectEmpty); err != nil {

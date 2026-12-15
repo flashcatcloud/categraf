@@ -302,6 +302,9 @@ func (s *Instance) start() error {
 	return nil
 }
 
+// Trap listeners bind a literal service address and make no outbound calls.
+func (*SnmpTrap) ExclusiveInitKey() string { return "" }
+
 func (s *SnmpTrap) Drop() {
 	for _, ins := range s.Instances {
 		if ins.Initialized() {

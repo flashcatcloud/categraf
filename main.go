@@ -74,8 +74,8 @@ func main() {
 	}
 
 	// Queue reloads during config loading, WaitHosts and module startup.
-	signal.Notify(signals, syscall.SIGHUP)
-	defer signal.Stop(signals)
+	signal.Notify(reloads, syscall.SIGHUP)
+	defer signal.Stop(reloads)
 
 	// init configs
 	if err := config.InitConfig(*configDir, *debugLevel, *debugMode, *testMode, *interval, *inputFilters); err != nil {
@@ -117,30 +117,37 @@ func initWriters() {
 	}
 }
 
-var signals = make(chan os.Signal, 16)
+// Keep at most one pending reload, independently of shutdown signals.
+var reloads = make(chan os.Signal, 1)
 
 func handleSignal(ag *agent.Agent) {
-	sc := signals
-	// syscall.SIGUSR2 == 0xc , not available on windows
-	signal.Notify(sc, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGPIPE)
-
-EXIT:
-	for {
-		sig := <-sc
-		switch sig {
-		case syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGINT:
-			log.Println("I! received signal:", sig.String())
-			break EXIT
-		case syscall.SIGHUP:
-			_ = ag.Reload() // Reload reports its result once, including the trigger.
-		case syscall.SIGPIPE:
-			// https://pkg.go.dev/os/signal#hdr-SIGPIPE
-			// do nothing
-		}
-	}
-
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
+	defer signal.Stop(stop)
+	pipe := make(chan os.Signal, 1)
+	signal.Notify(pipe, syscall.SIGPIPE)
+	defer signal.Stop(pipe)
+	sig := serveSignals(stop, reloads, ag.Reload)
+	log.Println("I! received signal:", sig.String())
 	ag.Stop()
 	log.Println("I! exited")
+}
+
+func serveSignals(stop, reload <-chan os.Signal, apply func() error) os.Signal {
+	for {
+		select {
+		case sig := <-stop:
+			return sig
+		case <-reload:
+			// Give shutdown priority when both channels became ready during apply.
+			select {
+			case sig := <-stop:
+				return sig
+			default:
+				_ = apply()
+			}
+		}
+	}
 }
 
 func printEnv() {

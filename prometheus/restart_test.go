@@ -22,7 +22,7 @@ import (
 )
 
 func TestInterruptedWALOpen(t *testing.T) {
-	for _, mode := range []string{"stop", "readiness"} {
+	for _, mode := range []string{"stop", "readiness", "reload"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
 			scrape := filepath.Join(dir, "scrape.yaml")
@@ -54,7 +54,20 @@ func TestInterruptedWALOpen(t *testing.T) {
 				openWAL = orig
 				coreconfig.Config.Store(prev)
 			})
-			if mode == "stop" {
+			if mode == "reload" {
+				result := make(chan error, 1)
+				go func() { result <- StartForReload() }()
+				select {
+				case err := <-result:
+					if err != nil {
+						t.Fatal(err)
+					}
+				case <-time.After(5 * time.Second):
+					unblock()
+					<-result
+					t.Fatal("reload blocked on WAL replay")
+				}
+			} else if mode == "stop" {
 				if err := StartAsync(); err != nil {
 					t.Fatal(err)
 				}
@@ -65,6 +78,16 @@ func TestInterruptedWALOpen(t *testing.T) {
 			case <-opened:
 			case <-time.After(10 * time.Second):
 				t.Fatal("WAL did not open")
+			}
+			if mode == "reload" {
+				if Exited() {
+					t.Fatal("replaying WAL reported as exited")
+				}
+				unblock()
+				if err := waitReady(coreconfig.Config.Load().Prometheus.WebAddress); err != nil {
+					t.Fatal(err)
+				}
+				return
 			}
 			if mode == "stop" && !errors.Is(stopWithin(50*time.Millisecond), errStopping) {
 				t.Fatal("stop timeout was not reported")
@@ -185,6 +208,9 @@ func TestRestartWithNewSettings(t *testing.T) {
 	case <-running.done:
 	case <-time.After(10 * time.Second):
 		t.Fatal("failed asynchronous start did not exit")
+	}
+	if !Exited() || StartForReload() == nil {
+		t.Fatal("did not detect failed startup or missing scrape config")
 	}
 	Stop()
 	if Start() == nil {

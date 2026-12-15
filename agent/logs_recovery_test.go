@@ -272,7 +272,7 @@ func TestKafkaTopicDuringFailedReload(t *testing.T) {
 		"ProduceRequest": sarama.NewMockProduceResponse(t),
 	})
 	f.sink = broker.Addr()
-	f.configure("send_type='kafka'\ntopic='X'", items)
+	f.configure("send_type='kafka'\ntopic='X'", items+"\n[global]\nhostname='original'")
 	a := startAgent(t, f.dir, "mem")
 	expectX := func(want int) {
 		t.Helper()
@@ -310,7 +310,7 @@ func TestKafkaTopicDuringFailedReload(t *testing.T) {
 	}
 	defer b.Close()
 	f.sink = b.Addr().String()
-	f.configure("send_type='kafka'\ntopic='Y'", items)
+	f.configure("send_type='kafka'\ntopic='Y'", items+"\n[global]\nhostname='candidate'")
 	result := make(chan error, 1)
 	go func() { result <- a.Reload() }()
 	b.SetDeadline(time.Now().Add(6 * time.Second))
@@ -319,6 +319,9 @@ func TestKafkaTopicDuringFailedReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
+	if config.Config.Load().GetHostname() != "candidate" || config.LogHostname() != "original" {
+		t.Error("log hostname switched before commit")
+	}
 	f.append("during\n")
 	expectX(2)
 	b.Close()
@@ -347,4 +350,43 @@ func TestLogShutdownStillInProgress(t *testing.T) {
 	if err := a.Reload(); err != nil || config.ReloadMetrics().Degraded != 0 {
 		t.Fatalf("recovery: %v", err)
 	}
+}
+
+func TestLogRecoveryAfterDelayedStop(t *testing.T) {
+	f := newLogFixture(t)
+	f.append("")
+	items := fmt.Sprintf("[[logs.items]]\ntype='file'\npath=%q", filepath.Join(f.dir, "input.log"))
+	a := f.start(items)
+	old := a.agents[logsModule].(*LogsAgent)
+	if err := old.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	// Delay only the completion notification, after the actual scanner has exited.
+	delayed := make(chan struct{})
+	old.stopDone = delayed
+	f.configure("send_type='http'\nscan_period=42", items)
+	for range 2 {
+		if err := a.Reload(); err == nil || a.agents[logsModule] != old || !old.resumePending {
+			t.Fatalf("unexpected reload during stop: %v", err)
+		}
+	}
+	close(delayed)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		a.mu.Lock()
+		next, _ := a.agents[logsModule].(*LogsAgent)
+		a.mu.Unlock()
+		if next != old && next != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("pipeline did not recover")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if config.Config.Load().Logs.ScanPeriod == 42 {
+		t.Fatal("automatic recovery applied uncommitted configuration")
+	}
+	f.append("resumed\n")
+	f.expect("resumed", "")
 }

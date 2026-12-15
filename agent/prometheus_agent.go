@@ -27,10 +27,10 @@ func (pa *PrometheusAgent) Start() error {
 }
 
 func (pa *PrometheusAgent) StartForReload() error {
-	return prometheus.Start()
+	return prometheus.StartForReload()
 }
 
-func (pa *PrometheusAgent) stopping() bool { return pa.stopPending }
+func (pa *PrometheusAgent) stopping() bool { return pa.stopPending || prometheus.Exited() }
 
 func (pa *PrometheusAgent) Stop() error {
 	if err := prometheus.Stop(); err != nil {

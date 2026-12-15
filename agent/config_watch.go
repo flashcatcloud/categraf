@@ -24,8 +24,9 @@ const watchSource = config.WatchSource
 // directory has been quiet, but no later than watchMaxDelay after the first
 // event so continuous writes cannot postpone it indefinitely.
 var (
-	watchQuiet    = 2 * time.Second
-	watchMaxDelay = 10 * time.Second
+	watchQuiet       = 2 * time.Second
+	watchMaxDelay    = 10 * time.Second
+	watchRetryDelays = []time.Duration{200 * time.Millisecond, 5 * time.Second, 30 * time.Second}
 )
 
 const inputDirPrefix = "input."
@@ -36,6 +37,8 @@ type configWatcher struct {
 	done            chan struct{}
 	dirs            chan dirChange
 	quiet, maxDelay time.Duration
+	retryDelays     []time.Duration
+	unread          []string // populated during a watcher callback, consumed by run
 }
 
 type dirChange struct {
@@ -65,6 +68,10 @@ func (a *Agent) syncWatch() {
 	}
 }
 
+func (cw *configWatcher) retryInput(key string) {
+	cw.unread = append(cw.unread, key)
+}
+
 // reloadFromWatch reloads for cw only while it is still the active watcher:
 // an explicit reload may have stopped it while this call waited for the lock.
 // A file-triggered reload never starts or stops watching, so a truncated file
@@ -77,11 +84,22 @@ func (a *Agent) reloadFromWatch(cw *configWatcher, keys []string) {
 	}
 	if len(keys) != 0 {
 		if ma, ok := a.agents[metricsModule].(*MetricsAgent); ok {
-			_ = config.ReloadInputs(keys, func() error { return ma.reloadLocalInputs(keys) })
+			_ = config.ReloadInputs(keys, func() error {
+				err := ma.reloadInputs(keys, cw.retryInput)
+				if err == nil && len(cw.unread) > 0 {
+					return config.ErrFileRead
+				}
+				return err
+			})
 		}
 		return
 	}
-	if a.reloadLocked(watchSource, true) == nil && !config.Config.Load().Global.WatchConfigs {
+	if err := a.reloadLocked(watchSource, true); err != nil {
+		cw.unread = nil
+		if errors.Is(err, config.ErrFileRead) {
+			cw.retryInput("") // empty key denotes a full reload
+		}
+	} else if !config.Config.Load().Global.WatchConfigs {
 		log.Println("W! config file watch stays on until the next explicit reload or restart")
 	}
 }
@@ -107,7 +125,7 @@ func newConfigWatcher(dir string) (*configWatcher, error) {
 			initial = append(initial, filepath.Join(dir, name))
 		}
 	}
-	cw := &configWatcher{w: w, dir: dir, done: make(chan struct{}), dirs: make(chan dirChange, 1024), quiet: watchQuiet, maxDelay: watchMaxDelay}
+	cw := &configWatcher{w: w, dir: dir, done: make(chan struct{}), dirs: make(chan dirChange, 1024), quiet: watchQuiet, maxDelay: watchMaxDelay, retryDelays: watchRetryDelays}
 	go cw.trackDirs(initial)
 	return cw, nil
 }
@@ -158,6 +176,52 @@ func (cw *configWatcher) run(reload func([]string)) {
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
 	defer timer.Stop()
+	// One retry timer for the watcher. Unrelated saves cannot cancel a
+	// locked file's retry, and a later save supersedes its pending retry.
+	type retry struct {
+		attempt int
+		due     time.Time
+	}
+	retries := make(map[string]retry)
+	retryTimer := time.NewTimer(time.Hour)
+	retryTimer.Stop()
+	defer retryTimer.Stop()
+	armRetry := func() {
+		retryTimer.Stop()
+		var next time.Time
+		for _, r := range retries {
+			if next.IsZero() || r.due.Before(next) {
+				next = r.due
+			}
+		}
+		if !next.IsZero() {
+			retryTimer.Reset(time.Until(next))
+		}
+	}
+	apply := func(batch []string) {
+		cw.unread = nil
+		reload(batch)
+		var exhausted []string
+		slices.Sort(cw.unread)
+		for _, key := range slices.Compact(cw.unread) {
+			r := retries[key]
+			if r.attempt == len(cw.retryDelays) {
+				exhausted = append(exhausted, key)
+				delete(retries, key)
+				continue
+			}
+			delay := cw.retryDelays[r.attempt]
+			retries[key] = retry{r.attempt + 1, time.Now().Add(delay)}
+			name := "config.toml"
+			if key != "" {
+				name = inputDirPrefix + key
+			}
+			log.Printf("W! config file watch: retrying read of %q in %s", name, delay)
+		}
+		if len(exhausted) > 0 {
+			config.WatchReadFailed(exhausted)
+		}
+	}
 	var first time.Time
 	pending, full := false, false
 	keys := make(map[string]struct{})
@@ -179,6 +243,7 @@ func (cw *configWatcher) run(reload func([]string)) {
 			log.Printf("W! config file watch: %v", err)
 			if errors.Is(err, fsnotify.ErrEventOverflow) {
 				full = true
+				clear(retries)
 				schedule()
 			}
 		case ev, ok := <-cw.w.Events:
@@ -192,11 +257,36 @@ func (cw *configWatcher) run(reload func([]string)) {
 				}
 				if key, ok := strings.CutPrefix(filepath.Base(dir), inputDirPrefix); ok && key != "" {
 					keys[key] = struct{}{}
+					delete(retries, key)
 				} else {
 					full = true
+					clear(retries)
 				}
 				schedule()
 			}
+		case now := <-retryTimer.C:
+			var due []string
+			for key, r := range retries {
+				if !r.due.After(now) {
+					due = append(due, key)
+				}
+			}
+			if len(due) == 0 {
+				armRetry()
+				continue
+			}
+			if slices.Contains(due, "") {
+				apply(nil)
+			} else {
+				slices.Sort(due)
+				apply(due)
+			}
+			for _, key := range due {
+				if r, ok := retries[key]; ok && !r.due.After(now) {
+					delete(retries, key)
+				}
+			}
+			armRetry()
 		case <-timer.C:
 			pending = false
 			select {
@@ -205,10 +295,11 @@ func (cw *configWatcher) run(reload func([]string)) {
 			default:
 			}
 			if full {
-				reload(nil)
+				apply(nil)
 			} else {
-				reload(slices.Sorted(maps.Keys(keys)))
+				apply(slices.Sorted(maps.Keys(keys)))
 			}
+			armRetry()
 			clear(keys)
 			full = false
 		}

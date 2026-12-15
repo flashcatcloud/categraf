@@ -57,6 +57,7 @@ type LogsAgent struct {
 	files                     *file.Scanner
 	reloading                 bool
 	stopDone                  chan struct{}
+	resumePending             bool
 	stopScan                  context.CancelFunc
 	destinationsCtx           *client.DestinationsContext
 	pipelineProvider          pipeline.Provider
@@ -279,10 +280,39 @@ func (a *LogsAgent) Flush(ctx context.Context) {
 	a.pipelineProvider.Flush(ctx)
 }
 
-// Stop stops all the elements of the data pipeline
-// in the right order to prevent data loss
 func (a *LogsAgent) stopping() bool { return a.stopDone != nil }
 
+// A timed-out stop can finish after rollback. Resume only the committed
+// log configuration, never apply new edits on disk without a trigger.
+// Both the registration and the recovery run under agent.mu.
+func (a *LogsAgent) resumeAfterStop(agent *Agent) {
+	if a.resumePending || !agent.running {
+		return
+	}
+	a.resumePending = true
+	go func(done <-chan struct{}) {
+		select {
+		case <-agent.shutdown:
+			return
+		case <-done:
+		}
+		agent.mu.Lock()
+		defer agent.mu.Unlock()
+		if !agent.running || agent.agents[logsModule] != a || a.stopDone != done {
+			return
+		}
+		current := coreconfig.Config.Load()
+		defer func() { agent.stoppedLogs = nil }()
+		if err := agent.reconcileModule(logsModule, modules[logsModule], current, preparedMetrics{}); err != nil {
+			log.Printf("E! log pipeline recovery failed after stop")
+			return
+		}
+		agent.applied[logsModule] = current
+		log.Print("I! log pipeline recovered after stop")
+	}(a.stopDone)
+}
+
+// Stop stops all the elements of the data pipeline in order.
 func (a *LogsAgent) Stop() error {
 	if a.stopping() {
 		select {

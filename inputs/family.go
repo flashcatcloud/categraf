@@ -79,6 +79,46 @@ func CheckInputFamily(name string, input Input, n config.NetworkFamily) error {
 	return prepareInputFamily(name, input, n, false)
 }
 
+// FamilyTargetChecker checks literal addresses and explicit transports without
+// dialing, resolving names or allocating the resources normally owned by Init.
+type FamilyTargetChecker interface {
+	FamilyConfigurer
+	CheckFamilyTargets(netx.FamilyPolicy) error
+}
+
+// RejectsFamilyChange works on a fresh decode, never on a running reader.
+// A pre-existing plugin error is isolated unless the change introduces
+// a new incompatibility for an input that is already collecting.
+func RejectsFamilyChange(name string, input Input, current, candidate config.NetworkFamily, running bool) bool {
+	if CheckInputFamily(name, input, candidate) != nil {
+		return CheckInputFamily(name, input, current) == nil
+	}
+	if !running || !candidate.Strict() {
+		return false
+	}
+	// Compare each scope separately so an already invalid instance cannot
+	// hide a new conflict in a working sibling.
+	previous, _ := current.Resolve()
+	rejects := func(v any) bool {
+		c, ok := v.(FamilyTargetChecker)
+		if !ok {
+			return false
+		}
+		next := c.FamilyPolicy()
+		// Instance and plugin overrides do not inherit the global change.
+		return !next.Source().Local() && c.CheckFamilyTargets(next) != nil && c.CheckFamilyTargets(previous) == nil
+	}
+	if rejects(input) {
+		return true
+	}
+	for _, ins := range MayGetInstances(input) {
+		if rejects(ins) {
+			return true
+		}
+	}
+	return false
+}
+
 func prepareInputFamily(name string, input Input, n config.NetworkFamily, verbose bool) error {
 	_, inputKey := ParseInputName(name)
 	capability := LookupFamilyCapability(inputKey)

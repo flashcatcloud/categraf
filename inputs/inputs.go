@@ -13,6 +13,14 @@ type SampleGatherer interface {
 	Gather(*types.SampleList)
 }
 
+// ExclusiveInput owns a resource that must be released before the next
+// Init. The key identifies global settings captured at Init, in addition
+// to the input files. Equal keys allow the running instance to stay up.
+type ExclusiveInput interface {
+	Input
+	ExclusiveInitKey() string
+}
+
 type Dropper interface {
 	Drop()
 }
