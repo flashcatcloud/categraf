@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -32,9 +33,11 @@ func TestJSONEncoderTransportMetadata(t *testing.T) {
 	source.SetSourceType(logsconfig.FileType)
 	msg := message.NewMessageWithSource([]byte("example"), "", source, 0)
 
+	msg.Timestamp = time.Unix(1704067200, 0)
 	for _, mode := range []string{"http", "kafka", ""} {
 		t.Run("send_type="+mode, func(t *testing.T) {
 			config.Config.Logs.SendType = mode
+			msg.ExtraFields = nil
 			payload, err := processor.JSONEncoder.Encode(msg, msg.Content)
 			if err != nil {
 				t.Fatal(err)
@@ -59,6 +62,25 @@ func TestJSONEncoderTransportMetadata(t *testing.T) {
 			}
 			if mode == "http" {
 				checkHTTPDelivery(t, payload, apiKey)
+			}
+
+			// Additional fields must never overwrite transport metadata or
+			// introduce a Kafka key on other transports.
+			msg.ExtraFields = map[string]string{"msg_key": "override", "custom": "value"}
+			for key := range record {
+				msg.ExtraFields[key] = "override"
+			}
+			withExtras, err := processor.JSONEncoder.Encode(msg, msg.Content)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got map[string]any
+			if err := json.Unmarshal(withExtras, &got); err != nil {
+				t.Fatal(err)
+			}
+			record["custom"] = "value"
+			if !maps.Equal(got, record) {
+				t.Fatalf("fields with extras = %v, want %v", got, record)
 			}
 		})
 	}
@@ -134,8 +156,8 @@ func TestJSONEncoderExtraFields(t *testing.T) {
 			t.Errorf("%s = %v, want %q", key, got, want)
 		}
 	}
-	if _, exists := record["empty"]; exists {
-		t.Error("empty extra field was encoded")
+	if record["empty"] != "" {
+		t.Error("empty extra field was not preserved")
 	}
 }
 
@@ -179,8 +201,8 @@ func TestJSONEncoderReservedMsgKeyAndAccuracy(t *testing.T) {
 	if record["tenant"] != "t1" {
 		t.Fatalf("tenant = %v, want t1", record["tenant"])
 	}
-	if _, exists := record["empty"]; exists {
-		t.Fatal("empty field should be omitted")
+	if record["empty"] != "" {
+		t.Fatal("empty field should be preserved")
 	}
 }
 

@@ -12,7 +12,7 @@ import (
 )
 
 func TestSpringBootEmptyCorrelationID(t *testing.T) {
-	for _, app := range []string{"[demo] ", ""} {
+	for _, app := range []string{"[demo] [group] ", "[demo] ", ""} {
 		line := "2026-01-01T00:00:00.000Z ERROR 123 --- " + app + "[main] [" + strings.Repeat(" ", 49) + "] a.b.Test : boom"
 		got := ParseStructuredForSource(testLogSource(logsconfig.LogFormatSpringBoot), []byte(line))
 		if got == nil || got.Status != message.StatusError || got.Fields["thread"] != "main" ||
@@ -43,7 +43,7 @@ func TestParseStructuredLogstashEmptyMessageKeepsRawContentSeparate(t *testing.T
 }
 
 func TestSpringBootMicrometerCorrelationID(t *testing.T) {
-	for _, app := range []string{"[demo] ", ""} {
+	for _, app := range []string{"[demo] [group] ", "[demo] ", ""} {
 		line := "2026-01-01T00:00:00.000Z ERROR 123 --- " + app + "[           main] [803B448A0489F84084905D3093480352-3425F23BB2432450] a.b.Test : boom"
 		got := ParseStructuredForSource(testLogSource(logsconfig.LogFormatSpringBoot), []byte(line))
 		if got == nil || got.Status != message.StatusError || got.Fields["thread"] != "main" ||

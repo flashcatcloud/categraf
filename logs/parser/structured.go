@@ -79,20 +79,23 @@ func parseLogstashLine(line []byte, source *logsconfig.LogSource) *StructuredLog
 	}
 
 	timestamp := rawString(raw, "@timestamp")
-	if timestamp == "" {
+	if timestamp == "" || isECSEvent(raw) {
 		return nil
 	}
+	// Keep incompatible bodies intact, even when keep_raw_content is off.
+	// An explicit empty string is valid, as is a stack trace on its own.
+	for _, key := range []string{"message", "stack_trace"} {
+		if value := raw[key]; len(value) > 0 && value[0] != '"' {
+			return nil
+		}
+	}
+	stackTrace := rawString(raw, "stack_trace")
+	if raw["message"] == nil && stackTrace == "" {
+		return nil
+	}
+	messageBody := rawString(raw, "message")
 	level := rawString(raw, "level")
 	logger := rawString(raw, "logger_name")
-	messageBody := rawString(raw, "message")
-	stackTrace := rawString(raw, "stack_trace")
-
-	// An explicitly empty string is still a valid Logstash message.
-	rawMessage := raw["message"]
-	hasMessage := len(rawMessage) > 0 && rawMessage[0] == '"'
-	if !hasMessage && stackTrace == "" && logger == "" && level == "" {
-		return nil
-	}
 
 	fields := make(map[string]string, len(raw))
 	// Treat every other top-level scalar as an MDC field. Standard fields are
@@ -102,14 +105,14 @@ func parseLogstashLine(line []byte, source *logsconfig.LogSource) *StructuredLog
 			continue
 		}
 		if scalar, ok := rawScalarString(value); ok {
-			addField(fields, key, scalar)
+			fields[key] = scalar
 		}
 	}
-	addField(fields, "level", level)
-	addField(fields, "logger", logger)
-	addField(fields, "thread", rawString(raw, "thread_name"))
-	addField(fields, "trace_id", firstNonEmpty(rawString(raw, "trace_id"), rawString(raw, "traceId")))
-	addField(fields, "span_id", firstNonEmpty(rawString(raw, "span_id"), rawString(raw, "spanId")))
+	addTrimmedField(fields, "level", level)
+	addTrimmedField(fields, "logger", logger)
+	addTrimmedField(fields, "thread", rawString(raw, "thread_name"))
+	addTrimmedField(fields, "trace_id", firstNonEmpty(rawString(raw, "trace_id"), rawString(raw, "traceId")))
+	addTrimmedField(fields, "span_id", firstNonEmpty(rawString(raw, "span_id"), rawString(raw, "spanId")))
 
 	body := []byte(logstashBody(messageBody, stackTrace))
 	if source.Config.KeepRawContentEnabled() {
@@ -129,11 +132,24 @@ func parseLogstashLine(line []byte, source *logsconfig.LogSource) *StructuredLog
 	}
 }
 
-// springHeader accepts an optional application name before the thread:
-// 2026-01-01T00:00:00.000Z  INFO 123 --- [demo] [main] a.b.App : ready
+// ECS also uses @timestamp and message, but has different field mappings.
+func isECSEvent(raw map[string]json.RawMessage) bool {
+	if raw["ecs.version"] != nil {
+		return true
+	}
+	ecs := raw["ecs"]
+	if len(ecs) == 0 || ecs[0] != '{' {
+		return false
+	}
+	var fields map[string]json.RawMessage
+	return json.Unmarshal(ecs, &fields) == nil && fields["version"] != nil
+}
+
+// springHeader accepts an optional application name and group before the thread:
+// 2026-01-01T00:00:00.000Z  INFO 123 --- [demo] [group] [main] a.b.App : ready
 // Try the thread alone first so a following correlation ID stays separate.
 var springHeader = regexp.MustCompile(`^\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d[.,]\d+(?:Z|[+-]\d\d:\d\d)? +(?P<level>[A-Z]+) +\d+ +--- +` +
-	`(?:\[[^\]\n]*\] +)??\[(?P<thread>[^\]\n]+)\] +` +
+	`(?:\[[^\]\n]*\] +){0,2}?\[(?P<thread>[^\]\n]+)\] +` +
 	`(?:\[(?:(?P<trace_id>[a-fA-F0-9]{32})-(?P<span_id>[a-fA-F0-9]{16})| +)\] +|` +
 	`(?:trace_id=(?P<trace_id>[a-fA-F0-9]{32}) +)?(?:span_id=(?P<span_id>[a-fA-F0-9]{16}) +)?)` +
 	`(?P<logger>[^\s]+) +:`)
@@ -147,7 +163,7 @@ func parseSpringBootText(line []byte) *StructuredLog {
 		fields := make(map[string]string, 5)
 		for i, key := range springHeader.SubexpNames() {
 			if key != "" && len(match[i]) > 0 {
-				addField(fields, key, string(match[i]))
+				addTrimmedField(fields, key, string(match[i]))
 			}
 		}
 		return &StructuredLog{
@@ -159,9 +175,9 @@ func parseSpringBootText(line []byte) *StructuredLog {
 
 	if match := clientHeader.FindSubmatch(line); match != nil {
 		fields := make(map[string]string, 3)
-		addField(fields, "level", string(match[1]))
-		addField(fields, "thread", string(match[2]))
-		addField(fields, "logger", string(match[3]))
+		addTrimmedField(fields, "level", string(match[1]))
+		addTrimmedField(fields, "thread", string(match[2]))
+		addTrimmedField(fields, "logger", string(match[3]))
 		return &StructuredLog{
 			Content: line,
 			Status:  statusFromLevel(string(match[1])),
@@ -231,7 +247,7 @@ func logstashBody(messageBody, stackTrace string) string {
 	}
 }
 
-func addField(fields map[string]string, key, value string) {
+func addTrimmedField(fields map[string]string, key, value string) {
 	if value = strings.TrimSpace(value); value != "" {
 		fields[key] = value
 	}

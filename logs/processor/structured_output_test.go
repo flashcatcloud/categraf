@@ -87,3 +87,47 @@ func TestStructuredOutputDenyOnly(t *testing.T) {
 		t.Fatal("secret should be denied")
 	}
 }
+
+func TestNonLogstashJSONPassesThrough(t *testing.T) {
+	setupLogHostname(t)
+	keep := false
+	for _, format := range []string{logsconfig.LogFormatLogstash, logsconfig.LogFormatSpringBoot} {
+		t.Run(format, func(t *testing.T) {
+			src := logsconfig.NewLogSource("app", &logsconfig.LogsConfig{LogFormat: format, KeepRawContent: &keep})
+			for _, line := range []string{
+				`{"@timestamp":"2026-01-01T00:00:00Z","level":"ERROR","message":{"text":"failed"}}`,
+				`{"@timestamp":"2026-01-01T00:00:00Z","level":"ERROR","message":123,"stack_trace":"boom"}`,
+				`{"@timestamp":"2026-01-01T00:00:00Z","level":"ERROR","message":null}`,
+				`{"@timestamp":"2026-01-01T00:00:00Z","level":"ERROR","text":"failed"}`,
+				`{"@timestamp":"2026-01-01T00:00:00Z","message":"failed","stack_trace":["boom"]}`,
+				`{"@timestamp":"2026-01-01T00:00:00Z","log.level":"ERROR","message":"failed","ecs.version":"8.11"}`,
+				`{"@timestamp":"2026-01-01T00:00:00Z","log":{"level":"ERROR"},"message":"failed","ecs":{"version":"8.11"}}`,
+			} {
+				got := flushJSON(t, message.NewMessageWithSource([]byte(line), message.StatusInfo, src, 0))
+				if got["message"] != line || got["status"] != message.StatusInfo || got["level"] != nil {
+					t.Errorf("unexpected rewrite of %s: %v", line, got)
+				}
+			}
+		})
+	}
+}
+
+func TestStructuredOutputPreservesMDCStrings(t *testing.T) {
+	setupLogHostname(t)
+	keep := false
+	src := logsconfig.NewLogSource("app", &logsconfig.LogsConfig{
+		LogFormat: logsconfig.LogFormatLogstash, KeepRawContent: &keep, MDCDenyKeys: []string{"hidden"},
+	})
+	line := []byte(`{"@timestamp":"2026-01-01T00:00:00Z","message":"ok","padded":" x ","empty":"","blank":"  ","hidden":"","absent":null,"msg_key":"ignored"}`)
+	got := flushJSON(t, message.NewMessageWithSource(line, "", src, 0))
+	for key, want := range map[string]string{"padded": " x ", "empty": "", "blank": "  "} {
+		if got[key] != want {
+			t.Errorf("%s = %#v, want %q", key, got[key], want)
+		}
+	}
+	for _, key := range []string{"hidden", "absent", "msg_key"} {
+		if _, found := got[key]; found {
+			t.Errorf("unexpected %q in %v", key, got)
+		}
+	}
+}

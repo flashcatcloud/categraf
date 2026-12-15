@@ -121,6 +121,14 @@ func TestParseStructuredSpringBootText(t *testing.T) {
 		status string
 	}{
 		{
+			name: "application name and group",
+			line: "2026-01-01T00:00:00.000Z ERROR 123 --- [demo] [group] [main] a.b.App : failed",
+			fields: map[string]string{
+				"level": "ERROR", "thread": "main", "logger": "a.b.App",
+			},
+			status: message.StatusError,
+		},
+		{
 			name: "default pattern",
 			line: "2026-12-12T10:00:00.001+08:00  INFO 123 --- [demo] [pool-1] trace_id=0123456789abcdef0123456789abcdef span_id=0123456789abcdef a.b.Test    : hello",
 			fields: map[string]string{

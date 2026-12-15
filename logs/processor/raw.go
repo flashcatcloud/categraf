@@ -8,6 +8,7 @@
 package processor
 
 import (
+	"bytes"
 	"regexp"
 
 	logsconfig "flashcat.cloud/categraf/config/logs"
@@ -62,6 +63,16 @@ func (r *rawEncoder) Encode(msg *message.Message, redactedMsg []byte) ([]byte, e
 		}
 		extraContent = append(extraContent, ' ')
 
+		// Structured parsing can turn JSON escapes and stack traces into real
+		// line breaks. Raw TCP reserves LF for the end of the frame.
+		if msg.Origin.LogSource.Config.LogFormat != "" {
+			if bytes.IndexByte(redactedMsg, '\r') >= 0 {
+				redactedMsg = bytes.ReplaceAll(redactedMsg, []byte("\r"), []byte(`\r`))
+			}
+			if bytes.IndexByte(redactedMsg, '\n') >= 0 {
+				redactedMsg = bytes.ReplaceAll(redactedMsg, []byte("\n"), []byte(`\n`))
+			}
+		}
 		return append(extraContent, redactedMsg...), nil
 
 	}
