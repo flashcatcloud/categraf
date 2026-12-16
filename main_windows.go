@@ -53,11 +53,16 @@ const paramChangeSource = "paramchange"
 
 type winService struct{ ag *agent.Agent }
 
+// stopWaitHint is the progress interval reported to the service manager
+// while the agent stops.
+const stopWaitHint = 10 * time.Second
+
 // Execute serves the service control requests. The service manager only
-// sends paramchange for callers granted SERVICE_PAUSE_CONTINUE on the
-// service, which the default service ACL gives to administrators and SYSTEM.
+// delivers paramchange because the service accepts it, and only from callers
+// granted SERVICE_PAUSE_CONTINUE on the service, which the default service
+// ACL gives to administrators and SYSTEM. Pause and continue are not accepted.
 func (s *winService) Execute(_ []string, r <-chan svc.ChangeRequest, changes chan<- svc.Status) (bool, uint32) {
-	const accepts = svc.AcceptStop | svc.AcceptShutdown | svc.AcceptPauseAndContinue | svc.AcceptParamChange
+	const accepts = svc.AcceptStop | svc.AcceptShutdown | svc.AcceptParamChange
 	changes <- svc.Status{State: svc.StartPending}
 	changes <- svc.Status{State: svc.Running, Accepts: accepts}
 
@@ -91,10 +96,6 @@ loop:
 			changes <- c.CurrentStatus
 		case svc.Stop, svc.Shutdown:
 			break loop
-		case svc.Pause:
-			changes <- svc.Status{State: svc.Paused, Accepts: accepts}
-		case svc.Continue:
-			changes <- svc.Status{State: svc.Running, Accepts: accepts}
 		case svc.ParamChange:
 			select {
 			case reload <- struct{}{}:
@@ -104,11 +105,34 @@ loop:
 			log.Printf("W! unexpected windows service control request: %d", c.Cmd)
 		}
 	}
-	changes <- svc.Status{State: svc.StopPending}
+	// An in-flight reload and the module shutdown can both take a while.
+	// Keep reporting progress so the service manager does not give up.
+	status := svc.Status{State: svc.StopPending, WaitHint: uint32(2 * stopWaitHint / time.Millisecond)}
+	changes <- status
 	close(stopping)
-	<-done
-	s.ag.Stop()
-	return false, 0
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		<-done
+		s.ag.Stop()
+	}()
+	progress := time.NewTicker(stopWaitHint)
+	defer progress.Stop()
+	for {
+		select {
+		case <-stopped:
+			return false, 0
+		case <-progress.C:
+			status.CheckPoint++
+			changes <- status
+		case c, ok := <-r:
+			if !ok {
+				r = nil
+			} else if c.Cmd == svc.Interrogate {
+				changes <- status
+			}
+		}
+	}
 }
 
 func doOSsvc() {
