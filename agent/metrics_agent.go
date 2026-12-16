@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"flashcat.cloud/categraf/config"
@@ -412,7 +413,7 @@ func (ma *MetricsAgent) stageFamilyInputs(configs []inputConfig) error {
 		if old == nil {
 			continue
 		}
-		if _, exclusive := old.input.(inputs.ExclusiveInput); exclusive {
+		if inputs.IsExclusive(old.input) {
 			continue
 		}
 		_, key := inputs.ParseInputName(c.name)
@@ -492,9 +493,8 @@ func (ma *MetricsAgent) applyInputs(configs []inputConfig, replacing, intervalCh
 			ma.startReader(c.name, "default", c.staged, c.files)
 		} else if c.local != nil && !replacing {
 			_, key := inputs.ParseInputName(c.name)
-			if err := ma.replaceLocalInput(c.local, key, c.files, family); err != nil {
-				log.Printf("E! %v, skipping new plugin configuration", err)
-			}
+			// A failed input is logged and does not fail the reload.
+			_ = ma.replaceLocalInput(c.local, key, c.files, family)
 		} else {
 			ma.RegisterInput(c.name, c.files)
 		}
@@ -592,15 +592,27 @@ func (ma *MetricsAgent) WaitStopped(timeout time.Duration) {
 }
 
 func (ma *MetricsAgent) RegisterInput(name string, configs []cfg.ConfigWithFormat) {
+	_ = ma.registerInput(name, configs, false)
+}
+
+// TryRegisterInput starts every input of configs, with all its instances,
+// or none. The HTTP provider uses it to replace an exclusive input and
+// restore the previous configuration on failure. The error never quotes
+// the configuration.
+func (ma *MetricsAgent) TryRegisterInput(name string, configs []cfg.ConfigWithFormat) error {
+	return ma.registerInput(name, configs, true)
+}
+
+func (ma *MetricsAgent) registerInput(name string, configs []cfg.ConfigWithFormat, all bool) error {
 	typ, inputKey := inputs.ParseInputName(name)
 	if !ma.FilterPass(inputKey) {
-		return
+		return nil
 	}
 
 	creator, has := inputs.InputCreators[inputKey]
 	if !has {
 		log.Println("E! input:", name, "not supported")
-		return
+		return errors.New("input not supported")
 	}
 
 	idx := -1
@@ -616,14 +628,39 @@ func (ma *MetricsAgent) RegisterInput(name string, configs []cfg.ConfigWithForma
 	newInputs, err := ma.InputProviders[idx].LoadInputConfig(configs, creator())
 	if err != nil {
 		log.Println("E! failed to load configuration of plugin:", name)
-		return
+		return errors.New("cannot decode configuration")
 	}
 
-	for sum, nInput := range newInputs {
-		if prepareInput(name, sum, nInput, false) == nil {
-			ma.startReader(name, sum, nInput, configs)
+	if !all {
+		for sum, nInput := range newInputs {
+			if prepareInput(name, sum, nInput, false) == nil {
+				ma.startReader(name, sum, nInput, configs)
+			}
 		}
+		return nil
 	}
+	// A provider may skip a fragment it cannot decode.
+	if len(newInputs) < len(configs) {
+		return errors.New("cannot decode configuration")
+	}
+	prepared := make(map[string]inputs.Input, len(newInputs))
+	for sum, nInput := range newInputs {
+		err := prepareInput(name, sum, nInput, true)
+		if errors.Is(err, types.ErrInstancesEmpty) {
+			continue
+		}
+		if err != nil {
+			for _, in := range prepared {
+				inputs.MayDrop(in)
+			}
+			return errors.New(initFailureReason(err))
+		}
+		prepared[sum] = nInput
+	}
+	for sum, nInput := range prepared {
+		ma.startReader(name, sum, nInput, configs)
+	}
+	return nil
 }
 
 func prepareInput(name, sum string, input inputs.Input, requireAll bool) error {
@@ -704,7 +741,7 @@ func inputChecksum(files []cfg.ConfigWithFormat) [sha256.Size]byte {
 	return [sha256.Size]byte(hash.Sum(nil))
 }
 
-func (ma *MetricsAgent) startReader(name, sum string, input inputs.Input, files []cfg.ConfigWithFormat) {
+func (ma *MetricsAgent) startReader(name, sum string, input inputs.Input, files []cfg.ConfigWithFormat) *InputReader {
 	reader := newInputReader(name, input)
 	if provider, _ := inputs.ParseInputName(name); provider == "local" {
 		reader.checksum = inputChecksum(files)
@@ -714,6 +751,7 @@ func (ma *MetricsAgent) startReader(name, sum string, input inputs.Input, files 
 	go reader.startInput()
 	ma.InputReaders.Add(name, sum, reader)
 	log.Println("I! input:", name, "started")
+	return reader
 }
 
 func (ma *MetricsAgent) DeregisterInput(name string, sum string) {
@@ -799,14 +837,16 @@ func (ma *MetricsAgent) reloadInputs(keys []string, retry func(string)) error {
 // Some inputs expand $ip and $hostname once, during Init. Compare with
 // what this reader actually saw, even after a skipped change or rollback.
 func localInitKey(in inputs.Input) string {
-	if ex, ok := in.(inputs.ExclusiveInput); ok {
+	if ex, ok := in.(inputs.ExclusiveInput); ok && inputs.IsExclusive(in) {
 		return ex.ExclusiveInitKey()
 	}
 	c := config.Config.Load()
 	return c.GetHostname() + "\x00" + c.GetHostIP()
 }
 
-// Both full and directory-only reloads use the same replacement policy.
+// Both full and directory-only reloads use the same replacement policy. A
+// failed input is logged here, naming the input and a reason that never
+// quotes its configuration; the returned error carries the same reason.
 func (ma *MetricsAgent) replaceLocalInput(p inputs.Provider, key string, files []cfg.ConfigWithFormat, family bool) error {
 	name := inputs.FormatInputName("local", key)
 	creator := inputs.InputCreators[key]
@@ -817,15 +857,27 @@ func (ma *MetricsAgent) replaceLocalInput(p inputs.Provider, key string, files [
 	readers, _ := ma.InputReaders.GetInput(name)
 	old := readers["default"]
 	exclusive := false
+	sum := inputChecksum(files)
+	kept := "input not running"
 	if old != nil {
-		_, exclusive = old.input.(inputs.ExclusiveInput)
-		if (!family || exclusive) && old.checksum == inputChecksum(files) && old.initKey == localInitKey(old.input) {
+		exclusive = inputs.IsExclusive(old.input)
+		initKey := localInitKey(old.input)
+		if (!family || exclusive) && old.checksum == sum && old.initKey == initKey {
+			// Back to the running version: a later edit is tried again.
+			old.failedChecksum, old.failedInitKey = [sha256.Size]byte{}, ""
 			return nil
 		}
+		// Every full reload offers the same files again. Retrying an edit
+		// that already failed would stop the running listener each time.
+		if exclusive && old.failedChecksum == sum && old.failedInitKey == initKey {
+			log.Printf("W! input %s: configuration on disk failed to initialize before, previous configuration keeps running until the files change", name)
+			return nil
+		}
+		kept = "previous configuration keeps running"
 	}
 	decoded, err := p.LoadInputConfig(files, creator())
 	if err != nil {
-		return fmt.Errorf("failed to decode %s", name)
+		return inputFailure(name, "cannot decode configuration", kept)
 	}
 	candidate := decoded["default"]
 	if exclusive {
@@ -833,19 +885,29 @@ func (ma *MetricsAgent) replaceLocalInput(p inputs.Provider, key string, files [
 	}
 	err = prepareInput(name, "default", candidate, exclusive)
 	if err != nil && !errors.Is(err, types.ErrInstancesEmpty) {
+		reason := initFailureReason(err)
 		// Rebuild from last good files after releasing an exclusive resource
 		// or to apply the new family policy without using the broken edit.
 		if exclusive || (old != nil && family) {
 			restored, loadErr := p.LoadInputConfig(old.localFiles, creator())
 			if loadErr != nil || prepareInput(name, "default", restored["default"], false) != nil {
-				return fmt.Errorf("failed to initialize or restore %s", name)
+				if !exclusive {
+					kept = "previous configuration keeps running on the previous settings"
+				} else {
+					kept = "input stopped, previous configuration could not be restored"
+				}
+				return inputFailure(name, reason, kept)
 			}
 			if !exclusive {
 				ma.DeregisterInput(name, "")
 			}
-			ma.startReader(name, "default", restored["default"], old.localFiles)
+			r := ma.startReader(name, "default", restored["default"], old.localFiles)
+			if exclusive {
+				r.failedChecksum, r.failedInitKey = sum, r.initKey
+			}
+			kept = "previous configuration restored"
 		}
-		return fmt.Errorf("failed to validate or initialize %s", name)
+		return inputFailure(name, reason, kept)
 	}
 	if old != nil && !exclusive {
 		ma.DeregisterInput(name, "")
@@ -854,4 +916,22 @@ func (ma *MetricsAgent) replaceLocalInput(p inputs.Provider, key string, files [
 		ma.startReader(name, "default", candidate, files)
 	}
 	return nil
+}
+
+// inputFailure logs that the new configuration of an input was not applied
+// and what runs instead, and returns the reason for the reload audit.
+func inputFailure(name, reason, outcome string) error {
+	log.Printf("E! input %s: new configuration not applied (%s), %s", name, reason, outcome)
+	return fmt.Errorf("input %s: %s", name, reason)
+}
+
+// initFailureReason describes an Init error without its text, which may
+// quote addresses, DSNs or credentials. System errors such as "address
+// already in use" are kept.
+func initFailureReason(err error) string {
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return "initialization failed: " + errno.Error()
+	}
+	return fmt.Sprintf("initialization failed (%T)", err)
 }

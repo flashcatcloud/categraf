@@ -26,6 +26,11 @@ type InputReader struct {
 	runCounter      uint64
 	intervalChanged chan struct{}
 	waitGroup       sync.WaitGroup
+
+	// failedChecksum and failedInitKey identify the last local edit that
+	// failed to replace this exclusive input, which was then restored.
+	failedChecksum [sha256.Size]byte
+	failedInitKey  string
 }
 
 func newInputReader(inputName string, in inputs.Input) *InputReader {
@@ -40,7 +45,7 @@ func newInputReader(inputName string, in inputs.Input) *InputReader {
 
 func (r *InputReader) Stop() {
 	r.quitChan <- struct{}{}
-	if _, exclusive := r.input.(inputs.ExclusiveInput); exclusive {
+	if inputs.IsExclusive(r.input) {
 		// In particular, no DCGM gather may use the library during cleanup.
 		<-r.done
 	}

@@ -264,8 +264,15 @@ func TestWatchPartialInputKeepsRunning(t *testing.T) {
 	failures := config.ReloadMetrics().Failure
 	e.write("input.mem/mem.toml", "interval =")
 	e.settle(2)
-	if config.ReloadMetrics().Failure != failures+1 || e.reader("mem") != before || e.logs.count("failed to decode local.mem") != 1 {
+	if config.ReloadMetrics().Failure != failures+1 || e.reader("mem") != before ||
+		e.logs.count("E! input local.mem: new configuration not applied (cannot decode configuration), previous configuration keeps running") != 1 ||
+		e.logs.count(`result=failure reason="input local.mem: cannot decode configuration"`) != 1 {
 		t.Fatal("half-written input stopped the running input")
+	}
+	// An explicit reload succeeds without the input, and names it the same way.
+	if err := e.a.Reload(); err != nil || e.reader("mem") != before ||
+		e.logs.count("E! input local.mem: new configuration not applied (cannot decode configuration)") != 2 {
+		t.Fatalf("explicit reload hid the failed input: %v", err)
 	}
 	e.write("input.mem/mem.toml", "interval = 40")
 	e.settle(3)

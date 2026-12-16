@@ -130,13 +130,15 @@ func New(ctx context.Context, wg *sync.WaitGroup, lines chan<- *logline.LogLine,
 		logstreams:   make(map[string]logstream.LogStream),
 	}
 	t.ctx, t.cancel = context.WithCancel(ctx)
-	defer close(t.initDone)
 	if err := t.SetOption(options...); err != nil {
+		t.abort()
 		return nil, err
 	}
 	// After processing options, we can add patterns.  We need to ensure any Wakers were provided.
 	for _, p := range t.logPatterns {
 		if err := t.AddPattern(p); err != nil {
+			// Release the sources already opened, such as a bound socket.
+			t.abort()
 			return nil, err
 		}
 	}
@@ -162,7 +164,16 @@ func New(ctx context.Context, wg *sync.WaitGroup, lines chan<- *logline.LogLine,
 		close(t.lines)
 	}()
 
+	close(t.initDone)
 	return t, nil
+}
+
+// abort stops a tailer that failed to start and waits for its log streams.
+// The lines channel stays open: the caller still owns it.
+func (t *Tailer) abort() {
+	t.cancel()
+	close(t.initDone)
+	t.wg.Wait()
 }
 
 var ErrNilOption = errors.New("nil option supplied")

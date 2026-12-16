@@ -21,6 +21,22 @@ type ExclusiveInput interface {
 	ExclusiveInitKey() string
 }
 
+// IsExclusive reports whether in must be released before the next Init of
+// its replacement. An ExclusiveInput that holds its resource only for some
+// configurations, like mtail with socket log sources, reports it with
+// HoldsExclusiveResource. Decide on the running input, which holds the
+// resource, not on its replacement.
+func IsExclusive(in Input) bool {
+	ex, ok := in.(ExclusiveInput)
+	if !ok {
+		return false
+	}
+	if c, ok := ex.(interface{ HoldsExclusiveResource() bool }); ok {
+		return c.HoldsExclusiveResource()
+	}
+	return true
+}
+
 type Dropper interface {
 	Drop()
 }

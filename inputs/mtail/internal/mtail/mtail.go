@@ -94,19 +94,44 @@ func New(ctx context.Context, store *metrics.Store, options ...Option) (*Server,
 	m.ctx, m.cancel = context.WithCancel(ctx)
 	m.rOpts = append(m.rOpts, runtime.PrometheusRegisterer(m.reg))
 	if err := m.SetOption(options...); err != nil {
+		m.abort()
 		return nil, err
 	}
 	if err := m.initExporter(); err != nil {
+		m.abort()
 		return nil, err
 	}
 	//nolint:contextcheck // TODO
 	if err := m.initRuntime(); err != nil {
+		m.abort()
 		return nil, err
 	}
 	if err := m.initTailer(); err != nil {
+		m.abort()
 		return nil, err
 	}
 	return m, nil
+}
+
+// abort releases a server that failed to start. No tailer owns the lines
+// channel, so close it here to stop the program loaders.
+func (m *Server) abort() {
+	m.cancel()
+	if m.listener != nil {
+		_ = m.listener.Close()
+	}
+	close(m.lines)
+	m.wg.Wait()
+}
+
+// Close stops the server and waits until its log sources, including socket
+// listeners, are released and its programs have exited.
+func (m *Server) Close() {
+	m.cancel()
+	if m.listener != nil {
+		_ = m.listener.Close()
+	}
+	m.wg.Wait()
 }
 
 // SetOption takes one or more option functions and applies them in order to MtailServer.

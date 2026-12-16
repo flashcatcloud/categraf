@@ -1,14 +1,16 @@
 package mtail
 
 import (
+	"context"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
-	"golang.org/x/net/context"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
@@ -53,10 +55,14 @@ type Instance struct {
 	LogRuntimeErrors     string `toml:"vm_logs_runtime_errors"` // true
 	logRuntimeErrors     bool   `toml:"-"`
 	//
-	ctx    context.Context    `toml:"-"`
-	cancel context.CancelFunc `toml:"-"`
-	m      *mtail.Server
+	ctx      context.Context    `toml:"-"`
+	cancel   context.CancelFunc `toml:"-"`
+	m        *mtail.Server
+	dropOnce sync.Once
 }
+
+// dropTimeout bounds the wait for a stopped server to release its sources.
+const dropTimeout = 10 * time.Second
 
 func (ins *Instance) Init() error {
 
@@ -108,9 +114,8 @@ func (ins *Instance) Init() error {
 	}
 	if ins.cancel != nil {
 		ins.cancel()
-	} else {
-		ins.ctx, ins.cancel = context.WithCancel(context.Background())
 	}
+	ins.ctx, ins.cancel = context.WithCancel(context.Background())
 	// staleLogGcWaker := waker.NewTimed(ins.ctx, time.Hour)
 	// opts = append(opts, mtail.StaleLogGcWaker(staleLogGcWaker))
 
@@ -143,8 +148,64 @@ func (ins *Instance) Init() error {
 	return nil
 }
 
+// Drop stops the server and waits until it has closed its log files and
+// sockets, so that a replacement can open them again.
 func (ins *Instance) Drop() {
-	ins.cancel()
+	ins.dropOnce.Do(func() {
+		if ins.cancel == nil {
+			return
+		}
+		ins.cancel()
+		if ins.m == nil {
+			return
+		}
+		done := make(chan struct{})
+		go func() {
+			ins.m.Close()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(dropTimeout):
+			log.Printf("W! mtail: log sources still open %s after stop", dropTimeout)
+		}
+	})
+}
+
+// Drop releases every instance that Init started. The agent calls it once,
+// when the input is stopped or fails to initialize.
+func (s *MTail) Drop() {
+	for _, ins := range s.Instances {
+		if ins.Initialized() {
+			ins.Drop()
+		}
+	}
+}
+
+// HoldsExclusiveResource reports whether a log source is a socket, which
+// only one server can bind: the running input must stop before its
+// replacement starts. File sources can be tailed by both at once.
+func (s *MTail) HoldsExclusiveResource() bool {
+	for _, ins := range s.Instances {
+		for _, l := range ins.Logs {
+			u, err := url.Parse(l)
+			if err != nil {
+				continue
+			}
+			switch u.Scheme {
+			case "unix", "unixgram", "tcp", "udp":
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ExclusiveInitKey is the key that the agent uses for other inputs, which
+// mtail with socket sources keeps.
+func (s *MTail) ExclusiveInitKey() string {
+	c := config.Config.Load()
+	return c.GetHostname() + "\x00" + c.GetHostIP()
 }
 
 func init() {

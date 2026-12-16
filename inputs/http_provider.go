@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -47,6 +48,9 @@ type (
 
 		configMap map[string]map[string]*cfg.ConfigWithFormat
 		version   string
+		// failed holds, per exclusive input, the checksums of the last
+		// remote configuration that failed to replace the running one.
+		failed map[string]string
 
 		cache *innerCache
 		add   *innerCache
@@ -335,12 +339,19 @@ func (hrp *HTTPProvider) LoadConfig(snapshot *config.ConfigType) (bool, error) {
 
 	hrp.caculateDiff(confResp.Configs)
 	changed := hrp.add.len()+hrp.del.len() > 0
+	hrp.Lock()
 	if changed {
-		hrp.Lock()
 		hrp.configMap = confResp.Configs
 		hrp.version = confResp.Version
-		hrp.Unlock()
 	}
+	// The remote configuration of an input no longer offers the failed
+	// edit: a later one is tried again.
+	for inputKey := range hrp.failed {
+		if _, ok := hrp.add.get(inputKey); !ok {
+			delete(hrp.failed, inputKey)
+		}
+	}
+	hrp.Unlock()
 
 	return changed, nil
 }
@@ -395,31 +406,154 @@ func (hrp *HTTPProvider) StartReloader() {
 				continue
 			}
 			if changed {
-				if hrp.add.len() > 0 {
-					log.Println("I! http provider: new or updated input count:", hrp.add.len())
-					for inputKey, cm := range hrp.add.snapshot() {
-						_ = hrp.preStop(inputKey)
-						for _, conf := range cm {
-							hrp.op.RegisterInput(FormatInputName(hrp.Name(), inputKey), []cfg.ConfigWithFormat{conf})
-						}
-					}
-				}
-
-				if hrp.del.len() > 0 {
-					log.Println("I! http provider: deleted input count:", hrp.del.len())
-					for inputKey, cm := range hrp.del.snapshot() {
-						if hrp.serviceInput(inputKey) {
-							continue
-						}
-						for sum := range cm {
-							hrp.op.DeregisterInput(FormatInputName(hrp.Name(), inputKey), sum)
-						}
-					}
-				}
-
+				hrp.applyChanges()
 			}
 		}
 	}()
+}
+
+// applyChanges starts the added configurations and stops the deleted ones
+// that LoadConfig found.
+func (hrp *HTTPProvider) applyChanges() {
+	replaced := make(map[string]bool)
+	if hrp.add.len() > 0 {
+		log.Println("I! http provider: new or updated input count:", hrp.add.len())
+		for inputKey, cm := range hrp.add.snapshot() {
+			_ = hrp.preStop(inputKey)
+			if old, ok := hrp.del.get(inputKey); ok && !hrp.serviceInput(inputKey) && hrp.exclusive(inputKey, old) {
+				hrp.replaceExclusive(inputKey, cm, old)
+				replaced[inputKey] = true
+				continue
+			}
+			for _, conf := range cm {
+				hrp.op.RegisterInput(FormatInputName(hrp.Name(), inputKey), []cfg.ConfigWithFormat{conf})
+			}
+		}
+	}
+
+	if hrp.del.len() > 0 {
+		log.Println("I! http provider: deleted input count:", hrp.del.len())
+		for inputKey, cm := range hrp.del.snapshot() {
+			if hrp.serviceInput(inputKey) || replaced[inputKey] {
+				continue
+			}
+			for sum := range cm {
+				hrp.op.DeregisterInput(FormatInputName(hrp.Name(), inputKey), sum)
+			}
+		}
+	}
+}
+
+// checkedInputOperation starts all inputs of a configuration or none, and
+// reports why without quoting the configuration.
+type checkedInputOperation interface {
+	TryRegisterInput(name string, configs []cfg.ConfigWithFormat) error
+}
+
+// exclusive reports whether a running configuration of inputKey holds a
+// resource, such as a listening port, that its replacement needs.
+func (hrp *HTTPProvider) exclusive(inputKey string, running map[string]cfg.ConfigWithFormat) bool {
+	creator, ok := InputCreators[inputKey]
+	if !ok {
+		return false
+	}
+	configs := make([]cfg.ConfigWithFormat, 0, len(running))
+	for _, c := range running {
+		configs = append(configs, c)
+	}
+	decoded, _ := hrp.LoadInputConfig(configs, creator())
+	for _, in := range decoded {
+		if IsExclusive(in) {
+			return true
+		}
+	}
+	return false
+}
+
+func checksums(configs map[string]cfg.ConfigWithFormat) string {
+	sums := make([]string, 0, len(configs))
+	for sum := range configs {
+		sums = append(sums, sum)
+	}
+	sort.Strings(sums)
+	return strings.Join(sums, ",")
+}
+
+// replaceExclusive mirrors the local provider: the running configuration
+// is stopped before the new one is initialized, and restored if the new one
+// fails. A failed configuration is not retried until the remote one changes,
+// so that later polls do not stop the running listener again.
+func (hrp *HTTPProvider) replaceExclusive(inputKey string, add, old map[string]cfg.ConfigWithFormat) {
+	name := FormatInputName(hrp.Name(), inputKey)
+	attempt := checksums(add)
+	hrp.RLock()
+	failed := hrp.failed[inputKey] == attempt
+	hrp.RUnlock()
+	if failed {
+		log.Printf("W! input %s: remote configuration failed to initialize before, previous configuration keeps running until it changes", name)
+		hrp.keepRunning(inputKey, add, old)
+		return
+	}
+	register := func(conf cfg.ConfigWithFormat) error {
+		if checked, ok := hrp.op.(checkedInputOperation); ok {
+			return checked.TryRegisterInput(name, []cfg.ConfigWithFormat{conf})
+		}
+		hrp.op.RegisterInput(name, []cfg.ConfigWithFormat{conf})
+		return nil
+	}
+	for sum := range old {
+		hrp.op.DeregisterInput(name, sum)
+	}
+	var started []string
+	var err error
+	for sum, conf := range add {
+		if err = register(conf); err != nil {
+			break
+		}
+		started = append(started, sum)
+	}
+	if err == nil {
+		return
+	}
+	for _, sum := range started {
+		hrp.op.DeregisterInput(name, sum)
+	}
+	outcome := "previous configuration restored"
+	for _, conf := range old {
+		if register(conf) != nil {
+			outcome = "input stopped, previous configuration could not be restored"
+		}
+	}
+	log.Printf("E! input %s: new configuration not applied (%v), %s", name, err, outcome)
+	hrp.keepRunning(inputKey, add, old)
+	hrp.Lock()
+	if hrp.failed == nil {
+		hrp.failed = make(map[string]string)
+	}
+	hrp.failed[inputKey] = attempt
+	hrp.Unlock()
+}
+
+// keepRunning records old instead of add as the configuration of inputKey,
+// so the next change stops the readers that actually run.
+func (hrp *HTTPProvider) keepRunning(inputKey string, add, old map[string]cfg.ConfigWithFormat) {
+	hrp.Lock()
+	defer hrp.Unlock()
+	if hrp.configMap[inputKey] == nil {
+		if hrp.configMap == nil {
+			hrp.configMap = make(map[string]map[string]*cfg.ConfigWithFormat)
+		}
+		hrp.configMap[inputKey] = make(map[string]*cfg.ConfigWithFormat)
+	}
+	for sum := range add {
+		hrp.cache.del(inputKey, sum)
+		delete(hrp.configMap[inputKey], sum)
+	}
+	for sum, conf := range old {
+		hrp.cache.put(inputKey, conf)
+		c := conf
+		hrp.configMap[inputKey][sum] = &c
+	}
 }
 
 func (hrp *HTTPProvider) StopReloader() {

@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/signal"
 	"path"
 	"regexp"
 	"runtime"
@@ -88,6 +87,9 @@ type (
 		serverInfo      map[string]serverInfo
 		hasRunBefore    bool
 		serverInfoMutex sync.Mutex
+		// ctx stops the cluster info retriever when the input is dropped.
+		ctx    context.Context
+		cancel context.CancelFunc
 	}
 
 	transportWithAPIKey struct {
@@ -126,6 +128,16 @@ func (e *Elasticsearch) GetInstances() []inputs.Instance {
 		ret[i] = e.Instances[i]
 	}
 	return ret
+}
+
+// Drop stops the background work of every instance that Init started. The
+// agent calls it once, when the input is stopped or replaced.
+func (e *Elasticsearch) Drop() {
+	for _, ins := range e.Instances {
+		if ins.Initialized() && ins.cancel != nil {
+			ins.cancel()
+		}
+	}
 }
 
 func (ins *Instance) Init() error {
@@ -173,6 +185,7 @@ func (ins *Instance) Init() error {
 		//Prevent getting requests from becoming too long and failing due to excessively long indices_include values
 		ins.MaxIndicesIncludeCount = 80
 	}
+	ins.ctx, ins.cancel = context.WithCancel(context.Background())
 
 	return nil
 }
@@ -344,11 +357,8 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 			}
 
 			if ins.ExportClusterInfo && !ins.hasRunBefore {
-				// Create a context that is cancelled on SIGKILL or SIGINT.
-				ctx, _ := signal.NotifyContext(context.Background(), os.Interrupt, os.Kill)
-
-				// start the cluster info retriever
-				switch runErr := clusterInfoRetriever.Run(ctx); {
+				// start the cluster info retriever, which runs until the input is dropped
+				switch runErr := clusterInfoRetriever.Run(ins.ctx); {
 				case runErr == nil:
 					if ins.DebugMod {
 						log.Println("started cluster info retriever, interval: ", ins.ClusterInfoInterval)

@@ -3,6 +3,7 @@ package vsphere
 import (
 	"context"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/vmware/govmomi/vim25/soap"
@@ -98,7 +99,9 @@ type Instance struct {
 	tls.ClientConfig                        // Mix in the TLS/SSL goodness from core
 
 	endpoints *Endpoint
+	ctx       context.Context
 	cancel    context.CancelFunc
+	dropOnce  sync.Once
 }
 
 func (ins *Instance) Init() error {
@@ -168,32 +171,47 @@ func (ins *Instance) Init() error {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	ins.cancel = cancel
+	ins.ctx, ins.cancel = ctx, cancel
 
 	// Create endpoints, one for each vCenter we're monitoring
 	u, err := soap.ParseURL(ins.Vcenter)
 	if err != nil {
 		log.Println("E! soap.ParseURL", err)
+		cancel()
 		return err
 	}
 	ep, err := NewEndpoint(ctx, ins, u)
 	if err != nil {
 		log.Println("E! NewEndpoint", err)
+		cancel()
 		return err
 	}
 	ins.endpoints = ep
 	return nil
 }
 
+// Drop stops every instance that Init started and logs out of its vCenter.
+// The agent calls it once, when the input is stopped or replaced.
+func (vs *VSphere) Drop() {
+	for _, ins := range vs.Instances {
+		if ins.Initialized() {
+			ins.Drop()
+		}
+	}
+}
+
 func (v *Instance) Drop() {
+	v.dropOnce.Do(v.drop)
+}
+
+func (v *Instance) drop() {
 	log.Printf("I! Stopping plugin")
 	v.cancel()
 
-	// Wait for all endpoints to finish. No need to wait for
-	// Gather() to finish here, since it Stop() will only be called
-	// after the last Gather() has finished. We do, however, need to
-	// wait for any discovery to complete by trying to grab the
-	// "busy" mutex.
+	// Wait for all endpoints to finish. A Gather still running is
+	// cancelled through ins.ctx and cannot open a new session. We do,
+	// however, need to wait for any discovery to complete by trying to
+	// grab the "busy" mutex.
 	if v.DebugMod {
 		log.Printf("D! Waiting for endpoint %q to finish", v.endpoints.URL.Host)
 	}
@@ -207,7 +225,7 @@ func (v *Instance) Drop() {
 // Gather is the main data collection function called by the Telegraf core. It performs all
 // the data collection and writes all metrics into the Accumulator passed as an argument.
 func (ins *Instance) Gather(slist *types.SampleList) {
-	err := ins.endpoints.Collect(context.Background(), slist)
+	err := ins.endpoints.Collect(ins.ctx, slist)
 	if err == context.Canceled {
 		// No need to signal errors if we were merely canceled.
 		err = nil
