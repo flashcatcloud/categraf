@@ -47,7 +47,7 @@ func NewPipeline(outputChan chan *message.Message, processingRules []*logsconfig
 		}
 		destinations = client.NewDestinations(main, additionals)
 		strategy = sender.NewBatchStrategy(sender.ArraySerializer, endpoints.BatchWait, endpoints.BatchMaxConcurrentSend, endpoints.BatchMaxSize, endpoints.BatchMaxContentSize, "logs")
-		encoder = processor.JSONEncoder
+		encoder = processor.NewJSONEncoder(coreconfig.Config.Load().Logs)
 	case "kafka":
 		main, err := kafka.NewDestination(endpoints.Main, http.JSONContentType, destinationsContext, endpoints.BatchMaxConcurrentSend)
 		if err != nil {
@@ -64,7 +64,7 @@ func NewPipeline(outputChan chan *message.Message, processingRules []*logsconfig
 		}
 		destinations = client.NewDestinations(main, additionals)
 		strategy = sender.StreamStrategy
-		encoder = processor.JSONEncoder
+		encoder = processor.NewJSONEncoder(coreconfig.Config.Load().Logs)
 	case "tcp":
 		main := tcp.NewDestination(endpoints.Main, endpoints.UseProto, destinationsContext)
 		additionals := []client.Destination{}

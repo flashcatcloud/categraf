@@ -11,7 +11,7 @@ import (
 
 func resetServer(t *testing.T) {
 	t.Helper()
-	prev, prevHost := config.Config, config.HostInfo
+	prev, prevHost := config.Config.Load(), config.HostInfo
 	if config.HostInfo == nil {
 		config.HostInfo = &config.HostInfoCache{}
 	}
@@ -19,7 +19,8 @@ func resetServer(t *testing.T) {
 	server, serverDown = nil, false
 	serverMu.Unlock()
 	t.Cleanup(func() {
-		config.Config, config.HostInfo = prev, prevHost
+		config.Config.Store(prev)
+		config.HostInfo = prevHost
 		serverMu.Lock()
 		server, serverDown = nil, false
 		serverMu.Unlock()
@@ -41,7 +42,7 @@ func freeAddr(t *testing.T) string {
 func TestShutdownStopsIntake(t *testing.T) {
 	resetServer(t)
 	addr := freeAddr(t)
-	config.Config = &config.ConfigType{HTTP: &config.HTTP{Enable: true, Address: addr, RunMode: "release"}}
+	config.Config.Store(&config.ConfigType{HTTP: &config.HTTP{Enable: true, Address: addr, RunMode: "release"}})
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -78,7 +79,7 @@ func TestShutdownStopsIntake(t *testing.T) {
 func TestShutdownBeforeStart(t *testing.T) {
 	resetServer(t)
 	addr := freeAddr(t)
-	config.Config = &config.ConfigType{HTTP: &config.HTTP{Enable: true, Address: addr, RunMode: "release"}}
+	config.Config.Store(&config.ConfigType{HTTP: &config.HTTP{Enable: true, Address: addr, RunMode: "release"}})
 	Shutdown(time.Second)
 	done := make(chan struct{})
 	go func() {

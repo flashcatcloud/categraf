@@ -19,10 +19,11 @@ func (fakeKubeUtil) GetSpecForContainerName(pod *kubernetes.Pod, containerName s
 }
 
 func TestGetSourceSetsGlobalTags(t *testing.T) {
-	old := coreconfig.Config
-	t.Cleanup(func() { coreconfig.Config = old })
-	coreconfig.Config = &coreconfig.ConfigType{}
-	coreconfig.Config.Logs.Tags = []string{"env:pre", "team:core"}
+	old := coreconfig.Config.Load()
+	t.Cleanup(func() { coreconfig.Config.Store(old) })
+	c := &coreconfig.ConfigType{}
+	c.Logs.Tags = []string{"env:pre", "team:core"}
+	coreconfig.Config.Store(c)
 
 	l := &Launcher{
 		collectAll:      true,

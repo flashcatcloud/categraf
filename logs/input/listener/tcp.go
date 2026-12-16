@@ -29,10 +29,11 @@ type TCPListener struct {
 	tailers          []*Tailer
 	mu               sync.Mutex
 	stop             chan struct{}
+	done             chan struct{}
 }
 
-// NewTCPListener returns an initialized TCPListener
-func NewTCPListener(pipelineProvider pipeline.Provider, source *logsconfig.LogSource, frameSize int) *TCPListener {
+// newTCPListener returns an initialized TCPListener
+func newTCPListener(pipelineProvider pipeline.Provider, source *logsconfig.LogSource, frameSize int) *TCPListener {
 	var idleTimeout time.Duration
 	if source.Config.IdleTimeout != "" {
 		var err error
@@ -49,40 +50,40 @@ func NewTCPListener(pipelineProvider pipeline.Provider, source *logsconfig.LogSo
 		idleTimeout:      idleTimeout,
 		frameSize:        frameSize,
 		tailers:          []*Tailer{},
-		stop:             make(chan struct{}, 1),
+		stop:             make(chan struct{}),
 	}
 }
 
-// Start starts the listener to accepts new incoming connections.
+// Start serves the socket reserved by Bind.
 func (l *TCPListener) Start() {
-	log.Printf("Starting TCP forwarder on port %d, with read buffer size: %d\n", l.source.Config.Port, l.frameSize)
-	err := l.startListener()
-	if err != nil {
-		log.Printf("Can't start TCP forwarder on port %d: %v\n", l.source.Config.Port, err)
-		l.source.Status.Error(err)
-		return
-	}
+	l.done = make(chan struct{})
 	l.source.Status.Success()
 	go l.run()
 }
 
-// Stop stops the listener from accepting new connections and all the activer tailers.
+// Stop also releases a socket that was bound but not started.
 func (l *TCPListener) Stop() {
-	log.Printf("Stopping TCP forwarder on port %d\n", l.source.Config.Port)
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.stop <- struct{}{}
+	close(l.stop)
 	l.listener.Close()
+	l.mu.Unlock()
+	if l.done != nil {
+		<-l.done
+	}
+
+	// No more connections can be added. A peer may also be closing one.
+	l.mu.Lock()
 	stopper := restart.NewParallelStopper()
 	for _, tailer := range l.tailers {
 		stopper.Add(tailer)
 	}
+	l.mu.Unlock()
 	stopper.Stop()
 }
 
 // run accepts new TCP connections and create a dedicated tailer for each.
 func (l *TCPListener) run() {
-	defer l.listener.Close()
+	defer close(l.done)
 	for {
 		select {
 		case <-l.stop:
@@ -96,8 +97,16 @@ func (l *TCPListener) run() {
 			case err != nil:
 				// an error occurred, restart the listener.
 				log.Printf("Can't listen on port %d, restarting a listener: %v\n", l.source.Config.Port, err)
+				l.mu.Lock()
+				select {
+				case <-l.stop:
+					l.mu.Unlock()
+					return
+				default:
+				}
 				l.listener.Close()
 				err := l.startListener()
+				l.mu.Unlock()
 				if err != nil {
 					log.Printf("Can't restart listener on port %d: %v\n", l.source.Config.Port, err)
 					l.source.Status.Error(err)

@@ -145,16 +145,16 @@ func getKubeletClient(ctx context.Context) (*kubeletClient, error) {
 	var err error
 
 	kubeletTimeout := 30 * time.Second
-	kubeletProxyEnabled := false                                // ("eks_fargate")
-	kubeletHost := "127.0.0.1"                                  // ("kubernetes_kubelet_host")
-	kubeletHTTPSPort := coreconfig.Config.Logs.KubeletHTTPSPort // ("kubernetes_https_kubelet_port")
-	kubeletHTTPPort := coreconfig.Config.Logs.KubeletHTTPPort   // ("kubernetes_http_kubelet_port")
+	kubeletProxyEnabled := false                                       // ("eks_fargate")
+	kubeletHost := "127.0.0.1"                                         // ("kubernetes_kubelet_host")
+	kubeletHTTPSPort := coreconfig.Config.Load().Logs.KubeletHTTPSPort // ("kubernetes_https_kubelet_port")
+	kubeletHTTPPort := coreconfig.Config.Load().Logs.KubeletHTTPPort   // ("kubernetes_http_kubelet_port")
 	kubeletTLSVerify := false
-	kubeletCAPath := coreconfig.Config.Logs.KubeletCAPath       // ("kubelet_client_ca")
-	kubeletTokenPath := coreconfig.Config.Logs.KubeletTokenPath // ("kubelet_auth_token_path")
-	kubeletClientCertPath := ""                                 // ("kubelet_client_crt")
-	kubeletClientKeyPath := ""                                  // ("kubelet_client_key")
-	kubeletNodeName := ""                                       // ("kubernetes_kubelet_nodename")
+	kubeletCAPath := coreconfig.Config.Load().Logs.KubeletCAPath       // ("kubelet_client_ca")
+	kubeletTokenPath := coreconfig.Config.Load().Logs.KubeletTokenPath // ("kubelet_auth_token_path")
+	kubeletClientCertPath := ""                                        // ("kubelet_client_crt")
+	kubeletClientKeyPath := ""                                         // ("kubelet_client_key")
+	kubeletNodeName := ""                                              // ("kubernetes_kubelet_nodename")
 	var kubeletPathPrefix string
 	var kubeletToken string
 
@@ -169,11 +169,11 @@ func getKubeletClient(ctx context.Context) (*kubeletClient, error) {
 			return nil, fmt.Errorf("kubelet token defined (%s) but unable to read, err: %w", kubeletTokenPath, err)
 		}
 	}
-	if coreconfig.Config.Logs.KubeletHTTPSPort == 0 {
+	if coreconfig.Config.Load().Logs.KubeletHTTPSPort == 0 {
 		kubeletHTTPSPort = 10250
 	}
 
-	if coreconfig.Config.Logs.KubeletHTTPPort == 0 {
+	if coreconfig.Config.Load().Logs.KubeletHTTPPort == 0 {
 		kubeletHTTPPort = 10255
 	}
 

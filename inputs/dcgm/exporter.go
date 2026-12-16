@@ -86,13 +86,16 @@ func (e *Exporter) GetInstances() []inputs.Instance {
 	return ret
 }
 
+// DCGM uses process-wide library state and captures the host at startup.
+func (*Exporter) ExclusiveInitKey() string { return config.Config.Load().GetHostname() }
+
 func (e *Exporter) Drop() {
 	for i := 0; i < len(e.Instances); i++ {
 		e.Instances[i].Drop()
 	}
 }
 
-func (ins *Instance) Init() error {
+func (ins *Instance) Init() (err error) {
 
 	if len(ins.CollectorsFile) == 0 {
 		return types.ErrInstancesEmpty
@@ -142,7 +145,7 @@ func (ins *Instance) Init() error {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Println(string(debug.Stack()))
-			log.Printf("E! encountered a failure; err: %v", r)
+			err = fmt.Errorf("DCGM initialization panic: %T", r)
 		}
 	}()
 
@@ -159,12 +162,12 @@ func (ins *Instance) Init() error {
 		log.Printf("Attemping to connect to remote hostengine at ", cfg.RemoteHEInfo)
 		ins.dcgmCleanup, err = dcgm.Init(dcgm.Standalone, cfg.RemoteHEInfo, "0")
 		if err != nil {
-			log.Fatal(err)
+			return err
 		}
 	} else {
 		ins.dcgmCleanup, err = dcgm.Init(dcgm.Embedded)
 		if err != nil {
-			log.Fatal(err)
+			return err
 		}
 	}
 	log.Println("DCGM successfully initialized!")
@@ -185,7 +188,7 @@ func (ins *Instance) Init() error {
 	cs, err := dcgmexporter.GetCounterSet(cfg)
 
 	if err != nil {
-		log.Fatalln(err)
+		return err
 	}
 
 	// Copy labels from DCGM Counters to ExporterCounters
@@ -216,7 +219,7 @@ func (ins *Instance) Init() error {
 		}
 	}
 
-	hostname := config.Config.GetHostname()
+	hostname := config.Config.Load().GetHostname()
 
 	pipeline, cleanup, err := dcgmexporter.NewMetricsPipeline(cfg,
 		cs.DCGMCounters,
@@ -227,7 +230,7 @@ func (ins *Instance) Init() error {
 	ins.pipeline = pipeline
 	ins.plCleanup = cleanup
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 
 	ins.registry = dcgmexporter.NewRegistry()
@@ -235,12 +238,12 @@ func (ins *Instance) Init() error {
 	if dcgmexporter.IsDCGMExpXIDErrorsCountEnabled(cs.ExporterCounters) {
 		item, exists := fieldEntityGroupTypeSystemInfo.Get(dcgm.FE_GPU)
 		if !exists {
-			log.Fatalf("%s collector cannot be initialized", dcgmexporter.DCGMXIDErrorsCount.String())
+			return fmt.Errorf("%s collector cannot be initialized", dcgmexporter.DCGMXIDErrorsCount.String())
 		}
 
 		xidCollector, err := dcgmexporter.NewXIDCollector(cs.ExporterCounters, hostname, cfg, item)
 		if err != nil {
-			log.Fatal(err)
+			return err
 		}
 
 		ins.registry.Register(xidCollector)
@@ -251,12 +254,12 @@ func (ins *Instance) Init() error {
 	if dcgmexporter.IsDCGMExpClockEventsCountEnabled(cs.ExporterCounters) {
 		item, exists := fieldEntityGroupTypeSystemInfo.Get(dcgm.FE_GPU)
 		if !exists {
-			log.Fatalf("%s collector cannot be initialized", dcgmexporter.DCGMClockEventsCount.String())
+			return fmt.Errorf("%s collector cannot be initialized", dcgmexporter.DCGMClockEventsCount.String())
 		}
 		clocksThrottleReasonsCollector, err := dcgmexporter.NewClockEventsCollector(
 			cs.ExporterCounters, hostname, cfg, item)
 		if err != nil {
-			log.Fatal(err)
+			return err
 		}
 
 		ins.registry.Register(clocksThrottleReasonsCollector)
@@ -359,7 +362,13 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 }
 
 func (ins *Instance) Drop() {
-	ins.registry.Cleanup()
-	ins.plCleanup()
-	ins.dcgmCleanup()
+	if ins.registry != nil {
+		ins.registry.Cleanup()
+	}
+	if ins.plCleanup != nil {
+		ins.plCleanup()
+	}
+	if ins.dcgmCleanup != nil {
+		ins.dcgmCleanup()
+	}
 }

@@ -16,14 +16,12 @@ import (
 	"github.com/kardianos/service"
 	"github.com/toolkits/pkg/net/tcpx"
 	"github.com/toolkits/pkg/runner"
-	"gopkg.in/natefinch/lumberjack.v2"
 
 	"flashcat.cloud/categraf/agent"
 	agentInstall "flashcat.cloud/categraf/agent/install"
 	agentUpdate "flashcat.cloud/categraf/agent/update"
 	"flashcat.cloud/categraf/api"
 	"flashcat.cloud/categraf/config"
-	"flashcat.cloud/categraf/heartbeat"
 	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/pkg/osx"
 	"flashcat.cloud/categraf/writer"
@@ -60,26 +58,6 @@ func init() {
 	}
 }
 
-func initLog(output string) {
-	switch {
-	case output == "stdout":
-		log.SetOutput(os.Stdout)
-	case output == "stderr":
-		log.SetOutput(os.Stderr)
-	case len(output) != 0:
-		log.SetOutput(&lumberjack.Logger{
-			Filename:   output,
-			MaxSize:    config.Config.Log.MaxSize,
-			MaxAge:     config.Config.Log.MaxAge,
-			MaxBackups: config.Config.Log.MaxBackups,
-			LocalTime:  config.Config.Log.LocalTime,
-			Compress:   config.Config.Log.Compress,
-		})
-	default:
-		log.SetOutput(os.Stdout)
-	}
-}
-
 func main() {
 	flag.Parse()
 
@@ -95,6 +73,10 @@ func main() {
 		return
 	}
 
+	// Queue reloads during config loading, WaitHosts and module startup.
+	signal.Notify(reloads, syscall.SIGHUP)
+	defer signal.Stop(reloads)
+
 	// init configs
 	if err := config.InitConfig(*configDir, *debugLevel, *debugMode, *testMode, *interval, *inputFilters); err != nil {
 		log.Fatalln("F! failed to init config:", err)
@@ -105,8 +87,7 @@ func main() {
 
 	initWriters()
 
-	go api.Start()
-	go heartbeat.Work()
+	api.Start()
 
 	tcpx.WaitHosts()
 	ag, err := agent.NewAgent()
@@ -136,30 +117,37 @@ func initWriters() {
 	}
 }
 
+// Keep at most one pending reload, independently of shutdown signals.
+var reloads = make(chan os.Signal, 1)
+
 func handleSignal(ag *agent.Agent) {
-
-	sc := make(chan os.Signal, 1)
-	// syscall.SIGUSR2 == 0xc , not available on windows
-	signal.Notify(sc, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT, syscall.SIGPIPE)
-
-EXIT:
-	for {
-		sig := <-sc
-		switch sig {
-		case syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGINT:
-			log.Println("I! received signal:", sig.String())
-			break EXIT
-		case syscall.SIGHUP:
-			log.Println("I! received signal:", sig.String())
-			ag.Reload()
-		case syscall.SIGPIPE:
-			// https://pkg.go.dev/os/signal#hdr-SIGPIPE
-			// do nothing
-		}
-	}
-
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
+	defer signal.Stop(stop)
+	pipe := make(chan os.Signal, 1)
+	signal.Notify(pipe, syscall.SIGPIPE)
+	defer signal.Stop(pipe)
+	sig := serveSignals(stop, reloads, ag.Reload)
+	log.Println("I! received signal:", sig.String())
 	ag.Stop()
 	log.Println("I! exited")
+}
+
+func serveSignals(stop, reload <-chan os.Signal, apply func() error) os.Signal {
+	for {
+		select {
+		case sig := <-stop:
+			return sig
+		case <-reload:
+			// Give shutdown priority when both channels became ready during apply.
+			select {
+			case sig := <-stop:
+				return sig
+			default:
+				_ = apply()
+			}
+		}
+	}
 }
 
 func printEnv() {

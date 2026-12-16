@@ -43,8 +43,9 @@ type Instance struct {
 	ExcludeQuery []string `toml:"exclude_query"`
 	HealthMetric bool     `toml:"health_metric"`
 
-	pools   []*sql.DB
-	queries MapQuery
+	pools    []*sql.DB
+	queries  MapQuery
+	dropOnce sync.Once
 }
 
 // Query struct
@@ -431,11 +432,23 @@ func (s *Instance) getDatabaseTypeToLog() string {
 	return logname
 }
 
-// Stop cleanup server connection pools
-func (s *Instance) Drop() {
-	for _, pool := range s.pools {
-		_ = pool.Close()
+// Drop closes the connection pools of every instance that Init started.
+// The agent calls it once, when the input is stopped or replaced.
+func (pt *SQLServer) Drop() {
+	for _, ins := range pt.Instances {
+		if ins.Initialized() {
+			ins.Drop()
+		}
 	}
+}
+
+// Drop closes the server connection pools.
+func (s *Instance) Drop() {
+	s.dropOnce.Do(func() {
+		for _, pool := range s.pools {
+			_ = pool.Close()
+		}
+	})
 }
 
 // openPool captures the instance's address-family policy in a private

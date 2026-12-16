@@ -179,9 +179,12 @@ type noopDiag struct{}
 func (noopDiag) HandleMessage(message.Message, []byte) {}
 
 func TestProcessMessageAppliesStructuredParsing(t *testing.T) {
-	oldConfig, oldHost := config.Config, config.HostInfo
-	t.Cleanup(func() { config.Config, config.HostInfo = oldConfig, oldHost })
-	config.Config = &config.ConfigType{}
+	oldConfig, oldHost := config.Config.Load(), config.HostInfo
+	t.Cleanup(func() {
+		config.Config.Store(oldConfig)
+		config.HostInfo = oldHost
+	})
+	config.Config.Store(&config.ConfigType{})
 	config.HostInfo = &config.HostInfoCache{}
 	config.HostInfo.SetHostname("test-agent")
 
@@ -192,7 +195,7 @@ func TestProcessMessageAppliesStructuredParsing(t *testing.T) {
 	out := make(chan *message.Message, 1)
 	p := &Processor{
 		outputChan:                out,
-		encoder:                   JSONEncoder,
+		encoder:                   NewJSONEncoder(config.Logs{}),
 		diagnosticMessageReceiver: noopDiag{},
 	}
 	p.processMessage(msg)

@@ -9,3 +9,6 @@ type Logs struct {
 func (l *Logs) Validate() error {
 	return nil
 }
+
+func (*Logs) defaults()      {}
+func (l Logs) Enabled() bool { return false }

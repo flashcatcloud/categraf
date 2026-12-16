@@ -3,10 +3,12 @@
 package ethtool
 
 import (
+	"errors"
 	"log"
 	"math"
 	"net"
 	"runtime"
+	"sync"
 
 	ethtoolLib "github.com/safchain/ethtool"
 	"github.com/vishvananda/netns"
@@ -40,7 +42,11 @@ type NamespaceGoroutine struct {
 	handle        netns.NsHandle
 	ethtoolClient *ethtoolLib.Ethtool
 	c             chan NamespacedAction
+	quit          chan struct{}
+	stopOnce      sync.Once
 }
+
+var errNamespaceStopped = errors.New("ethtool input stopped")
 
 func (n *NamespaceGoroutine) Name() string {
 	return n.name
@@ -66,7 +72,8 @@ func (n *NamespaceGoroutine) Interfaces() ([]NamespacedInterface, error) {
 		return namespacedInterfaces, nil
 	})
 
-	return interfaces.([]NamespacedInterface), err
+	ifaces, _ := interfaces.([]NamespacedInterface)
+	return ifaces, err
 }
 
 // DriverName get the driver name of the given interface name.
@@ -74,7 +81,8 @@ func (n *NamespaceGoroutine) DriverName(intf NamespacedInterface) (string, error
 	driver, err := n.Do(func(n *NamespaceGoroutine) (interface{}, error) {
 		return n.ethtoolClient.DriverName(intf.Name)
 	})
-	return driver.(string), err
+	name, _ := driver.(string)
+	return name, err
 }
 
 // Stats get stats of the given interface name.
@@ -82,7 +90,8 @@ func (n *NamespaceGoroutine) Stats(intf NamespacedInterface) (map[string]uint64,
 	driver, err := n.Do(func(n *NamespaceGoroutine) (interface{}, error) {
 		return n.ethtoolClient.Stats(intf.Name)
 	})
-	return driver.(map[string]uint64), err
+	stats, _ := driver.(map[string]uint64)
+	return stats, err
 }
 
 // Get return information about a network interface's speed, duplex mode, autonegotiation status, and link state
@@ -123,6 +132,7 @@ func (n *NamespaceGoroutine) Get(intf NamespacedInterface) (map[string]uint64, e
 // loops for actions to run in the namespace.
 func (n *NamespaceGoroutine) Start() error {
 	n.c = make(chan NamespacedAction)
+	n.quit = make(chan struct{})
 	started := make(chan error)
 	go func() {
 		// We're going to hold this thread locked permanently. We're going to
@@ -159,13 +169,24 @@ func (n *NamespaceGoroutine) Start() error {
 		}
 		n.ethtoolClient = e
 		started <- nil
-		for command := range n.c {
-			result, err := command.f(n)
-			command.result <- NamespacedResult{
-				Result: result,
-				Error:  err,
+		for {
+			select {
+			case command := <-n.c:
+				result, err := command.f(n)
+				command.result <- NamespacedResult{
+					Result: result,
+					Error:  err,
+				}
+				close(command.result)
+			case <-n.quit:
+				// The locked thread exits with this goroutine. A zero
+				// handle was never opened.
+				e.Close()
+				if n.handle > 0 {
+					_ = n.handle.Close()
+				}
+				return
 			}
-			close(command.result)
 		}
 	}()
 	return <-started
@@ -174,10 +195,23 @@ func (n *NamespaceGoroutine) Start() error {
 // Do runs a function inside the OS thread tied to the namespace.
 func (n *NamespaceGoroutine) Do(f func(*NamespaceGoroutine) (interface{}, error)) (interface{}, error) {
 	result := make(chan NamespacedResult)
-	n.c <- NamespacedAction{
+	select {
+	case n.c <- NamespacedAction{
 		result: result,
 		f:      f,
+	}:
+	case <-n.quit:
+		return nil, errNamespaceStopped
 	}
 	r := <-result
 	return r.Result, r.Error
+}
+
+// Stop ends the goroutine of a started namespace and closes its ethtool
+// client. A Do that has not been accepted yet returns an error.
+func (n *NamespaceGoroutine) Stop() {
+	if n.quit == nil {
+		return
+	}
+	n.stopOnce.Do(func() { close(n.quit) })
 }

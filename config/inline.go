@@ -113,7 +113,7 @@ func (ic *InternalConfig) InitInternalConfig() error {
 			return err
 		}
 	}
-	ic.DebugMod = Config.DebugMode
+	ic.DebugMod = Config.Load().DebugMode
 
 	if len(ic.MetricsPass) > 0 {
 		var err error
@@ -168,6 +168,11 @@ func (ic *InternalConfig) InitInternalConfig() error {
 }
 
 func (ic *InternalConfig) Process(slist *types.SampleList) *types.SampleList {
+	return ic.ProcessWithConfig(slist, Config.Load())
+}
+
+// ProcessWithConfig pins label expansion to the snapshot used by this gather.
+func (ic *InternalConfig) ProcessWithConfig(slist *types.SampleList, c *ConfigType) *types.SampleList {
 	nlst := types.NewSampleList()
 	if slist.Len() == 0 {
 		return nlst
@@ -221,11 +226,11 @@ func (ic *InternalConfig) Process(slist *types.SampleList) *types.SampleList {
 				delete(ss[i].Labels, k)
 				continue
 			}
-			ss[i].Labels[k] = Expand(v)
+			ss[i].Labels[k] = c.Expand(v)
 		}
 
 		// add global labels
-		for k, v := range GlobalLabels() {
+		for k, v := range c.GlobalLabels() {
 			if _, has := ss[i].Labels[k]; !has {
 				ss[i].Labels[k] = v
 			}
@@ -233,8 +238,8 @@ func (ic *InternalConfig) Process(slist *types.SampleList) *types.SampleList {
 
 		// add label: agent_hostname
 		if _, has := ss[i].Labels[agentHostnameLabelKey]; !has {
-			if !Config.Global.OmitHostname {
-				ss[i].Labels[agentHostnameLabelKey] = Config.GetHostname()
+			if !c.Global.OmitHostname {
+				ss[i].Labels[agentHostnameLabelKey] = c.GetHostname()
 			}
 		}
 		// relabel

@@ -39,10 +39,10 @@ func (s *slowInput) Gather(l *types.SampleList) {
 
 func startSlowReader(t *testing.T) (*MetricsAgent, *slowInput, *InputReader) {
 	t.Helper()
-	prev := config.Config
-	t.Cleanup(func() { config.Config = prev })
+	prev := config.Config.Load()
+	t.Cleanup(func() { config.Config.Store(prev) })
 	// Test mode prints samples instead of writing them.
-	config.Config = &config.ConfigType{TestMode: true}
+	config.Config.Store(&config.ConfigType{TestMode: true})
 	in := &slowInput{started: make(chan struct{}), release: make(chan struct{})}
 	ma := &MetricsAgent{InputReaders: NewReaders()}
 	r := newInputReader("slow", in)

@@ -13,9 +13,12 @@ import (
 
 func setupLogHostname(t *testing.T) {
 	t.Helper()
-	oldConfig, oldHost := config.Config, config.HostInfo
-	t.Cleanup(func() { config.Config, config.HostInfo = oldConfig, oldHost })
-	config.Config = &config.ConfigType{}
+	oldConfig, oldHost := config.Config.Load(), config.HostInfo
+	t.Cleanup(func() {
+		config.Config.Store(oldConfig)
+		config.HostInfo = oldHost
+	})
+	config.Config.Store(&config.ConfigType{})
 	config.HostInfo = &config.HostInfoCache{}
 	config.HostInfo.SetHostname("test-agent")
 }
@@ -24,7 +27,7 @@ func flushJSON(t *testing.T, msg *message.Message) map[string]any {
 	t.Helper()
 	in, out := make(chan *message.Message, 1), make(chan *message.Message, 1)
 	in <- msg
-	New(in, out, nil, JSONEncoder, noopDiag{}).Flush(t.Context())
+	New(in, out, nil, NewJSONEncoder(config.Logs{}), noopDiag{}).Flush(t.Context())
 	if len(out) != 1 {
 		t.Fatal("expected one encoded message")
 	}

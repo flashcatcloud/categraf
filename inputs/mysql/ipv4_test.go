@@ -15,11 +15,12 @@ import (
 )
 
 func TestMySQLIPv4TLSAndPoolReconnect(t *testing.T) {
-	previousConfig, previousHost := config.Config, config.HostInfo
-	config.Config, config.HostInfo = &config.ConfigType{}, &config.HostInfoCache{}
+	previousConfig, previousHost := config.Config.Load(), config.HostInfo
+	config.Config.Store(&config.ConfigType{})
+	config.HostInfo = &config.HostInfoCache{}
 	config.HostInfo.SetHostname("test")
 	config.HostInfo.SetIP("127.0.0.1")
-	t.Cleanup(func() { config.Config, config.HostInfo = previousConfig, previousHost })
+	t.Cleanup(func() { config.Config.Store(previousConfig); config.HostInfo = previousHost })
 	for _, value := range []string{"false", "true"} {
 		for _, secure := range []bool{false, true} {
 			t.Run(fmt.Sprintf("env=%s/tls=%t", value, secure), func(t *testing.T) {

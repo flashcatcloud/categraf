@@ -90,9 +90,10 @@ func (lt *LocalTasksT) AssignTask(at types.AssignTask) {
 			return
 		}
 		task = &Task{
-			Id:     at.Id,
-			Clock:  at.Clock,
-			Action: at.Action,
+			Id:      at.Id,
+			Clock:   at.Clock,
+			Action:  at.Action,
+			metaDir: metaDir(),
 		}
 		lt.M[at.Id] = task
 		if task.doneBefore() {

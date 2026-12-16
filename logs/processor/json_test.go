@@ -22,13 +22,14 @@ import (
 )
 
 func TestJSONEncoderTransportMetadata(t *testing.T) {
-	oldConfig, oldHost := config.Config, config.HostInfo
-	t.Cleanup(func() { config.Config, config.HostInfo = oldConfig, oldHost })
-	config.Config = &config.ConfigType{}
+	oldConfig, oldHost := config.Config.Load(), config.HostInfo
+	t.Cleanup(func() {
+		config.Config.Store(oldConfig)
+		config.HostInfo = oldHost
+	})
 	config.HostInfo = &config.HostInfoCache{}
 	config.HostInfo.SetHostname("test-agent")
 	const apiKey = "test-only-http-credential"
-	config.Config.Logs.APIKey = apiKey
 	source := logsconfig.NewLogSource("test", &logsconfig.LogsConfig{Path: "app.log", Topic: "test-topic"})
 	source.SetSourceType(logsconfig.FileType)
 	msg := message.NewMessageWithSource([]byte("example"), "", source, 0)
@@ -36,9 +37,10 @@ func TestJSONEncoderTransportMetadata(t *testing.T) {
 	msg.Timestamp = time.Unix(1704067200, 0)
 	for _, mode := range []string{"http", "kafka", ""} {
 		t.Run("send_type="+mode, func(t *testing.T) {
-			config.Config.Logs.SendType = mode
+			logs := config.Logs{APIKey: apiKey, SendType: mode}
+			config.Config.Store(&config.ConfigType{Logs: logs})
 			msg.ExtraFields = nil
-			payload, err := processor.JSONEncoder.Encode(msg, msg.Content)
+			payload, err := processor.NewJSONEncoder(logs).Encode(msg, msg.Content)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -70,7 +72,7 @@ func TestJSONEncoderTransportMetadata(t *testing.T) {
 			for key := range record {
 				msg.ExtraFields[key] = "override"
 			}
-			withExtras, err := processor.JSONEncoder.Encode(msg, msg.Content)
+			withExtras, err := processor.NewJSONEncoder(config.Config.Load().Logs).Encode(msg, msg.Content)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -110,9 +112,12 @@ func checkHTTPDelivery(t *testing.T, payload []byte, apiKey string) {
 }
 
 func TestJSONEncoderExtraFields(t *testing.T) {
-	oldConfig, oldHost := config.Config, config.HostInfo
-	t.Cleanup(func() { config.Config, config.HostInfo = oldConfig, oldHost })
-	config.Config = &config.ConfigType{}
+	oldConfig, oldHost := config.Config.Load(), config.HostInfo
+	t.Cleanup(func() {
+		config.Config.Store(oldConfig)
+		config.HostInfo = oldHost
+	})
+	config.Config.Store(&config.ConfigType{})
 	config.HostInfo = &config.HostInfoCache{}
 	config.HostInfo.SetHostname("test-agent")
 
@@ -130,7 +135,7 @@ func TestJSONEncoderExtraFields(t *testing.T) {
 		"empty":    "",
 	}
 
-	payload, err := processor.JSONEncoder.Encode(msg, msg.Content)
+	payload, err := processor.NewJSONEncoder(config.Config.Load().Logs).Encode(msg, msg.Content)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,14 +167,17 @@ func TestJSONEncoderExtraFields(t *testing.T) {
 }
 
 func TestJSONEncoderReservedMsgKeyAndAccuracy(t *testing.T) {
-	oldConfig, oldHost := config.Config, config.HostInfo
-	t.Cleanup(func() { config.Config, config.HostInfo = oldConfig, oldHost })
-	config.Config = &config.ConfigType{}
+	oldConfig, oldHost := config.Config.Load(), config.HostInfo
+	t.Cleanup(func() {
+		config.Config.Store(oldConfig)
+		config.HostInfo = oldHost
+	})
+	config.Config.Store(&config.ConfigType{})
 	config.HostInfo = &config.HostInfoCache{}
 	config.HostInfo.SetHostname("test-agent")
-	config.Config.Logs.SendType = "kafka"
-	config.Config.Logs.Topic = "global-topic"
-	config.Config.Logs.Accuracy = "s"
+	config.Config.Load().Logs.SendType = "kafka"
+	config.Config.Load().Logs.Topic = "global-topic"
+	config.Config.Load().Logs.Accuracy = "s"
 
 	source := logsconfig.NewLogSource("test", &logsconfig.LogsConfig{Path: "app.log", Source: "spring-boot", Service: "demo", Topic: "item-topic"})
 	source.SetSourceType(logsconfig.FileType)
@@ -181,7 +189,7 @@ func TestJSONEncoderReservedMsgKeyAndAccuracy(t *testing.T) {
 		"tenant":  "t1",
 	}
 
-	payload, err := processor.JSONEncoder.Encode(msg, msg.Content)
+	payload, err := processor.NewJSONEncoder(config.Config.Load().Logs).Encode(msg, msg.Content)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,19 +215,22 @@ func TestJSONEncoderReservedMsgKeyAndAccuracy(t *testing.T) {
 }
 
 func TestJSONEncoderAccuracyMinute(t *testing.T) {
-	oldConfig, oldHost := config.Config, config.HostInfo
-	t.Cleanup(func() { config.Config, config.HostInfo = oldConfig, oldHost })
-	config.Config = &config.ConfigType{}
+	oldConfig, oldHost := config.Config.Load(), config.HostInfo
+	t.Cleanup(func() {
+		config.Config.Store(oldConfig)
+		config.HostInfo = oldHost
+	})
+	config.Config.Store(&config.ConfigType{})
 	config.HostInfo = &config.HostInfoCache{}
 	config.HostInfo.SetHostname("test-agent")
-	config.Config.Logs.Accuracy = "m"
+	config.Config.Load().Logs.Accuracy = "m"
 
 	source := logsconfig.NewLogSource("test", &logsconfig.LogsConfig{Path: "app.log", Source: "s", Service: "svc"})
 	msg := message.NewMessageWithSource([]byte("hello"), message.StatusInfo, source, 0)
 	msg.Timestamp = time.Date(2024, 1, 1, 0, 1, 30, 0, time.UTC)
 	msg.ExtraFields = map[string]string{"k": "v"}
 
-	payload, err := processor.JSONEncoder.Encode(msg, msg.Content)
+	payload, err := processor.NewJSONEncoder(config.Config.Load().Logs).Encode(msg, msg.Content)
 	if err != nil {
 		t.Fatal(err)
 	}

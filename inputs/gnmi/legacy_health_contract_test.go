@@ -13,10 +13,10 @@ import (
 
 // This fixture is also runnable against the merged #1510 implementation.
 func TestLegacyHealthConfigurationContract(t *testing.T) {
-	previous, previousHost := config.Config, config.HostInfo
-	config.Config = &config.ConfigType{Global: config.Global{OmitHostname: true, Labels: map[string]string{"cluster": "lab"}}}
+	previous, previousHost := config.Config.Load(), config.HostInfo
+	config.Config.Store(&config.ConfigType{Global: config.Global{OmitHostname: true, Labels: map[string]string{"cluster": "lab"}}})
 	config.HostInfo = &config.HostInfoCache{}
-	t.Cleanup(func() { config.Config = previous; config.HostInfo = previousHost })
+	t.Cleanup(func() { config.Config.Store(previous); config.HostInfo = previousHost })
 	for _, disabled := range []bool{false, true} {
 		t.Run(fmt.Sprintf("disable_gnmi_up=%t", disabled), func(t *testing.T) {
 			var plugin GNMI

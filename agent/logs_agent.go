@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	"flashcat.cloud/categraf/logs/auditor"
@@ -52,7 +53,12 @@ type LogsAgent struct {
 	processingRules []*logsconfig.ProcessingRule
 	endpoints       *logsconfig.Endpoints
 
-	auditor                   auditor.Auditor
+	auditor                   *auditor.RegistryAuditor
+	files                     *file.Scanner
+	reloading                 bool
+	stopDone                  chan struct{}
+	resumePending             bool
+	stopScan                  context.CancelFunc
 	destinationsCtx           *client.DestinationsContext
 	pipelineProvider          pipeline.Provider
 	inputs                    []restart.Restartable
@@ -61,9 +67,7 @@ type LogsAgent struct {
 
 // NewLogsAgent returns a new Logs LogsAgent
 func NewLogsAgent() AgentModule {
-	if coreconfig.Config == nil ||
-		!coreconfig.Config.Logs.Enable ||
-		(len(coreconfig.Config.Logs.Items) == 0 && coreconfig.Config.Logs.EnableCollectContainer == false) {
+	if c := coreconfig.Config.Load(); c == nil || !c.Logs.Enabled() {
 		return nil
 	}
 
@@ -135,10 +139,10 @@ func NewLogsAgent() AgentModule {
 	}
 
 	// setup the inputs
+	files := file.NewScanner(sources, coreconfig.OpenLogsLimit(), coreconfig.MaxTraverseLimit(), coreconfig.MaxDepthLimit(), pipelineProvider, auditorIns,
+		file.DefaultSleepDuration, validatePodContainerID, time.Duration(time.Duration(coreconfig.FileScanPeriod())*time.Second), coreconfig.FileCloseTimeout())
 	inputs := []restart.Restartable{
-		file.NewScanner(sources, coreconfig.OpenLogsLimit(), coreconfig.MaxTraverseLimit(), coreconfig.MaxDepthLimit(), pipelineProvider, auditorIns,
-			file.DefaultSleepDuration, validatePodContainerID, time.Duration(time.Duration(coreconfig.FileScanPeriod())*time.Second), coreconfig.FileCloseTimeout()),
-		listener.NewLauncher(sources, coreconfig.LogFrameSize(), pipelineProvider),
+		files,
 		journald.NewLauncher(sources, pipelineProvider, auditorIns),
 	}
 	if coreconfig.EnableCollectContainer() {
@@ -152,6 +156,7 @@ func NewLogsAgent() AgentModule {
 		processingRules:           processingRules,
 		endpoints:                 endpoints,
 		auditor:                   auditorIns,
+		files:                     files,
 		destinationsCtx:           destinationsCtx,
 		pipelineProvider:          pipelineProvider,
 		inputs:                    inputs,
@@ -161,6 +166,52 @@ func NewLogsAgent() AgentModule {
 
 func (la *LogsAgent) Start() error {
 	la.startInner()
+	if !la.pipelineProvider.Ready() {
+		return errors.New("no active log pipelines")
+	}
+	// Reserve TCP/UDP ports before any source starts reading. Keep the
+	// sockets open until commit, avoiding a check-then-bind race.
+	var pending []*logsconfig.LogSource
+	var bound []restart.Restartable
+	for _, item := range coreconfig.Config.Load().Logs.Items {
+		if item == nil {
+			continue
+		}
+		c := *item
+		c.Tags = append([]string(nil), item.Tags...)
+		c.ProcessingRules = cloneRules(item.ProcessingRules)
+		source := coreconfig.NewLogSourceWithGlobalTags(c.Name, &c)
+		if err := c.Validate(); err != nil {
+			log.Println("W! Invalid logs configuration:", err)
+			source.Status.Error(err)
+			continue
+		}
+		if c.Type != logsconfig.TCPType && c.Type != logsconfig.UDPType {
+			pending = append(pending, source)
+			continue
+		}
+		la.sources.AddSource(source)
+		socket, err := listener.Bind(la.pipelineProvider, source, coreconfig.LogFrameSize())
+		if err != nil {
+			log.Printf("E! cannot bind %s log input on port %d: %v", c.Type, c.Port, err)
+			source.Status.Error(err)
+			if !la.reloading {
+				// At process startup other inputs can still collect logs.
+				continue
+			}
+			for _, opened := range bound {
+				opened.Stop()
+			}
+			return err
+		}
+		bound = append(bound, socket)
+	}
+
+	la.inputs = append(la.inputs, bound...)
+	for _, socket := range bound {
+		socket.Start()
+	}
+
 	if coreconfig.EnableCollectContainer() {
 		// collect container all
 		if util.Debug() {
@@ -173,29 +224,51 @@ func (la *LogsAgent) Start() error {
 				Source:  "docker",
 			})
 		la.sources.AddSource(kubesource)
-		go kubernetes.NewScanner(la.services).Scan()
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		la.stopScan = func() {
+			cancel()
+			<-done
+		}
+		go func() {
+			defer close(done)
+			kubernetes.NewScanner(la.services).Scan(ctx)
+		}()
 	}
 
-	// add source
-	for _, c := range coreconfig.Config.Logs.Items {
-		if c == nil {
-			continue
-		}
-		source := coreconfig.NewLogSourceWithGlobalTags(c.Name, c)
-		if err := c.Validate(); err != nil {
-			log.Println("W! Invalid logs configuration:", err)
-			source.Status.Error(err)
-			continue
-		}
+	for _, source := range pending {
 		la.sources.AddSource(source)
 	}
 	return nil
 }
 
-// startInner starts all the elements of the data pipeline
-// in the right order to prevent data loss
+// Connect producers without starting readers, opening the registry or binding
+// sockets. A failed connection must leave the running pipeline intact.
+func (a *LogsAgent) connect() error {
+	a.destinationsCtx.Start()
+	a.auditor.PrepareChannels()
+	a.pipelineProvider.Start()
+	if !a.pipelineProvider.Ready() {
+		return errors.New("no active log pipelines")
+	}
+	return nil
+}
+
+func (a *LogsAgent) discard() {
+	auditor.UnregisterCollector(a.auditor)
+	a.pipelineProvider.Stop()
+	a.destinationsCtx.Stop()
+}
+
 func (a *LogsAgent) startInner() {
-	starter := restart.NewStarter(a.destinationsCtx, a.auditor, a.pipelineProvider, a.diagnosticMessageReceiver)
+	if !a.pipelineProvider.Ready() {
+		a.destinationsCtx.Start()
+	}
+	a.auditor.Start()
+	if !a.pipelineProvider.Ready() {
+		a.pipelineProvider.Start()
+	}
+	starter := restart.NewStarter(a.diagnosticMessageReceiver)
 	for _, input := range a.inputs {
 		starter.Add(input)
 	}
@@ -207,9 +280,51 @@ func (a *LogsAgent) Flush(ctx context.Context) {
 	a.pipelineProvider.Flush(ctx)
 }
 
-// Stop stops all the elements of the data pipeline
-// in the right order to prevent data loss
+func (a *LogsAgent) stopping() bool { return a.stopDone != nil }
+
+// A timed-out stop can finish after rollback. Resume only the committed
+// log configuration, never apply new edits on disk without a trigger.
+// Both the registration and the recovery run under agent.mu.
+func (a *LogsAgent) resumeAfterStop(agent *Agent) {
+	if a.resumePending || !agent.running {
+		return
+	}
+	a.resumePending = true
+	go func(done <-chan struct{}) {
+		select {
+		case <-agent.shutdown:
+			return
+		case <-done:
+		}
+		agent.mu.Lock()
+		defer agent.mu.Unlock()
+		if !agent.running || agent.agents[logsModule] != a || a.stopDone != done {
+			return
+		}
+		current := coreconfig.Config.Load()
+		defer func() { agent.stoppedLogs = nil }()
+		if err := agent.reconcileModule(logsModule, modules[logsModule], current, preparedMetrics{}); err != nil {
+			log.Printf("E! log pipeline recovery failed after stop")
+			return
+		}
+		agent.applied[logsModule] = current
+		log.Print("I! log pipeline recovered after stop")
+	}(a.stopDone)
+}
+
+// Stop stops all the elements of the data pipeline in order.
 func (a *LogsAgent) Stop() error {
+	if a.stopping() {
+		select {
+		case <-a.stopDone:
+			return nil
+		default:
+			return errors.New("log pipeline still stopping")
+		}
+	}
+	if a.stopScan != nil {
+		a.stopScan()
+	}
 	auditor.UnregisterCollector(a.auditor)
 	inputs := restart.NewParallelStopper()
 	for _, input := range a.inputs {
@@ -229,6 +344,7 @@ func (a *LogsAgent) Stop() error {
 	// flushed before stopping.
 	// TODO: Add this feature in the stopper.
 	c := make(chan struct{})
+	a.stopDone = c
 	go func() {
 		stopper.Stop()
 		close(c)
@@ -249,7 +365,7 @@ func (a *LogsAgent) Stop() error {
 		select {
 		case <-c:
 		case <-timeout.C:
-			log.Println("W! Force close of the Logs LogsAgent, dumping the Go routines.")
+			return errors.New("timed out waiting for log pipeline to stop")
 		}
 	}
 	return nil
@@ -257,7 +373,11 @@ func (a *LogsAgent) Stop() error {
 
 // GlobalProcessingRules returns the global processing rules to apply to all logs.
 func GlobalProcessingRules() ([]*logsconfig.ProcessingRule, error) {
-	rules := coreconfig.Config.Logs.GlobalProcessingRules
+	return compileRules(coreconfig.Config.Load().Logs.GlobalProcessingRules)
+}
+
+func compileRules(src []*logsconfig.ProcessingRule) ([]*logsconfig.ProcessingRule, error) {
+	rules := cloneRules(src)
 	err := logsconfig.ValidateProcessingRules(rules)
 	if err != nil {
 		return nil, err
@@ -267,4 +387,63 @@ func GlobalProcessingRules() ([]*logsconfig.ProcessingRule, error) {
 		return nil, err
 	}
 	return rules, nil
+}
+
+// Compilation annotates each rule with a regex. Keep that state private to the agent.
+func cloneRules(src []*logsconfig.ProcessingRule) []*logsconfig.ProcessingRule {
+	rules := make([]*logsconfig.ProcessingRule, len(src))
+	for i, r := range src {
+		if r != nil {
+			v := *r
+			rules[i] = &v
+		}
+	}
+	return rules
+}
+
+func (la *LogsAgent) prepareReload(previous *LogsAgent) {
+	la.reloading = true
+	if previous == nil {
+		return
+	}
+	entries := previous.auditor.GetAllEntries()
+	la.auditor.Resume(entries)
+	la.files.Resume(previous.files, entries)
+}
+
+func validateLogs(c *coreconfig.ConfigType) error {
+	l := c.Logs
+	if l.ScanPeriod <= 0 || time.Duration(l.ScanPeriod)*time.Second <= 0 ||
+		l.Pipeline <= 0 || l.ChanSize <= 0 || l.FrameSize <= 0 || l.BatchMaxContentSize <= 0 || l.OpenFilesLimit <= 0 ||
+		l.SendType == "http" && (l.BatchWait <= 0 || time.Duration(l.BatchWait)*time.Second <= 0) {
+		return errors.New("invalid logs limits")
+	}
+	if l.SendTo != "" || l.SendType == "kafka" || l.SendType == "http" {
+		address := l.SendTo
+		if l.SendType == "kafka" {
+			address, _, _ = strings.Cut(address, ",")
+			if l.SendWithTLS {
+				if _, err := l.TLSConfig(); err != nil {
+					return err
+				}
+			}
+		}
+		if host, port, err := parseAddress(address); err != nil || host == "" || port <= 0 || port > 65535 {
+			return errors.New("invalid logs.send_to")
+		}
+	}
+	if _, err := compileRules(l.GlobalProcessingRules); err != nil {
+		return err
+	}
+	for _, item := range l.Items {
+		if item == nil {
+			continue
+		}
+		source := *item
+		source.ProcessingRules = cloneRules(item.ProcessingRules)
+		if err := source.Validate(); err != nil {
+			return err
+		}
+	}
+	return os.MkdirAll(l.RunPath, 0755)
 }

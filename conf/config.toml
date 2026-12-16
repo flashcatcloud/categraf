@@ -2,6 +2,13 @@
 # whether print configs
 print_configs = false
 
+# Watch the main configuration and input.* directories. Input-only edits
+# reload just the affected plugins. Prefer manual reloads on NFS or SMB.
+# Restrict write access first. Anyone able to edit these files can redirect
+# data or run commands as the agent through ibex or exec without SIGHUP.
+# The switch itself changes on restart, SIGHUP or Windows paramchange only.
+watch_configs = false
+
 # add label(agent_hostname) to series
 # "" -> auto detect hostname
 # "xx" -> use specified string xx

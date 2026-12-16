@@ -150,7 +150,7 @@ func hasHeader(headers map[string]string, name string) bool {
 }
 
 func expandTarget(target string) string {
-	if config.Config != nil {
+	if config.Config.Load() != nil {
 		return config.Expand(target)
 	}
 	return os.ExpandEnv(target)

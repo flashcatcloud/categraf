@@ -12,10 +12,11 @@ import (
 // and restores the globals afterwards.
 func initForTest(t *testing.T, dataDir string, opts ...config.WriterOption) error {
 	t.Helper()
-	prevW, prevP, prevC, prevNew := writers, persist, config.Config, newWriterFunc
+	prevW, prevP, prevC, prevNew := writers, persist, config.Config.Load(), newWriterFunc
 	t.Cleanup(func() {
 		Close() // stops LoopRead before the config is restored
-		writers, persist, config.Config, newWriterFunc = prevW, prevP, prevC, prevNew
+		writers, persist, newWriterFunc = prevW, prevP, prevNew
+		config.Config.Store(prevC)
 	})
 	newWriterFunc = func(o config.WriterOption) (Writer, error) {
 		w, err := newWriter(o)
@@ -28,13 +29,13 @@ func initForTest(t *testing.T, dataDir string, opts ...config.WriterOption) erro
 		opts[i].DialTimeout, opts[i].Timeout = 500, 500
 	}
 	persist = nil
-	config.Config = &config.ConfigType{
+	config.Config.Store(&config.ConfigType{
 		Writers: opts,
 		WriterOpt: config.WriterOpt{Batch: 1000, ChanSize: 10000, Persist: config.WriterPersist{
 			Enable: true, DataDir: dataDir, MaxDiskUsageBytes: 64 << 20,
 			FlushInterval: config.Duration(20 * time.Millisecond),
 		}},
-	}
+	})
 	return InitWriters()
 }
 

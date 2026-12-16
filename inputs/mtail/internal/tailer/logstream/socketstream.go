@@ -65,9 +65,14 @@ func (ss *socketStream) stream(ctx context.Context, wg *sync.WaitGroup, waker wa
 	go func() {
 		defer wg.Done()
 		// If oneshot, wait only for the one conn handler to start, otherwise
-		// wait for context Done or stopChan.
-		<-started
-		if !ss.oneShot {
+		// wait for context Done or stopChan. A cancelled stream closes its
+		// listener even if no connection ever arrived.
+		if ss.oneShot {
+			select {
+			case <-started:
+			case <-ctx.Done():
+			}
+		} else {
 			<-ctx.Done()
 		}
 		// glog.V(2).Infof("stream(%s): closing listener", ss.sourcename)

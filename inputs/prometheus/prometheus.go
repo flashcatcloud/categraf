@@ -278,6 +278,8 @@ func (ins *Instance) setHeaders(req *http.Request) {
 }
 
 func (ins *Instance) Drop() {
-	ins.cancel()
-	ins.wg.Wait()
+	if ins.cancel != nil {
+		ins.cancel()
+		ins.wg.Wait()
+	}
 }

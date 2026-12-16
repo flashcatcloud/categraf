@@ -16,9 +16,12 @@ import (
 )
 
 func TestStructuredEventUsesOneTCPFrame(t *testing.T) {
-	oldConfig, oldHost := config.Config, config.HostInfo
-	t.Cleanup(func() { config.Config, config.HostInfo = oldConfig, oldHost })
-	config.Config = &config.ConfigType{}
+	oldConfig, oldHost := config.Config.Load(), config.HostInfo
+	t.Cleanup(func() {
+		config.Config.Store(oldConfig)
+		config.HostInfo = oldHost
+	})
+	config.Config.Store(&config.ConfigType{})
 	config.HostInfo = &config.HostInfoCache{}
 	config.HostInfo.SetHostname("test-agent")
 

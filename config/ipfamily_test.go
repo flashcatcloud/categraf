@@ -140,8 +140,8 @@ func TestLoadIPFamilyFromTOML(t *testing.T) {
 }
 
 func TestOutboundIPFollowsWriterFamily(t *testing.T) {
-	original := Config
-	t.Cleanup(func() { Config = original })
+	original := Config.Load()
+	t.Cleanup(func() { Config.Store(original) })
 	t.Setenv("PREFER_IPV4_STACK", "")
 	for _, tc := range []struct {
 		name    string
@@ -157,7 +157,7 @@ func TestOutboundIPFollowsWriterFamily(t *testing.T) {
 				t.Fatal(err)
 			}
 			counts := nettest.ObserveDNS(t, "probe.invalid.", net.IPv4(127, 0, 0, 1), net.IPv6loopback)
-			Config = &ConfigType{Writers: []WriterOption{{Url: "http://probe.invalid.:18080/write"}}}
+			Config.Store(&ConfigType{Writers: []WriterOption{{Url: "http://probe.invalid.:18080/write"}}})
 			for i := 0; i < 3; i++ {
 				ip, err := GetOutboundIP()
 				if err != nil || !ip.Equal(net.IPv4(127, 0, 0, 1)) {
@@ -180,7 +180,7 @@ func TestOutboundIPFollowsWriterFamily(t *testing.T) {
 			l.Close()
 		}
 		counts := nettest.ObserveDNS(t, "probe.invalid.", net.IPv4(127, 0, 0, 1), net.IPv6loopback)
-		Config = &ConfigType{Writers: []WriterOption{{Url: "http://probe.invalid.:18080/write"}}}
+		Config.Store(&ConfigType{Writers: []WriterOption{{Url: "http://probe.invalid.:18080/write"}}})
 		ip, err := GetOutboundIP()
 		if err != nil || !ip.Equal(net.IPv6loopback) {
 			t.Fatalf("GetOutboundIP = %v, %v", ip, err)
@@ -197,7 +197,7 @@ func TestOutboundIPFollowsWriterFamily(t *testing.T) {
 		// Only an AAAA record exists, so the IPv4 probe fails and falls back
 		// to local interfaces without a dual-stack retry.
 		counts := nettest.ObserveDNS(t, "probe.invalid.", nil, net.IPv6loopback)
-		Config = &ConfigType{Writers: []WriterOption{{Url: "http://probe.invalid.:18080/write"}}}
+		Config.Store(&ConfigType{Writers: []WriterOption{{Url: "http://probe.invalid.:18080/write"}}})
 		ip, err := GetOutboundIP()
 		if err == nil && ip.To4() == nil {
 			t.Fatalf("fallback returned non-IPv4 address %v", ip)

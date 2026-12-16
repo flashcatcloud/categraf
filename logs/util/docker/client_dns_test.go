@@ -12,6 +12,7 @@ import (
 
 	"flashcat.cloud/categraf/internal/dockertest"
 	"flashcat.cloud/categraf/internal/nettest"
+	"flashcat.cloud/categraf/pkg/netx"
 	"github.com/moby/moby/client"
 )
 
@@ -62,5 +63,43 @@ func TestClientFromEnvKeepsUnixSocket(t *testing.T) {
 	defer cancel()
 	if _, err := cli.Info(ctx, client.InfoOptions{}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestFamilyChangeClosesIdleDockerConnection(t *testing.T) {
+	prev, family := globalDockerUtil, globalFamily
+	t.Cleanup(func() {
+		if globalDockerUtil != nil && globalDockerUtil.cli != nil {
+			_ = globalDockerUtil.cli.Close()
+		}
+		globalDockerUtil, globalFamily = prev, family
+	})
+	peers := make(chan string, 2)
+	d := testDockerUtil(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		peers <- r.RemoteAddr
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"Name":"test"}`))
+	}))
+	if _, err := d.GetHostname(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	globalDockerUtil = d
+	globalFamily = netx.NewFamilyPolicy(netx.FamilyIPv6, netx.SourceGlobal)
+	for _, key := range []string{"DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY", "DOCKER_API_VERSION"} {
+		t.Setenv(key, "")
+	}
+	server := dockertest.NewServer(t, "1.51", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ID":"replacement"}`))
+	}))
+	t.Setenv(client.EnvOverrideHost, strings.Replace(server.URL, "http://", "tcp://", 1))
+	if next, err := GetDockerUtil(); err != nil || next == d {
+		t.Fatalf("replacement: %v", err)
+	}
+	if _, err := d.GetHostname(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if <-peers == <-peers {
+		t.Fatal("previous client kept its idle connection")
 	}
 }

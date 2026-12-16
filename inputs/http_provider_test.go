@@ -1,10 +1,41 @@
 package inputs
 
 import (
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/pkg/cfg"
 )
+
+func TestHTTPProviderRejectsErrorStatusBeforeDecode(t *testing.T) {
+	host := config.HostInfo
+	config.HostInfo = &config.HostInfoCache{}
+	t.Cleanup(func() { config.HostInfo = host })
+	for _, status := range []int{300, 401, 503} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+				_, _ = io.WriteString(w, `{"version":"untrusted","configs":{"mem":{"v2":{"config":"private"}}}}`)
+			}))
+			defer remote.Close()
+			p := &HTTPProvider{
+				RemoteUrl: remote.URL + "?token=private", client: remote.Client(),
+				version: "v1", cache: newInnerCache(),
+			}
+			changed, err := p.LoadConfig(&config.ConfigType{})
+			if err == nil || err.Error() != fmt.Sprintf("http provider: unexpected HTTP status %d", status) {
+				t.Fatalf("expected status-only error, got %v", err)
+			}
+			if changed || p.version != "v1" || p.cache.len() != 0 {
+				t.Fatal("error response changed provider cache")
+			}
+		})
+	}
+}
 
 func testConfigWithSum(sum string) cfg.ConfigWithFormat {
 	c := cfg.ConfigWithFormat{

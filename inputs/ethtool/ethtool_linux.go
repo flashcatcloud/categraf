@@ -122,6 +122,16 @@ func (ins *Instance) Init() error {
 	return ins.command.Init()
 }
 
+// Drop releases the namespace goroutines of every instance that Init
+// started. The agent calls it once, when the input is stopped or replaced.
+func (pt *Ethtool) Drop() {
+	for _, ins := range pt.Instances {
+		if ins.Initialized() && ins.command != nil {
+			ins.command.Close()
+		}
+	}
+}
+
 func (ins *Instance) Gather(slist *types.SampleList) {
 	// Get the list of interfaces
 	interfaces, err := ins.command.Interfaces(ins.includeNamespaces)

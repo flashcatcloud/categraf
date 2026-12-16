@@ -198,9 +198,12 @@ func containsTag(tags []string, want string) bool {
 // of sending lines without the masking rules, and resume from the recorded
 // offset once a valid source returns. Checks the final encoded message.
 func TestPodSourcePausedWhileRefusedKeepsMasking(t *testing.T) {
-	oldConfig, oldHost := coreconfig.Config, coreconfig.HostInfo
-	t.Cleanup(func() { coreconfig.Config, coreconfig.HostInfo = oldConfig, oldHost })
-	coreconfig.Config = &coreconfig.ConfigType{}
+	oldConfig, oldHost := coreconfig.Config.Load(), coreconfig.HostInfo
+	t.Cleanup(func() {
+		coreconfig.Config.Store(oldConfig)
+		coreconfig.HostInfo = oldHost
+	})
+	coreconfig.Config.Store(&coreconfig.ConfigType{})
 	coreconfig.HostInfo = &coreconfig.HostInfoCache{}
 	coreconfig.HostInfo.SetHostname("test-agent")
 
@@ -220,7 +223,7 @@ func TestPodSourcePausedWhileRefusedKeepsMasking(t *testing.T) {
 
 	tailed := make(chan *message.Message, 8)
 	encoded := make(chan *message.Message, 8)
-	proc := processor.New(tailed, encoded, nil, processor.JSONEncoder, &diagnostic.NoopMessageReceiver{})
+	proc := processor.New(tailed, encoded, nil, processor.NewJSONEncoder(coreconfig.Logs{}), &diagnostic.NoopMessageReceiver{})
 	proc.Start()
 	defer proc.Stop()
 

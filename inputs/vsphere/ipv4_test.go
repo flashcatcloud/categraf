@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/internal/nettest"
 )
 
@@ -74,7 +75,7 @@ func TestVSphereFirstSOAPRequestIPv4TLS(t *testing.T) {
 }
 
 func TestVSphereOwnedTransportCleanup(t *testing.T) {
-	for _, mode := range []string{"SDK", "Logout", "LogoutFailure", "FactoryClose", "FactoryCloseFailure", "PluginDrop", "PluginDropFailure"} {
+	for _, mode := range []string{"SDK", "Logout", "LogoutFailure", "FactoryClose", "FactoryCloseFailure", "PluginDrop", "PluginDropFailure", "InputDrop"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("PREFER_IPV4_STACK", "true")
 			closed := make(chan struct{}, 8)
@@ -136,6 +137,14 @@ func TestVSphereOwnedTransportCleanup(t *testing.T) {
 				instance := &Instance{cancel: cancel, endpoints: &Endpoint{URL: endpoint, clientFactory: &ClientFactory{client: &Client{Client: gc, Timeout: time.Second}}}}
 				instance.Drop()
 				instance.Drop()
+			case "InputDrop":
+				// The agent only knows the input: it must reach the instance.
+				_, cancel := context.WithCancel(context.Background())
+				instance := &Instance{cancel: cancel, endpoints: &Endpoint{URL: endpoint, clientFactory: &ClientFactory{client: &Client{Client: gc, Timeout: time.Second}}}}
+				instance.SetInitialized()
+				input := &VSphere{Instances: []*Instance{instance, {}}}
+				inputs.MayDrop(input)
+				inputs.MayDrop(input)
 			}
 			for i := 0; i < 2; i++ {
 				select {

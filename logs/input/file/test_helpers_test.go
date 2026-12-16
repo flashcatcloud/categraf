@@ -18,8 +18,8 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	if coreconfig.Config == nil {
-		coreconfig.Config = &coreconfig.ConfigType{}
+	if coreconfig.Config.Load() == nil {
+		coreconfig.Config.Store(&coreconfig.ConfigType{})
 	}
 	os.Exit(m.Run())
 }
@@ -36,8 +36,9 @@ func newTestPipelineProvider(chans ...chan *message.Message) *testPipelineProvid
 	return &testPipelineProvider{chans: chans}
 }
 
-func (p *testPipelineProvider) Start() {}
-func (p *testPipelineProvider) Stop()  {}
+func (p *testPipelineProvider) Ready() bool { return true }
+func (p *testPipelineProvider) Start()      {}
+func (p *testPipelineProvider) Stop()       {}
 func (p *testPipelineProvider) Flush(ctx context.Context) {
 }
 

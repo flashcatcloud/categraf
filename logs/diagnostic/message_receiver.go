@@ -138,7 +138,7 @@ func shouldHandleMessage(m *message.Message, filters *Filters) bool {
 }
 
 func formatMessage(m *message.Message, redactedMsg []byte) string {
-	hostname := coreconfig.Config.GetHostname()
+	hostname := coreconfig.Config.Load().GetHostname()
 
 	ts := time.Now().UTC()
 	if !m.Timestamp.IsZero() {

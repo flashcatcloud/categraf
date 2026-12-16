@@ -13,10 +13,10 @@ import (
 )
 
 func TestLogsValidateAndFileCloseTimeout(t *testing.T) {
-	original := Config
-	t.Cleanup(func() { Config = original })
+	original := Config.Load()
+	t.Cleanup(func() { Config.Store(original) })
 
-	Config = nil
+	Config.Store(nil)
 	if got := FileCloseTimeout(); got != 60*time.Second {
 		t.Fatalf("FileCloseTimeout() with nil Config = %v, want 60s", got)
 	}
@@ -25,16 +25,16 @@ func TestLogsValidateAndFileCloseTimeout(t *testing.T) {
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Validate() for 0 timeout failed: %v", err)
 	}
-	Config = &ConfigType{Logs: *cfg}
+	Config.Store(&ConfigType{Logs: *cfg})
 	if got := FileCloseTimeout(); got != 60*time.Second {
 		t.Fatalf("FileCloseTimeout() for 0 = %v, want 60s", got)
 	}
-	if Config.Logs.FileCloseTimeout != 0 {
-		t.Fatalf("FileCloseTimeout() mutated Config.Logs.FileCloseTimeout to %d", Config.Logs.FileCloseTimeout)
+	if Config.Load().Logs.FileCloseTimeout != 0 {
+		t.Fatalf("FileCloseTimeout() mutated Config.Load().Logs.FileCloseTimeout to %d", Config.Load().Logs.FileCloseTimeout)
 	}
 
-	Config.Logs.FileCloseTimeout = 15
-	if err := Config.Logs.Validate(); err != nil {
+	Config.Load().Logs.FileCloseTimeout = 15
+	if err := Config.Load().Logs.Validate(); err != nil {
 		t.Fatalf("Validate() for 15 failed: %v", err)
 	}
 	if got := FileCloseTimeout(); got != 15*time.Second {
@@ -63,8 +63,8 @@ func TestLogsValidateAndFileCloseTimeout(t *testing.T) {
 }
 
 func TestInitConfigLogsFileCloseTimeoutValidation(t *testing.T) {
-	original := Config
-	t.Cleanup(func() { Config = original })
+	original := Config.Load()
+	t.Cleanup(func() { Config.Store(original) })
 
 	writeConfigs := func(t *testing.T, logsToml string) string {
 		t.Helper()
@@ -98,8 +98,8 @@ func TestInitConfigLogsFileCloseTimeoutValidation(t *testing.T) {
 }
 
 func TestInitConfigLogFormatMapping(t *testing.T) {
-	original := Config
-	t.Cleanup(func() { Config = original })
+	original := Config.Load()
+	t.Cleanup(func() { Config.Store(original) })
 
 	writeConfigs := func(t *testing.T, logsToml string) string {
 		t.Helper()
@@ -124,13 +124,13 @@ log_format = "spring-boot"
 	if err := InitConfig(dir, 0, false, false, 0, ""); err != nil {
 		t.Fatalf("InitConfig() unexpected error: %v", err)
 	}
-	if len(Config.Logs.Items) != 1 {
-		t.Fatalf("items = %d, want 1", len(Config.Logs.Items))
+	if len(Config.Load().Logs.Items) != 1 {
+		t.Fatalf("items = %d, want 1", len(Config.Load().Logs.Items))
 	}
-	if got, want := Config.Logs.Items[0].LogFormat, "spring-boot"; got != want {
+	if got, want := Config.Load().Logs.Items[0].LogFormat, "spring-boot"; got != want {
 		t.Fatalf("LogFormat = %q, want %q", got, want)
 	}
-	if got, want := Config.Logs.Tags, []string{"namespace:spring-boot", "profile:pre"}; len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+	if got, want := Config.Load().Logs.Tags, []string{"namespace:spring-boot", "profile:pre"}; len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("logs.tags = %v, want %v", got, want)
 	}
 
@@ -144,16 +144,17 @@ log_format = "json"
 	if err := InitConfig(invalidDir, 0, false, false, 0, ""); err != nil {
 		t.Fatalf("InitConfig() should leave per-item validation to the logs agent: %v", err)
 	}
-	if err := Config.Logs.Items[0].Validate(); err == nil {
+	if err := Config.Load().Logs.Items[0].Validate(); err == nil {
 		t.Fatal("item Validate() expected an error for an unsupported log_format")
 	}
 }
 
 func TestNewLogSourceSetsGlobalTags(t *testing.T) {
-	old := Config
-	t.Cleanup(func() { Config = old })
-	Config = &ConfigType{}
-	Config.Logs.Tags = []string{"env:pre"}
+	old := Config.Load()
+	t.Cleanup(func() { Config.Store(old) })
+	c := &ConfigType{}
+	c.Logs.Tags = []string{"env:pre"}
+	Config.Store(c)
 
 	src := NewLogSourceWithGlobalTags("test", &logsconfig.LogsConfig{Type: logsconfig.FileType, Path: "/tmp/a.log"})
 	tags := src.GlobalTags()
@@ -163,9 +164,9 @@ func TestNewLogSourceSetsGlobalTags(t *testing.T) {
 }
 
 func TestNewLogSourceNilConfig(t *testing.T) {
-	old := Config
-	t.Cleanup(func() { Config = old })
-	Config = nil
+	old := Config.Load()
+	t.Cleanup(func() { Config.Store(old) })
+	Config.Store(nil)
 
 	src := NewLogSourceWithGlobalTags("test", &logsconfig.LogsConfig{Type: logsconfig.FileType, Path: "/tmp/a.log"})
 	if tags := src.GlobalTags(); len(tags) != 0 {

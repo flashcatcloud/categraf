@@ -23,6 +23,7 @@ const (
 )
 
 func pushgateway(c *gin.Context) {
+	snapshot := config.Config.Load()
 	var (
 		err    error
 		bs     []byte
@@ -68,10 +69,10 @@ func pushgateway(c *gin.Context) {
 		return
 	}
 
-	ignoreHostname := config.Config.HTTP.IgnoreHostname || QueryBoolWithValues("ignore_hostname")(c)
-	ignoreGlobalLabels := config.Config.HTTP.IgnoreGlobalLabels || QueryBoolWithValues("ignore_global_labels")(c)
+	ignoreHostname := settings(c).IgnoreHostname || QueryBoolWithValues("ignore_hostname")(c)
+	ignoreGlobalLabels := settings(c).IgnoreGlobalLabels || QueryBoolWithValues("ignore_global_labels")(c)
 	// 获取 AgentHostTag 的值
-	agentHostTag := config.Config.HTTP.AgentHostTag
+	agentHostTag := settings(c).AgentHostTag
 	if agentHostTag == "" {
 		agentHostTag = c.GetString("agent_host_tag")
 	}
@@ -86,7 +87,7 @@ func pushgateway(c *gin.Context) {
 
 		// add global labels
 		if !ignoreGlobalLabels {
-			for k, v := range config.GlobalLabels() {
+			for k, v := range snapshot.GlobalLabels() {
 				if _, has := samples[i].Labels[k]; has {
 					continue
 				}
@@ -104,17 +105,17 @@ func pushgateway(c *gin.Context) {
 		if !ignoreHostname {
 			if agentHostTag == "" {
 				if _, has := samples[i].Labels[agentHostnameLabelKey]; !has {
-					samples[i].Labels[agentHostnameLabelKey] = config.Config.GetHostname()
+					samples[i].Labels[agentHostnameLabelKey] = snapshot.GetHostname()
 				}
 			} else {
-				// 从当前现有的 Labels 中找到 key 等于 config.Config.HTTP.AgentHostTag 的值
+				// 从当前现有的 Labels 中找到 key 等于 agent_host_tag 的值
 				if value, exists := samples[i].Labels[agentHostTag]; exists {
 					samples[i].Labels[agentHostnameLabelKey] = value
 				}
 			}
 		}
 	}
-	writer.WriteSamples(samples)
+	writer.WriteSamplesWithConfig(samples, snapshot)
 	c.String(http.StatusOK, "forwarding...")
 }
 

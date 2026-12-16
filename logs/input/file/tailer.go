@@ -49,6 +49,7 @@ const (
 
 // Tailer tails one file and sends messages to an output channel
 type Tailer struct {
+	startOffset   int64 // actual seek result before the first read
 	readOffset    int64
 	decodedOffset int64
 	bytesRead     int64
@@ -301,6 +302,7 @@ func (t *Tailer) Start(offset int64, whence int) error {
 		})
 		return err
 	}
+	t.startOffset = t.GetReadOffset()
 	if source := t.source.Load(); source != nil {
 		source.Status.Success()
 		source.AddInput(t.file.Path)

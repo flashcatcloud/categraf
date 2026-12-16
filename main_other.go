@@ -9,11 +9,12 @@ import (
 
 	"flashcat.cloud/categraf/agent"
 	"flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/pkg/logoutput"
 	"flashcat.cloud/categraf/pkg/pprof"
 )
 
 func runAgent(ag *agent.Agent) {
-	initLog(config.Config.Log.FileName)
+	logoutput.Init(config.Config.Load().Log)
 	ag.Start()
 	go profile()
 	handleSignal(ag)

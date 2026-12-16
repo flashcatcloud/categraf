@@ -136,8 +136,8 @@ func healthIdentityTag(primary, fallback string, labels map[string]string, reser
 	for _, key := range reserved {
 		used[tagLabelReplacer.Replace(key)] = true
 	}
-	if config.Config != nil {
-		for key := range config.Config.Global.Labels {
+	if config.Config.Load() != nil {
+		for key := range config.Config.Load().Global.Labels {
 			// Exact global defaults cannot replace an emitted label, but aliases
 			// would introduce duplicate names after output normalization.
 			if key != primary {

@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/vishvananda/netns"
 )
@@ -16,9 +17,13 @@ type Command interface {
 	Interfaces(includeNamespaces bool) ([]NamespacedInterface, error)
 	Stats(intf NamespacedInterface) (map[string]uint64, error)
 	Get(intf NamespacedInterface) (map[string]uint64, error)
+	Close()
 }
 
 type CommandEthtool struct {
+	// mu guards namespaceGoroutines, which a gather extends, against Close.
+	mu                  sync.Mutex
+	closed              bool
 	namespaceGoroutines map[string]*NamespaceGoroutine
 }
 
@@ -40,10 +45,23 @@ func (c *CommandEthtool) Init() error {
 		log.Println("E! Failed to start goroutine for the initial namespace: ", err)
 		return err
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.namespaceGoroutines = map[string]*NamespaceGoroutine{
 		"": namespaceGoroutine,
 	}
 	return nil
+}
+
+// Close stops every namespace goroutine and releases its locked thread and
+// ethtool socket. A gather still running gets errors instead of results.
+func (c *CommandEthtool) Close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closed = true
+	for _, n := range c.namespaceGoroutines {
+		n.Stop()
+	}
 }
 
 func (c *CommandEthtool) DriverName(intf NamespacedInterface) (driver string, err error) {
@@ -75,6 +93,12 @@ func (c *CommandEthtool) Interfaces(includeNamespaces bool) ([]NamespacedInterfa
 	// with the handle for the initial namespace because we've already created
 	// its goroutine in Init().
 	handles := map[string]netns.NsHandle{}
+	// Close the handles that no new namespace goroutine took over.
+	defer func() {
+		for _, h := range handles {
+			_ = h.Close()
+		}
+	}()
 
 	if includeNamespaces {
 		namespaces, err := os.ReadDir(namespaceDirectory)
@@ -108,6 +132,11 @@ func (c *CommandEthtool) Interfaces(includeNamespaces bool) ([]NamespacedInterfa
 		namespaceNames = append(namespaceNames, "")
 	}
 
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil, errNamespaceStopped
+	}
 	allInterfaces := make([]NamespacedInterface, 0)
 	for _, namespace := range namespaceNames {
 		if _, ok := c.namespaceGoroutines[namespace]; !ok {
@@ -120,6 +149,7 @@ func (c *CommandEthtool) Interfaces(includeNamespaces bool) ([]NamespacedInterfa
 				delete(c.namespaceGoroutines, namespace)
 				continue
 			}
+			delete(handles, namespace)
 		}
 
 		interfaces, err := c.namespaceGoroutines[namespace].Interfaces()

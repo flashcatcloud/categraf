@@ -137,6 +137,7 @@ func (m *FalconMetric) ToProm() (*prompb.TimeSeries, string, error) {
 }
 
 func openFalcon(c *gin.Context) {
+	snapshot := config.Config.Load()
 	var (
 		err   error
 		bytes []byte
@@ -168,8 +169,8 @@ func openFalcon(c *gin.Context) {
 		ts   = time.Now().Unix()
 	)
 
-	ignoreHostname := config.Config.HTTP.IgnoreHostname || QueryBoolWithValues("ignore_hostname")(c)
-	ignoreGlobalLabels := config.Config.HTTP.IgnoreGlobalLabels || QueryBoolWithValues("ignore_global_labels")(c)
+	ignoreHostname := settings(c).IgnoreHostname || QueryBoolWithValues("ignore_hostname")(c)
+	ignoreGlobalLabels := settings(c).IgnoreGlobalLabels || QueryBoolWithValues("ignore_global_labels")(c)
 	count := len(arr)
 	series := make([]prompb.TimeSeries, 0, count)
 	for i := 0; i < count; i++ {
@@ -190,7 +191,7 @@ func openFalcon(c *gin.Context) {
 		}
 		// add global labels
 		if !ignoreGlobalLabels {
-			for k, v := range config.GlobalLabels() {
+			for k, v := range snapshot.GlobalLabels() {
 				if _, has := tags[k]; has {
 					continue
 				}
@@ -199,7 +200,7 @@ func openFalcon(c *gin.Context) {
 		}
 		// add label: agent_hostname
 		if _, has := tags[agentHostnameLabelKey]; !has && !ignoreHostname {
-			pt.Labels = append(pt.Labels, prompb.Label{Name: agentHostnameLabelKey, Value: config.Config.GetHostname()})
+			pt.Labels = append(pt.Labels, prompb.Label{Name: agentHostnameLabelKey, Value: snapshot.GetHostname()})
 		}
 
 		series = append(series, *pt)

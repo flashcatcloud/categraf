@@ -76,97 +76,98 @@ func newDestination(endpoint logsconfig.Endpoint, contentType string, destinatio
 	)
 	typ := SyncProducer
 
-	if coreconfig.Config.Logs.Config == nil {
-		coreconfig.Config.Logs.Config = sarama.NewConfig()
+	logs := coreconfig.Config.Load().Logs
+	if logs.Config != nil {
+		private := *logs.Config
+		logs.Config = &private
+	}
+	if logs.Config == nil {
+		logs.Config = sarama.NewConfig()
 		// default
-		coreconfig.Config.Logs.Producer.Partitioner = sarama.NewRandomPartitioner
-		if coreconfig.Config.Logs.PartitionStrategy == "round_robin" {
-			coreconfig.Config.Logs.Producer.Partitioner = sarama.NewRoundRobinPartitioner
+		logs.Producer.Partitioner = sarama.NewRandomPartitioner
+		if logs.PartitionStrategy == "round_robin" {
+			logs.Producer.Partitioner = sarama.NewRoundRobinPartitioner
 		}
-		if coreconfig.Config.Logs.PartitionStrategy == "random" {
-			coreconfig.Config.Logs.Producer.Partitioner = sarama.NewRandomPartitioner
+		if logs.PartitionStrategy == "random" {
+			logs.Producer.Partitioner = sarama.NewRandomPartitioner
 		}
-		if coreconfig.Config.Logs.PartitionStrategy == "hash" {
-			coreconfig.Config.Logs.Producer.Partitioner = sarama.NewHashPartitioner
+		if logs.PartitionStrategy == "hash" {
+			logs.Producer.Partitioner = sarama.NewHashPartitioner
 		}
-		coreconfig.Config.Logs.Producer.Return.Successes = true
-		coreconfig.Config.Logs.Producer.Return.Errors = true
+		logs.Producer.Return.Successes = true
+		logs.Producer.Return.Errors = true
 		if coreconfig.BatchConcurrence() > 0 {
 			size := 256
 			if coreconfig.BatchMaxSize() > 256 {
 				size = coreconfig.BatchMaxSize()
 			}
-			coreconfig.Config.Logs.ChannelBufferSize = size
-			coreconfig.Config.Logs.Net.MaxOpenRequests = coreconfig.BatchConcurrence()
-			coreconfig.Config.Logs.Producer.RequiredAcks = sarama.WaitForAll
+			logs.ChannelBufferSize = size
+			logs.Net.MaxOpenRequests = coreconfig.BatchConcurrence()
+			logs.Producer.RequiredAcks = sarama.WaitForAll
 		}
 	}
-	if coreconfig.Config.Logs.UseCompression {
-		switch coreconfig.Config.Logs.CompressionCodec {
+	if logs.UseCompression {
+		switch logs.CompressionCodec {
 		case "gzip":
-			coreconfig.Config.Logs.Config.Producer.Compression = sarama.CompressionGZIP
+			logs.Producer.Compression = sarama.CompressionGZIP
 		case "snappy":
-			coreconfig.Config.Logs.Config.Producer.Compression = sarama.CompressionSnappy
+			logs.Producer.Compression = sarama.CompressionSnappy
 		case "lz4":
-			coreconfig.Config.Logs.Config.Producer.Compression = sarama.CompressionLZ4
+			logs.Producer.Compression = sarama.CompressionLZ4
 		case "zstd":
-			coreconfig.Config.Logs.Config.Producer.Compression = sarama.CompressionZSTD
+			logs.Producer.Compression = sarama.CompressionZSTD
 		default:
-			coreconfig.Config.Logs.Config.Producer.Compression = sarama.CompressionNone
+			logs.Producer.Compression = sarama.CompressionNone
 		}
-		coreconfig.Config.Logs.Producer.CompressionLevel = coreconfig.Config.Logs.CompressionLevel
+		logs.Producer.CompressionLevel = logs.CompressionLevel
 	}
 
 	if coreconfig.BatchConcurrence() > 0 {
 		typ = AsyncProducer
 	}
 	if util.Debug() {
-		log.Println("D! producer type:", typ, coreconfig.Config.Logs.ChannelBufferSize, coreconfig.Config.Logs.Net.MaxOpenRequests)
+		log.Println("D! producer type:", typ, logs.ChannelBufferSize, logs.Net.MaxOpenRequests)
 	}
-	coreconfig.Config.Logs.Config.Producer.Timeout = timeout
+	logs.Producer.Timeout = timeout
 
-	if coreconfig.Config.Logs.SendWithTLS && coreconfig.Config.Logs.SendType == "kafka" {
-		coreconfig.Config.Logs.Config.Net.TLS.Enable = true
-		coreconfig.Config.Logs.UseTLS = true
+	if logs.SendWithTLS && logs.SendType == "kafka" {
+		logs.Net.TLS.Enable = true
+		logs.UseTLS = true
 		var err error
-		coreconfig.Config.Logs.Net.TLS.Config, err = coreconfig.Config.Logs.KafkaConfig.ClientConfig.TLSConfig()
+		logs.Net.TLS.Config, err = logs.TLSConfig()
 		if err != nil {
 			return nil, fmt.Errorf("kafka TLS config: %w", err)
 		}
 	}
-	if coreconfig.Config.Logs.SaslEnable {
-		coreconfig.Config.Logs.Config.Net.SASL.Enable = true
-		coreconfig.Config.Logs.Config.Net.SASL.User = coreconfig.Config.Logs.SaslUser
-		coreconfig.Config.Logs.Config.Net.SASL.Password = coreconfig.Config.Logs.SaslPassword
-		coreconfig.Config.Logs.Config.Net.SASL.Mechanism = sarama.SASLMechanism(coreconfig.Config.Logs.SaslMechanism)
-		coreconfig.Config.Logs.Config.Net.SASL.Version = coreconfig.Config.Logs.SaslVersion
-		coreconfig.Config.Logs.Config.Net.SASL.Handshake = coreconfig.Config.Logs.SaslHandshake
-		coreconfig.Config.Logs.Config.Net.SASL.AuthIdentity = coreconfig.Config.Logs.SaslAuthIdentity
+	if logs.SaslEnable {
+		logs.Net.SASL.Enable = true
+		logs.Net.SASL.User = logs.SaslUser
+		logs.Net.SASL.Password = logs.SaslPassword
+		logs.Net.SASL.Mechanism = sarama.SASLMechanism(logs.SaslMechanism)
+		logs.Net.SASL.Version = logs.SaslVersion
+		logs.Net.SASL.Handshake = logs.SaslHandshake
+		logs.Net.SASL.AuthIdentity = logs.SaslAuthIdentity
 
-		if coreconfig.Config.Logs.Config.Net.SASL.Mechanism == sarama.SASLTypeSCRAMSHA256 {
-			coreconfig.Config.Logs.Config.Net.SASL.SCRAMClientGeneratorFunc = func() sarama.SCRAMClient {
+		if logs.Net.SASL.Mechanism == sarama.SASLTypeSCRAMSHA256 {
+			logs.Net.SASL.SCRAMClientGeneratorFunc = func() sarama.SCRAMClient {
 				return &XDGSCRAMClient{HashGeneratorFcn: SHA256}
 			}
 		}
-		if coreconfig.Config.Logs.Config.Net.SASL.Mechanism == sarama.SASLTypeSCRAMSHA512 {
-			coreconfig.Config.Logs.Config.Net.SASL.SCRAMClientGeneratorFunc = func() sarama.SCRAMClient { return &XDGSCRAMClient{HashGeneratorFcn: SHA512} }
+		if logs.Net.SASL.Mechanism == sarama.SASLTypeSCRAMSHA512 {
+			logs.Net.SASL.SCRAMClientGeneratorFunc = func() sarama.SCRAMClient { return &XDGSCRAMClient{HashGeneratorFcn: SHA512} }
 		}
 	}
 
-	if len(coreconfig.Config.Logs.KafkaVersion) != 0 {
+	if len(logs.KafkaVersion) != 0 {
 		for _, v := range sarama.SupportedVersions {
-			if v.String() == coreconfig.Config.Logs.KafkaVersion {
-				coreconfig.Config.Logs.Config.Version = v
+			if v.String() == logs.KafkaVersion {
+				logs.Version = v
 				break
 			}
 		}
 	}
-	if util.Debug() {
-		log.Printf("D! saram config: %+v", coreconfig.Config.Logs.Config)
-	}
-
 	brokers := strings.Split(endpoint.Addr, ",")
-	producerConfig, brokers, err := kafkax.PrepareConfig(coreconfig.Config.Logs.Config, brokers, coreconfig.MustModuleFamily(coreconfig.ModuleLogsKafka))
+	producerConfig, brokers, err := kafkax.PrepareConfig(logs.Config, brokers, coreconfig.MustModuleFamily(coreconfig.ModuleLogsKafka))
 	if err != nil {
 		return nil, fmt.Errorf("kafka ip_family policy: %w", err)
 	}

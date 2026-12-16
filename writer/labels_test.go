@@ -43,10 +43,12 @@ func TestWriteTimeSeriesNormalizesBeforeDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousWriters, previousConfig := writers, config.Config
-	t.Cleanup(func() { writers, config.Config = previousWriters, previousConfig })
-	writers = &Writers{writerMap: map[string]Writer{"test": w}}
-	config.Config = &config.ConfigType{}
+	previousWriters, previousConfig := writers, config.Config.Load()
+	t.Cleanup(func() { writers = previousWriters; config.Config.Store(previousConfig) })
+	writers = &Writers{}
+	writers.replaceMemory([]Writer{w}, config.WriterOpt{Batch: 1}, removalTimeout)
+	defer writers.replaceMemory(nil, config.WriterOpt{}, removalTimeout)
+	config.Config.Store(&config.ConfigType{})
 	series := []prompb.TimeSeries{{Labels: []prompb.Label{
 		{Name: "z", Value: "last"}, {Name: "__name__", Value: "test"}, {Name: "a", Value: "first"},
 	}}}

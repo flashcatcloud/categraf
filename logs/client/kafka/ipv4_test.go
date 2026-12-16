@@ -26,15 +26,15 @@ func TestDestinationIPv4CanonicalDNS(t *testing.T) {
 		"MetadataRequest":    sarama.NewMockMetadataResponse(t).SetBroker(canonical, 0).SetLeader("logs", 0, 0),
 		"ProduceRequest":     sarama.NewMockProduceResponse(t).SetError("logs", 0, sarama.ErrNoError),
 	})
-	original := coreconfig.Config
-	coreconfig.Config = &coreconfig.ConfigType{}
-	t.Cleanup(func() { coreconfig.Config = original })
+	original := coreconfig.Config.Load()
+	coreconfig.Config.Store(&coreconfig.ConfigType{})
+	t.Cleanup(func() { coreconfig.Config.Store(original) })
 	cfg := sarama.NewConfig()
 	cfg.Net.ResolveCanonicalBootstrapServers = true
 	cfg.Net.DialTimeout, cfg.Net.ReadTimeout, cfg.Net.WriteTimeout = 2*time.Second, 2*time.Second, 2*time.Second
 	cfg.Metadata.Retry.Max = 0
 	cfg.Producer.Return.Successes = true
-	coreconfig.Config.Logs.Config = cfg
+	coreconfig.Config.Load().Logs.Config = cfg
 	destinations := client.NewDestinationsContext()
 	destinations.Start()
 	defer destinations.Stop()

@@ -464,10 +464,10 @@ func (ins *Instance) scrape(slist *types.SampleList) error {
 	return ins.parser.Parse(content, slist)
 }
 
+// Drop stops every instance, including the huatuo process a managed
+// instance started, so that a replacement can start its own.
 func (h *Huatuo) Drop() {
 	for _, ins := range h.Instances {
-		if ins.client != nil && ins.client.Transport != nil && ins.client.Transport != http.DefaultTransport {
-			ins.client.CloseIdleConnections()
-		}
+		ins.Drop()
 	}
 }

@@ -32,7 +32,7 @@ func NewScanner(services *logService.Services) *Scanner {
 	}
 }
 
-func (s *Scanner) Scan() {
+func (s *Scanner) Scan(ctx context.Context) {
 	var (
 		err error
 	)
@@ -43,12 +43,12 @@ func (s *Scanner) Scan() {
 			return
 		}
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {
+		case <-ctx.Done():
+			return
 		case <-ticker.C:
 			pods, err := s.kubelet.GetLocalPodList(ctx)
 			if err != nil {

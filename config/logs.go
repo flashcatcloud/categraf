@@ -86,48 +86,53 @@ type (
 // NewLogSourceWithGlobalTags captures the global tags for a configured or discovered source.
 func NewLogSourceWithGlobalTags(name string, cfg *logsconfig.LogsConfig) *logsconfig.LogSource {
 	source := logsconfig.NewLogSource(name, cfg)
-	if Config != nil {
-		source.SetGlobalTags(Config.Logs.Tags)
+	if c := Config.Load(); c != nil {
+		source.SetGlobalTags(c.Logs.Tags)
 	}
 	return source
 }
 
 func GetLogRunPath() string {
-	if len(Config.Logs.RunPath) == 0 {
-		Config.Logs.RunPath = "/opt/categraf/run"
+	c := Config.Load()
+	if len(c.Logs.RunPath) == 0 {
+		return "/opt/categraf/run"
 	}
-	return Config.Logs.RunPath
+	return c.Logs.RunPath
 }
 func GetLogReadTimeout() int {
 	return 30
 }
 
 func OpenLogsLimit() int {
-	if Config.Logs.OpenFilesLimit == 0 {
-		Config.Logs.OpenFilesLimit = 100
+	c := Config.Load()
+	if c.Logs.OpenFilesLimit == 0 {
+		return 100
 	}
-	return Config.Logs.OpenFilesLimit
+	return c.Logs.OpenFilesLimit
 }
 
 func MaxTraverseLimit() int {
-	if Config.Logs.MaxTraverseLimit <= 0 {
+	c := Config.Load()
+	if c.Logs.MaxTraverseLimit <= 0 {
 		return 100000
 	}
-	return Config.Logs.MaxTraverseLimit
+	return c.Logs.MaxTraverseLimit
 }
 
 func MaxDepthLimit() int {
-	if Config.Logs.MaxDepthLimit <= 0 {
+	c := Config.Load()
+	if c.Logs.MaxDepthLimit <= 0 {
 		return 15
 	}
-	return Config.Logs.MaxDepthLimit
+	return c.Logs.MaxDepthLimit
 }
 
 func FileScanPeriod() int {
-	if Config.Logs.ScanPeriod == 0 {
-		Config.Logs.ScanPeriod = 10
+	c := Config.Load()
+	if c.Logs.ScanPeriod == 0 {
+		return 10
 	}
-	return Config.Logs.ScanPeriod
+	return c.Logs.ScanPeriod
 }
 
 // Validate checks top-level logs configuration values when logs collection is enabled.
@@ -146,58 +151,63 @@ func (l *Logs) Validate() error {
 
 // FileCloseTimeout returns the grace duration before stopping tailers force-release blocked resources.
 func FileCloseTimeout() time.Duration {
-	if Config == nil || Config.Logs.FileCloseTimeout <= 0 {
+	c := Config.Load()
+	if c == nil || c.Logs.FileCloseTimeout <= 0 {
 		return time.Duration(DefaultFileCloseTimeout) * time.Second
 	}
-	return time.Duration(Config.Logs.FileCloseTimeout) * time.Second
+	return time.Duration(c.Logs.FileCloseTimeout) * time.Second
 }
 
 func LogFrameSize() int {
-	if Config.Logs.FrameSize == 0 {
-		Config.Logs.FrameSize = 9000
+	c := Config.Load()
+	if c.Logs.FrameSize == 0 {
+		return 9000
 	}
-	return Config.Logs.FrameSize
+	return c.Logs.FrameSize
 }
 func NumberOfPipelines() int {
-	if Config.Logs.Pipeline == 0 {
-		Config.Logs.Pipeline = 4
+	c := Config.Load()
+	if c.Logs.Pipeline == 0 {
+		return 4
 	}
-	return Config.Logs.Pipeline
+	return c.Logs.Pipeline
 }
 
 func ChanSize() int {
-	if Config.Logs.ChanSize == 0 {
-		Config.Logs.ChanSize = 100
+	c := Config.Load()
+	if c.Logs.ChanSize == 0 {
+		return 100
 	}
-	return Config.Logs.ChanSize
+	return c.Logs.ChanSize
 }
 
 func BatchMaxSize() int {
-	if Config.Logs.BatchMaxSize == 0 {
-		Config.Logs.BatchMaxSize = 100
+	l := Config.Load().Logs
+	size := l.BatchMaxSize
+	if size == 0 {
+		size = 100
 	}
-	if Config.Logs.BatchMaxSize < Config.Logs.ChanSize {
-		Config.Logs.BatchMaxSize = Config.Logs.ChanSize
-	}
-	return Config.Logs.BatchMaxSize
+	return max(size, l.ChanSize)
 }
 
 func BatchMaxContentSize() int {
-	if Config.Logs.BatchMaxContentSize == 0 {
-		Config.Logs.BatchMaxContentSize = 1000000
+	c := Config.Load()
+	if c.Logs.BatchMaxContentSize == 0 {
+		return 1000000
 	}
-	return Config.Logs.BatchMaxContentSize
+	return c.Logs.BatchMaxContentSize
 }
 
 func BatchConcurrence() int {
-	return Config.Logs.BatchConcurrence
+	return Config.Load().Logs.BatchConcurrence
 }
 
 func ClientTimeout() int {
-	if Config.Logs.ProducerTimeout == 0 {
-		Config.Logs.ProducerTimeout = 10
+	c := Config.Load()
+	if c.Logs.ProducerTimeout == 0 {
+		return 10
 	}
-	return Config.Logs.ProducerTimeout
+	return c.Logs.ProducerTimeout
 }
 
 func ValidatePodContainerID() bool {
@@ -209,26 +219,70 @@ func IsFeaturePresent(t string) bool {
 }
 
 func EnableCollectContainer() bool {
+	c := Config.Load()
 	if Version < "v0.3.58" {
-		return Config.Logs.CollectContainerAll
+		return c.Logs.CollectContainerAll
 	}
-	return Config.Logs.EnableCollectContainer
+	return c.Logs.EnableCollectContainer
 }
 
 func GetContainerCollectAll() bool {
-	return Config.Logs.CollectContainerAll
+	return Config.Load().Logs.CollectContainerAll
 }
 
 func GetContainerIncludeList() []string {
-	if Config.Logs.ContainerInclude == nil {
+	c := Config.Load()
+	if c.Logs.ContainerInclude == nil {
 		return []string{}
 	}
-	return Config.Logs.ContainerInclude
+	return c.Logs.ContainerInclude
 }
 
 func GetContainerExcludeList() []string {
-	if Config.Logs.ContainerExclude == nil {
+	c := Config.Load()
+	if c.Logs.ContainerExclude == nil {
 		return []string{}
 	}
-	return Config.Logs.ContainerExclude
+	return c.Logs.ContainerExclude
+}
+
+func (l Logs) Enabled() bool {
+	return l.Enable && (len(l.Items) > 0 || l.EnableCollectContainer)
+}
+
+func (l *Logs) defaults() {
+	if !l.Enable {
+		return
+	}
+	if l.SendType == "kafka" && l.SendWithTLS {
+		l.UseTLS = true
+	}
+	if l.RunPath == "" {
+		l.RunPath = "/opt/categraf/run"
+	}
+	if l.OpenFilesLimit == 0 {
+		l.OpenFilesLimit = 100
+	}
+	if l.ScanPeriod == 0 {
+		l.ScanPeriod = 10
+	}
+	if l.FrameSize == 0 {
+		l.FrameSize = 9000
+	}
+	if l.Pipeline == 0 {
+		l.Pipeline = 4
+	}
+	if l.ChanSize == 0 {
+		l.ChanSize = 100
+	}
+	if l.BatchMaxSize == 0 {
+		l.BatchMaxSize = 100
+	}
+	l.BatchMaxSize = max(l.BatchMaxSize, l.ChanSize)
+	if l.BatchMaxContentSize == 0 {
+		l.BatchMaxContentSize = 1000000
+	}
+	if l.ProducerTimeout == 0 {
+		l.ProducerTimeout = 10
+	}
 }

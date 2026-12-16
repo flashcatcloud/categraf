@@ -11,6 +11,7 @@ import (
 )
 
 func remoteWrite(c *gin.Context) {
+	snapshot := config.Config.Load()
 	req, err := DecodeWriteRequest(c.Request.Body)
 	if err != nil {
 		c.String(http.StatusBadRequest, err.Error())
@@ -23,8 +24,8 @@ func remoteWrite(c *gin.Context) {
 		return
 	}
 
-	ignoreHostname := config.Config.HTTP.IgnoreHostname || QueryBoolWithValues("ignore_hostname")(c)
-	ignoreGlobalLabels := config.Config.HTTP.IgnoreGlobalLabels || QueryBoolWithValues("ignore_global_labels")(c)
+	ignoreHostname := settings(c).IgnoreHostname || QueryBoolWithValues("ignore_hostname")(c)
+	ignoreGlobalLabels := settings(c).IgnoreGlobalLabels || QueryBoolWithValues("ignore_global_labels")(c)
 	for i := 0; i < count; i++ {
 		// 去除重复的数据
 		if duplicateLabelKey(req.Timeseries[i]) {
@@ -37,7 +38,7 @@ func remoteWrite(c *gin.Context) {
 		}
 		// add global labels
 		if !ignoreGlobalLabels {
-			for k, v := range config.GlobalLabels() {
+			for k, v := range snapshot.GlobalLabels() {
 				if _, has := tags[k]; has {
 					continue
 				}
@@ -46,7 +47,7 @@ func remoteWrite(c *gin.Context) {
 		}
 		// add label: agent_hostname
 		if _, has := tags[agentHostnameLabelKey]; !has && !ignoreHostname {
-			req.Timeseries[i].Labels = append(req.Timeseries[i].Labels, prompb.Label{Name: agentHostnameLabelKey, Value: config.Config.GetHostname()})
+			req.Timeseries[i].Labels = append(req.Timeseries[i].Labels, prompb.Label{Name: agentHostnameLabelKey, Value: snapshot.GetHostname()})
 		}
 	}
 

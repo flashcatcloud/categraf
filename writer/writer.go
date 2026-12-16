@@ -16,7 +16,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/golang/protobuf/proto"
 	"github.com/golang/snappy"
 	"github.com/prometheus/client_golang/api"
 	"github.com/prometheus/prometheus/prompb"
@@ -38,10 +37,7 @@ type Writer struct {
 // newWriter creates a new Writer from config.WriterOption
 func newWriter(opt config.WriterOption) (Writer, error) {
 	tr := &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
-		DialContext: config.MustModuleFamily(config.ModuleAgentWriter).DialContext(&net.Dialer{
-			Timeout: time.Duration(opt.DialTimeout) * time.Millisecond,
-		}),
+		Proxy:                 http.ProxyFromEnvironment,
 		ResponseHeaderTimeout: time.Duration(opt.Timeout) * time.Millisecond,
 		MaxIdleConnsPerHost:   opt.MaxIdleConnsPerHost,
 	}
@@ -58,8 +54,10 @@ func newWriter(opt config.WriterOption) (Writer, error) {
 		return Writer{}, err
 	}
 	cli, err := api.NewClient(api.Config{
-		Address:      opt.Url,
-		RoundTripper: tr,
+		Address: opt.Url,
+		RoundTripper: config.NewFamilyTransport(config.ModuleAgentWriter, tr, &net.Dialer{
+			Timeout: time.Duration(opt.DialTimeout) * time.Millisecond,
+		}),
 	})
 
 	if err != nil {
@@ -159,24 +157,22 @@ func tlsIdentity(c *tls.Config) (string, error) {
 }
 
 func (w Writer) Write(items []prompb.TimeSeries) {
+	_ = w.write(context.Background(), items)
+}
+
+func (w Writer) write(ctx context.Context, items []prompb.TimeSeries) error {
 	if len(items) == 0 {
-		return
+		return nil
 	}
-
-	req := &prompb.WriteRequest{
-		Timeseries: items,
+	req := prompb.WriteRequest{Timeseries: items}
+	data, err := req.Marshal()
+	if err == nil {
+		err = w.postCtx(ctx, snappy.Encode(nil, data), false)
 	}
-
-	data, err := proto.Marshal(req)
 	if err != nil {
-		log.Println("W! marshal prom data to proto got error:", err, "data:", items)
-		return
+		log.Printf("W! writer %s: %s", writerLabel(w.Opts.Url), describeSendErr(err, writerSecrets(w.Opts.Url, w.Opts)))
 	}
-
-	if err := w.post(snappy.Encode(nil, data)); err != nil {
-		log.Println("W! post to", w.Opts.Url, "got error:", err)
-		log.Println("W! example timeseries:", items[0].String())
-	}
+	return err
 }
 
 func (w Writer) post(req []byte) error {

@@ -12,10 +12,10 @@ import (
 )
 
 func TestTagLabelPipelineCompatibility(t *testing.T) {
-	previous, previousHostInfo := config.Config, config.HostInfo
-	config.Config = &config.ConfigType{Global: config.Global{OmitHostname: true}}
+	previous, previousHostInfo := config.Config.Load(), config.HostInfo
+	config.Config.Store(&config.ConfigType{Global: config.Global{OmitHostname: true}})
 	config.HostInfo = &config.HostInfoCache{}
-	t.Cleanup(func() { config.Config = previous; config.HostInfo = previousHostInfo })
+	t.Cleanup(func() { config.Config.Store(previous); config.HostInfo = previousHostInfo })
 	cases := []struct {
 		name, path, rawName, exportedName string
 		concatenate                       bool

@@ -66,17 +66,23 @@ type Instance struct {
 	stop chan struct{}
 }
 
-func (ins *Instance) Init() error {
+func (ins *Instance) CheckFamilyTargets(policy netx.FamilyPolicy) error {
+	for _, agent := range ins.Agents {
+		if err := checkAgentFamily(policy, agent); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
+func (ins *Instance) Init() error {
 	if len(ins.Agents) == 0 {
 		return types.ErrInstancesEmpty
 	}
 
 	ins.policy = ins.FamilyPolicy()
-	for _, agent := range ins.Agents {
-		if err := checkAgentFamily(ins.policy, agent); err != nil {
-			return err
-		}
+	if err := ins.CheckFamilyTargets(ins.policy); err != nil {
+		return err
 	}
 
 	var err error
@@ -638,7 +644,9 @@ func fastPingRtt(ip string, timeout int, policy netx.FamilyPolicy, networks ...s
 }
 
 func (ins *Instance) Drop() {
-	close(ins.stop)
+	if ins.stop != nil {
+		close(ins.stop)
+	}
 	for _, rt := range ins.agentRuntimes {
 		if rt != nil {
 			rt.close()
