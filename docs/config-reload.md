@@ -5,7 +5,9 @@
 启动和重载都会检查以下配置。请在升级前修正，否则进程无法启动。
 
 - 每个 writer 的 `url` 和启用的心跳 `url` 必须包含 `http://` 或 `https://` 及主机名，`headers` 中的键和值必须成对。
-- `global.providers` 包含 `http` 时，必须设置有效的 `http_provider.remote_url`，即使已经启用日志采集也一样。
+- `global.providers` 包含 `http` 时，必须设置有效的 `http_provider.remote_url` 和成对的 `headers`，即使已经启用日志采集也一样。
+- `global.interval` 不能为负数。
+- `[http]` 设置 `enable = true` 时，`address` 不能为空。
 
 ## 触发方式
 
@@ -25,11 +27,11 @@
 
 在 `[global]` 中设置 `watch_configs = true` 并显式重载一次（或重启）后，agent 监听 `--configs` 目录顶层和各 `input.*` 目录中的 `.toml`、`.json`、`.yaml`、`.yml` 文件。新增、修改、删除或重命名这些文件，新增或删除 `input.*` 目录，都会触发重载。最后一次变更后静默 2 秒触发一次；持续写入时，最迟在第一次变更后 10 秒触发。
 
-以 `.` 开头的隐藏文件不触发，例如编辑器交换文件和先写入再改名的临时文件，改名后的正式文件会触发。Kubernetes 更新 ConfigMap 时替换的 `..data` 链接会触发。`input.*` 的子目录和其他目录不在监听范围内。
+以 `.` 开头的隐藏文件不触发，例如编辑器交换文件和先写入再改名的临时文件，改名后的正式文件会触发。注意不触发不等于不加载：目录顶层以 `.toml` 等后缀结尾的隐藏文件仍会在下一次重载时被读取。Kubernetes 更新 ConfigMap 时替换的 `..data` 链接会触发。`input.*` 的子目录和其他目录不在监听范围内。
 
 同一时间窗口内，只改动 `input.*` 时，agent 只处理相应的本地插件，遵守 `--inputs` 过滤条件。内容校验和相同就保留原实例。新建目录会注册插件，删除目录会注销插件。插件配置读取、解析或地址族检查失败时，保留原实例，其他插件可独立更新。如果同时修改了主配置，执行完整重载。
 
-文件监听读不到配置文件时，agent 依次等待 200 毫秒、5 秒和 30 秒后重试。等待期间仍能处理其他变更。最后一次读取仍失败才计入失败次数。`config.toml` 为空或文件解码失败时，agent 记录错误，等待下次保存。建议先写临时文件再改名。NFS 和 SMB 网络盘可能丢失文件事件，请使用显式重载。
+文件监听读不到配置文件时，agent 依次等待 200 毫秒、5 秒和 30 秒后重试。等待期间仍能处理其他变更。最后一次读取仍失败才计入失败次数。`config.toml` 为空或文件解码失败时，agent 记录错误，等待下次保存。建议先写临时文件再改名。加载器会读取目录顶层所有以 `.toml`、`.json`、`.yaml`、`.yml` 结尾的文件，包括以 `.` 开头的隐藏文件，因此临时文件名不能以这些后缀结尾，例如使用 `config.toml.tmp`，不要使用 `.config.toml`。NFS 和 SMB 网络盘可能丢失文件事件，请使用显式重载。
 
 开关只在启动和显式触发（`SIGHUP`、`paramchange`）时切换，文件监听触发的重载不会开启或关闭监听，以免写到一半的文件关掉监听。开启和关闭时，日志各输出一行 `config file watch enabled` 或 `config file watch disabled`。监听无法启动时（例如 inotify 实例数达到上限），日志输出 `config file watch unavailable`，其他触发方式不受影响，下一次重载会重试。
 
@@ -55,7 +57,7 @@ agent 串行处理重载。主配置读取或校验失败时，原有采集和�
 
 ### 查看结果
 
-在进程日志中查找 `config reload source=SIGHUP`。`result` 表示成功或失败，`reason` 说明原因，`changed` 列出变更项，`deferred` 列出当前版本暂未应用的配置项。审计日志只记录配置项名称。即使开启 `print_configs`，重载也不会重新打印完整配置。
+在进程日志中查找 `config reload source=SIGHUP`。成功时该行以 `I!` 开头，失败时以 `E!` 开头，按 `E!` 过滤即可找到失败的重载。`result` 表示成功或失败，`reason` 说明原因，`changed` 列出变更项，`deferred` 列出已变更但需重启才生效的配置项，目前只可能是 `writer_opt.persist.enable` 和 `writer_opt.persist.data_dir`。`changed` 和 `deferred` 只记录配置项名称。`reason` 不包含凭据、URL、请求头的值和文件内容，但可能包含本地文件路径和监听地址，例如 `cannot load http.cert_file or http.key_file: open <路径>: ...`、`cannot open log.file_name: ...`。即使开启 `print_configs`，重载也不会重新打印完整配置。
 
 启用 `input.self_metrics` 后，可查看以下进程级指标。
 
@@ -77,13 +79,23 @@ agent 串行处理重载。主配置读取或校验失败时，原有采集和�
 | 按变化切换 | `writers`、`heartbeat`、`logs` | 见下文“上报链路” |
 | 重建组件后生效 | `http`、`log`、`prometheus`、`global.ip_family`、`global.ip_family_strict`、`global.network_overrides` | 见“服务入口与内嵌组件” |
 | 运行中生效 | `ibex`、`http_provider` | 执行中的任务和已下发的插件不中断，见“服务入口与内嵌组件” |
-| 仅重启生效 | `writer_opt.persist.enable`、`writer_opt.persist.data_dir` | 运行中保留启动值，记录“需重启生效”警告。其他有效变更继续应用 |
+| 仅重启生效 | `writer_opt.persist.enable`、`writer_opt.persist.data_dir` | 运行中保留启动值，记录“需重启生效”警告，并列入审计日志的 `deferred`。其他有效变更继续应用 |
 
 省略 `providers` 时默认使用 `local`。为兼容旧配置，启动时已显式配置空列表的进程继续把空列表视为 `local`。其他进程将 `providers` 改为空列表会关闭指标采集。如果没有任何可运行的 agent 模块，重载失败。
 
-## 升级注意事项
+## 升级说明
 
-- 启动时遇到未知的 `global.precision` 会告警并沿用毫秒精度。重载时只接受 `ms`、`s` 或 `m`。
+### 行为变化
+
+- `SIGHUP` 不再重启所有模块。配置源不变时，文件和初始化参数均未变化的插件实例会被复用。日志采集和内嵌 prometheus 只在各自配置段或地址族变化时重建，ibex 在运行中更新，只在 `enable` 切换时启停。过去依赖 `SIGHUP` 让插件重新读取证书或其他外部文件的做法不再有效，请改为重启进程。
+- 以下配置在旧版本中可以启动，新版本启动失败，见“升级前检查”：`global.interval` 为负数；`[http]` 启用但 `address` 为空；writer、心跳或 `http_provider` 的 URL 不是带主机名的 `http://`、`https://` 地址，或 `headers` 不成对。
+- 内嵌 prometheus 无法监听 `web_address` 时不再退出进程，而是记录 `E!` 日志，其他模块继续运行。
+- `dcgm` 插件初始化失败时不再调用 `log.Fatal` 退出进程，而是按插件初始化失败处理。
+
+### 启动时的兼容处理
+
+- 未知的 `global.precision` 会告警并沿用毫秒精度。启动和重载使用同一规则，每次读取配置都会告警，`changed` 不会因此报告 `global.precision`。
+- 未开启磁盘队列时，`writer_opt.persist.max_disk_usage_per_writer` 和 `writers.persist_max_disk_usage` 格式错误只告警，启动和重载都不会失败。配置文件中开启了磁盘队列时，这些格式错误会使启动和重载失败。
 - 仅配置 `http.cert_file` 或 `http.key_file` 时沿用明文 HTTP。需要 TLS 时请同时配置证书和私钥。
 - 未启用磁盘队列时，原来的共享内存队列改为每个 writer 独立排队。队列总容量上限随目的地数量增加。每次入队时，任一队列拒绝该批次，`FailCount`（`metrics_enqueue_failed_count`）就增加一次，其他队列仍可接收。`current_queue_size` 表示最近一次入队时最长队列的长度。
 
@@ -131,7 +143,7 @@ agent 串行处理重载。主配置读取或校验失败时，原有采集和�
 | `http` | 地址、证书、超时、`print_access`、`run_mode` 变化时重建 HTTP 推送入口。`enable` 切换时启动或停止 | 先在新地址完成监听再切换。旧入口停止接收后，已接入的请求处理完再关闭，最长等待 5 秒。地址不变时沿用原端口，切换期间不拒绝连接 |
 | `log` | 输出目标和轮转参数立即生效 | 切换前在原输出写一行 `process log continues in <目标>` |
 | `ibex` | `enable` 切换时启动或停止，重新启用时按当时的 `servers` 建立连接。`servers`、`interval`、`drain_grace`、`meta_dir` 在运行中生效 | 修改 `servers` 会断开当前连接，下一次上报连接新地址。执行中的任务不中断，继续使用开始时的 `meta_dir`。关闭 ibex 时，执行中的任务按 `drain_grace` 处理 |
-| `prometheus` | 任一项变化时重启内嵌 prometheus | 重启期间暂停抓取，WAL 数据保留在原目录。`scrape_config_file` 的文件内容仍由内嵌 prometheus 在收到 `SIGHUP` 时自行重读 |
+| `prometheus` | 任一项变化时重启内嵌 prometheus | 重启期间暂停抓取，WAL 数据保留在原目录。`scrape_config_file` 的文件内容只在内嵌 prometheus 收到 `SIGHUP` 时重读。`paramchange` 和文件监听不会重读该文件，除非 `[prometheus]` 配置段本身变化导致重启 |
 | `http_provider` | 地址、凭据、headers、TLS、超时和轮询间隔在下一轮拉取时生效 | 保留已下发的插件和版本号。`SIGHUP` 或 `paramchange` 成功后立即异步拉取一次，文件监听按轮询间隔拉取 |
 
 ### Prometheus 就绪检查
