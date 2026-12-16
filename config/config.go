@@ -251,14 +251,12 @@ func InitConfig(configDir string, debugLevel int, debugMode, testMode bool, inte
 		c.Global.Providers = []string{"local"}
 		opts.emptyMeansLocal = true
 	}
-	switch c.Global.Precision {
-	case "ms", "m", "s":
-	default:
-		log.Print("W! unrecognized global.precision, using ms")
-		c.Global.Precision = "ms"
-	}
 	if err = c.validate(); err != nil {
 		return err
+	}
+	if !c.WriterOpt.Persist.Enable {
+		// Only warns: persistence is off, so the limits are not used.
+		_ = c.checkPersistLimits(false)
 	}
 	if err = FreezeNetworkFamily(c.Global); err != nil {
 		return err
@@ -299,7 +297,14 @@ func (o options) readMain(rejectEmpty bool) (*ConfigType, error) {
 	if o.test {
 		c.Log.FileName = "stdout"
 	}
-	if c.Global.Precision == "" {
+	// Startup and reload share this fallback, so a configuration accepted at
+	// startup is never rejected by a later reload of the same file.
+	switch c.Global.Precision {
+	case "ms", "m", "s":
+	case "":
+		c.Global.Precision = "ms"
+	default:
+		log.Print("W! unrecognized global.precision, using ms")
 		c.Global.Precision = "ms"
 	}
 	c.Global.Hostname = strings.TrimSpace(c.Global.Hostname)
@@ -345,11 +350,6 @@ func (c *ConfigType) validate() error {
 	}
 	if c.Global.Interval < 0 {
 		return fmt.Errorf("invalid global.interval")
-	}
-	switch c.Global.Precision {
-	case "ms", "m", "s":
-	default:
-		return fmt.Errorf("invalid global.precision")
 	}
 	if err := c.validateProviders(); err != nil {
 		return err

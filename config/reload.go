@@ -67,16 +67,16 @@ func WatchReadFailed(keys []string) {
 func recordReload(source string, changed, deferred []string, err error, degraded int64) {
 	s := ReloadMetrics()
 	s.Degraded = degraded
-	result, reason := "success", "-"
+	level, result, reason := "I!", "success", "-"
 	if err != nil {
-		result, reason = "failure", err.Error()
+		level, result, reason = "E!", "failure", err.Error()
 		s.Failure++
 	} else {
 		s.Success++
 		s.LastSuccess = time.Now().Unix()
 	}
 	stats.Store(&s)
-	log.Printf("config reload source=%s result=%s reason=%q changed=%v deferred=%v degraded=%d", source, result, reason, changed, deferred, s.Degraded)
+	log.Printf("%s config reload source=%s result=%s reason=%q changed=%v deferred=%v degraded=%d", level, source, result, reason, changed, deferred, s.Degraded)
 }
 
 // ReloadInputs audits a local-only batch without reading or publishing the
@@ -117,25 +117,30 @@ func Reload(source string, prepare func(previous, target *ConfigType) (apply fun
 		// Parser diagnostics can quote credentials.
 		return errors.New("cannot read or decode main configuration")
 	}
+	// The running writer queues keep their startup storage settings. Report
+	// a change to them as deferred, and validate the rest of the candidate
+	// against the pinned values.
 	p := &candidate.WriterOpt.Persist
 	pinned := old.WriterOpt.Persist
+	enabledInFile := p.Enable
 	if p.Enable != pinned.Enable {
-		changed = append(changed, "writer_opt.persist.enable")
+		deferred = append(deferred, "writer_opt.persist.enable")
 		p.Enable = pinned.Enable
 	}
 	if p.Enable && strings.TrimSpace(p.DataDir) == "" {
 		p.DataDir = DefaultPersistDataDir
 	}
 	if p.DataDir != pinned.DataDir {
-		changed = append(changed, "writer_opt.persist.data_dir")
+		deferred = append(deferred, "writer_opt.persist.data_dir")
 		p.DataDir = pinned.DataDir
 	}
-	if len(changed) > 0 {
-		log.Printf("W! %v 需重启生效", changed)
+	changed = append(changed, deferred...)
+	if len(deferred) > 0 {
+		log.Printf("W! %v 需重启生效", deferred)
 	}
 	validation := candidate.validate()
 	if validation == nil {
-		validation = candidate.validateReloadLimits()
+		validation = candidate.checkPersistLimits(enabledInFile)
 	}
 	fields := changedFields(old, candidate)
 	changed = append(changed, fields...)
@@ -145,8 +150,9 @@ func Reload(source string, prepare func(previous, target *ConfigType) (apply fun
 	if !candidate.hasModule() {
 		return errors.New("no enabled agent modules")
 	}
-	// Keep the live settings of components without a reload handler. Publishing
-	// their file values here would change individual reads underneath live clients.
+	// Start from the live snapshot so the command-line settings carry over,
+	// then publish every file-backed section of the candidate. Only the pinned
+	// persist settings above keep their startup values; they are in deferred.
 	next := *old
 	next.Writers, next.WriterOpt = candidate.Writers, candidate.WriterOpt
 	next.Heartbeat, next.Logs = candidate.Heartbeat, candidate.Logs
@@ -166,11 +172,12 @@ func Reload(source string, prepare func(previous, target *ConfigType) (apply fun
 	if err != nil {
 		return errors.New("invalid global.ip_family or global.network_overrides")
 	}
-	deferred = changedFields(&next, candidate)
+	// These fields are applied by this reload when it succeeds; none of them
+	// is deferred to a restart.
 	for _, key := range fields {
 		switch key {
 		case "ibex.enable", "ibex.servers", "http.address", "writers.url", "writers", "heartbeat.url", "http_provider.remote_url", "global.providers":
-			log.Printf("W! config reload high impact field=%s deferred=%t", key, slices.Contains(deferred, key))
+			log.Printf("W! config reload high impact field=%s", key)
 		}
 	}
 	familyChanged := PluginFamilyChanged(old, &next) || slices.ContainsFunc(NetworkModules, func(name string) bool {
@@ -296,19 +303,40 @@ func changedFields(a, b *ConfigType) []string {
 	return slices.Compact(keys)
 }
 
-// Validate explicit limits even when persistence is pinned off at startup.
-func (c *ConfigType) validateReloadLimits() error {
+// checkPersistLimits keeps reload consistent with startup, which validates
+// the persist limits only when writer_opt.persist.enable is set. They are
+// errors when persistence runs now or will run after the next restart because
+// the file enables it; otherwise, as at startup, they are ignored with a
+// warning. Test mode never opens the queues, so it only warns.
+func (c *ConfigType) checkPersistLimits(enabledInFile bool) error {
+	strict := (enabledInFile || c.WriterOpt.Persist.Enable) && !c.TestMode
+	if p := c.WriterOpt.Persist; strict && !p.Enable {
+		// Validate what the next restart will use.
+		p.Enable = true
+		if err := p.normalize(); err != nil {
+			return errors.New("invalid writer_opt.persist limits")
+		}
+	}
+	var bad []string
 	if limit := c.WriterOpt.Persist.MaxDiskUsagePerWriter; strings.TrimSpace(limit) != "" {
 		if _, err := ParseByteSize(limit); err != nil {
-			return errors.New("invalid writer_opt.persist.max_disk_usage_per_writer")
+			bad = append(bad, "writer_opt.persist.max_disk_usage_per_writer")
 		}
 	}
 	for _, w := range c.Writers {
 		if w.PersistMaxDiskUsage != "" {
 			if _, err := ParseByteSize(w.PersistMaxDiskUsage); err != nil {
-				return errors.New("invalid writers.persist_max_disk_usage")
+				bad = append(bad, "writers.persist_max_disk_usage")
+				break
 			}
 		}
 	}
+	if len(bad) == 0 {
+		return nil
+	}
+	if strict {
+		return errors.New("invalid " + bad[0])
+	}
+	log.Printf("W! ignoring invalid %s: writer_opt.persist is disabled", strings.Join(bad, ", "))
 	return nil
 }

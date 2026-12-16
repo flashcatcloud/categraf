@@ -52,7 +52,7 @@ reload_interval=30
 		!c.Prometheus.Enable || c.HTTPProviderConfig.ReloadInterval != 30 {
 		t.Fatalf("sections not published: %+v %+v %+v", c.HTTP, c.Ibex, c.Log)
 	}
-	for _, key := range []string{"field=http.address deferred=false", "field=ibex.enable deferred=false", "field=ibex.servers deferred=false", "field=http_provider.remote_url deferred=false", "deferred=[]"} {
+	for _, key := range []string{"field=http.address\n", "field=ibex.enable\n", "field=ibex.servers\n", "field=http_provider.remote_url\n", "I! config reload source=SIGHUP result=success", "deferred=[] degraded=0"} {
 		if !strings.Contains(buf.String(), key) {
 			t.Errorf("missing %q in %s", key, buf.String())
 		}
