@@ -21,9 +21,11 @@ type Origin struct {
 	Identifier string
 	LogSource  *logsconfig.LogSource
 	Offset     string
-	service    string
-	source     string
-	tags       []string
+	// FileID identifies the file Offset belongs to; empty for non-file inputs.
+	FileID  string
+	service string
+	source  string
+	tags    []string
 }
 
 // NewOrigin returns a new Origin

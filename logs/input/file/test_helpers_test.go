@@ -59,13 +59,37 @@ type testRegistry struct {
 	mu      sync.Mutex
 	offsets map[string]string
 	modes   map[string]string
+	fileIDs map[string]string
 }
 
 func newTestRegistry() *testRegistry {
 	return &testRegistry{
 		offsets: make(map[string]string),
 		modes:   make(map[string]string),
+		fileIDs: make(map[string]string),
 	}
+}
+
+// Commit stands in for the auditor: it records a delivered message's offset
+// together with the identity of the file it was read from.
+func (r *testRegistry) Commit(msg *message.Message) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.offsets[msg.Origin.Identifier] = msg.Origin.Offset
+	r.modes[msg.Origin.Identifier] = "beginning"
+	r.fileIDs[msg.Origin.Identifier] = msg.Origin.FileID
+}
+
+func (r *testRegistry) SetFileID(identifier, fileID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.fileIDs[identifier] = fileID
+}
+
+func (r *testRegistry) GetFileID(identifier string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.fileIDs[identifier]
 }
 
 func (r *testRegistry) Set(identifier, offset, mode string) {

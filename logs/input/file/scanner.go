@@ -471,6 +471,7 @@ func (s *Scanner) startNewTailer(file *File, m logsconfig.TailingMode) bool {
 	if err != nil {
 		log.Println("W! Could not recover offset for file with path", file.Path, err)
 	}
+	offset = s.checkResumeOffset(tailer.Identifier(), file.Path, offset, whence)
 
 	if start, ok := s.resume[file.GetScanKey()]; ok && start.mode == file.Source.Config.TailingMode {
 		offset, whence = start.offset, io.SeekStart
@@ -491,6 +492,35 @@ func (s *Scanner) startNewTailer(file *File, m logsconfig.TailingMode) bool {
 	delete(s.resume, file.GetScanKey())
 	s.tailers[tailer.file.GetScanKey()] = tailer
 	return true
+}
+
+// checkResumeOffset returns 0 instead of a recorded offset that belongs to a
+// different file, otherwise offset unchanged. Offsets are keyed by path, so
+// after a rotation while no tailer was reading the path (a paused or removed
+// pod source, or the agent was down) the recorded offset may come from the
+// previous file. Reading the replacement from that offset would skip its
+// first lines. The file is treated as replaced when its identity differs from
+// the one recorded with the offset, or when it is shorter than the offset
+// (also covers registries written before identities were recorded).
+func (s *Scanner) checkResumeOffset(identifier, path string, offset int64, whence int) int64 {
+	if whence != io.SeekStart || offset <= 0 {
+		return offset
+	}
+	current, err := os.Stat(path)
+	if err != nil {
+		return offset
+	}
+	if recorded := s.registry.GetFileID(identifier); recorded != "" {
+		if id := fileIDAt(path); id != "" && id != recorded {
+			log.Printf("I! %s was replaced since offset %d was recorded, reading it from the beginning", path, offset)
+			return 0
+		}
+	}
+	if current.Size() < offset {
+		log.Printf("I! %s is shorter (%d bytes) than the recorded offset %d, reading it from the beginning", path, current.Size(), offset)
+		return 0
+	}
+	return offset
 }
 
 // shouldIgnore resolves symlinks in /var/log/containers in order to use that redirection

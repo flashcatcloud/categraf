@@ -44,6 +44,7 @@ func (t *Tailer) setup(offset int64, whence int) error {
 	// after it has been renamed. Normal reads open the path briefly so they
 	// keep following the current file.
 	t.osFile = f
+	t.fileID = fileIDOf(f)
 	t.SetReadOffset(filePos)
 	t.SetDecodedOffset(filePos)
 
