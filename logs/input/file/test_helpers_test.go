@@ -13,6 +13,7 @@ import (
 
 	coreconfig "flashcat.cloud/categraf/config"
 	logsconfig "flashcat.cloud/categraf/config/logs"
+	"flashcat.cloud/categraf/logs/auditor"
 	"flashcat.cloud/categraf/logs/message"
 )
 
@@ -59,6 +60,9 @@ type testRegistry struct {
 	offsets map[string]string
 	modes   map[string]string
 	fileIDs map[string]string
+	// splitReads counts GetOffset/GetTailingMode calls, which the scanner
+	// must not use when starting a tailer (see GetEntry).
+	splitReads int
 }
 
 func newTestRegistry() *testRegistry {
@@ -85,10 +89,17 @@ func (r *testRegistry) SetFileID(identifier, fileID string) {
 	r.fileIDs[identifier] = fileID
 }
 
-func (r *testRegistry) GetFileID(identifier string) string {
+func (r *testRegistry) GetEntry(identifier string) (auditor.RegistryEntry, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.fileIDs[identifier]
+	offset, ok := r.offsets[identifier]
+	return auditor.RegistryEntry{Offset: offset, TailingMode: r.modes[identifier], FileID: r.fileIDs[identifier]}, ok
+}
+
+func (r *testRegistry) SplitReads() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.splitReads
 }
 
 func (r *testRegistry) Set(identifier, offset, mode string) {
@@ -101,12 +112,14 @@ func (r *testRegistry) Set(identifier, offset, mode string) {
 func (r *testRegistry) GetOffset(identifier string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.splitReads++
 	return r.offsets[identifier]
 }
 
 func (r *testRegistry) GetTailingMode(identifier string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.splitReads++
 	return r.modes[identifier]
 }
 

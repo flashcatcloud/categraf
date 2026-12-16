@@ -66,6 +66,9 @@ type Tailer struct {
 	// fileID identifies osFile; it is recorded with each offset so a later
 	// tailer can tell whether the path still holds the same file.
 	fileID string
+	// resumeFileID is the identity recorded with the offset this tailer is
+	// started from, set by the scanner before Start. Empty when unknown.
+	resumeFileID string
 
 	outputChan  chan *message.Message
 	decoder     *decoder.Decoder
@@ -234,6 +237,30 @@ func (t *Tailer) refreshPodSource(next *logsconfig.LogSource) {
 	next.Status.Success()
 	next.AddInput(t.file.Path)
 	t.source.Store(next)
+}
+
+// resumeOffset returns 0 instead of a recorded offset that belongs to another
+// file, otherwise offset unchanged. It checks f, the file setup opened and will
+// read, so a rotation between reading the registry and opening the path cannot
+// slip through. Offsets are keyed by path; after a rotation while nothing read
+// the path (paused or removed pod source, agent down) the offset may come from
+// the previous file, and seeking to it would skip the first lines of the new
+// one. The file is treated as replaced when its identity differs from the
+// recorded one, or when it is shorter than the offset (which also covers
+// copytruncate and registries written before identities were recorded).
+func (t *Tailer) resumeOffset(f *os.File, offset int64, whence int) int64 {
+	if whence != io.SeekStart || offset <= 0 {
+		return offset
+	}
+	if t.resumeFileID != "" && t.fileID != "" && t.fileID != t.resumeFileID {
+		log.Printf("I! %s was replaced since offset %d was recorded, reading it from the beginning", t.file.Path, offset)
+		return 0
+	}
+	if info, err := f.Stat(); err == nil && info.Size() < offset {
+		log.Printf("I! %s is shorter (%d bytes) than the recorded offset %d, reading it from the beginning", t.file.Path, info.Size(), offset)
+		return 0
+	}
+	return offset
 }
 
 // Identifier returns a string that uniquely identifies a source.

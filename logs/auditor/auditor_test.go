@@ -16,8 +16,11 @@ func TestRegistryFileIDRoundTrip(t *testing.T) {
 	a.registry = make(map[string]*RegistryEntry)
 	a.updateRegistry("file:/var/log/app.log", "42", "beginning", "2049:1234")
 	a.updateRegistry("file:/var/log/old.log", "7", "beginning", "")
-	if got := a.GetFileID("file:/var/log/app.log"); got != "2049:1234" {
-		t.Fatalf("GetFileID() = %q, want 2049:1234", got)
+	if entry, ok := a.GetEntry("file:/var/log/app.log"); !ok || entry.FileID != "2049:1234" || entry.Offset != "42" || entry.TailingMode != "beginning" {
+		t.Fatalf("GetEntry() = %+v, %v", entry, ok)
+	}
+	if _, ok := a.GetEntry("file:/var/log/missing.log"); ok {
+		t.Fatal("GetEntry() found a missing identifier")
 	}
 	if err := a.flushRegistry(); err != nil {
 		t.Fatal(err)
@@ -36,11 +39,11 @@ func TestRegistryFileIDRoundTrip(t *testing.T) {
 	if got := restored.GetOffset("file:/var/log/app.log"); got != "42" {
 		t.Fatalf("restored offset = %q, want 42", got)
 	}
-	if got := restored.GetFileID("file:/var/log/app.log"); got != "2049:1234" {
-		t.Fatalf("restored FileID = %q, want 2049:1234", got)
+	if entry, _ := restored.GetEntry("file:/var/log/app.log"); entry.FileID != "2049:1234" {
+		t.Fatalf("restored FileID = %q, want 2049:1234", entry.FileID)
 	}
-	if got := restored.GetFileID("file:/var/log/old.log"); got != "" {
-		t.Fatalf("restored FileID = %q, want empty", got)
+	if entry, _ := restored.GetEntry("file:/var/log/old.log"); entry.FileID != "" {
+		t.Fatalf("restored FileID = %q, want empty", entry.FileID)
 	}
 }
 
@@ -56,7 +59,7 @@ func TestRegistryWithoutFileIDLoads(t *testing.T) {
 	if got := a.GetOffset("file:/var/log/app.log"); got != "42" {
 		t.Fatalf("offset = %q, want 42", got)
 	}
-	if got := a.GetFileID("file:/var/log/app.log"); got != "" {
-		t.Fatalf("FileID = %q, want empty", got)
+	if entry, _ := a.GetEntry("file:/var/log/app.log"); entry.FileID != "" {
+		t.Fatalf("FileID = %q, want empty", entry.FileID)
 	}
 }

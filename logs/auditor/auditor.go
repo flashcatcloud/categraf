@@ -32,9 +32,10 @@ const registryAPIVersion = 2
 type Registry interface {
 	GetOffset(identifier string) string
 	GetTailingMode(identifier string) string
-	// GetFileID returns the identity of the file the offset was read from, or
-	// an empty string when unknown (non-file sources, older registry files).
-	GetFileID(identifier string) string
+	// GetEntry returns a copy of one committed entry. Use it when several of
+	// its fields are needed together (offset, tailing mode and file identity):
+	// separate getters can observe different commits in between.
+	GetEntry(identifier string) (RegistryEntry, bool)
 }
 
 // A RegistryEntry represents an entry in the registry where we keep track
@@ -131,34 +132,28 @@ func (a *RegistryAuditor) Channel() chan *message.Message {
 // GetOffset returns the last committed offset for a given identifier,
 // returns an empty string if it does not exist.
 func (a *RegistryAuditor) GetOffset(identifier string) string {
-	r := a.readOnlyRegistryCopy()
-	entry, exists := r[identifier]
-	if !exists {
-		return ""
-	}
+	entry, _ := a.GetEntry(identifier)
 	return entry.Offset
 }
 
 // GetTailingMode returns the last committed offset for a given identifier,
 // returns an empty string if it does not exist.
 func (a *RegistryAuditor) GetTailingMode(identifier string) string {
-	r := a.readOnlyRegistryCopy()
-	entry, exists := r[identifier]
-	if !exists {
-		return ""
-	}
+	entry, _ := a.GetEntry(identifier)
 	return entry.TailingMode
 }
 
-// GetFileID returns the identity of the file the committed offset belongs to,
-// returns an empty string if it is unknown.
-func (a *RegistryAuditor) GetFileID(identifier string) string {
-	r := a.readOnlyRegistryCopy()
-	entry, exists := r[identifier]
-	if !exists {
-		return ""
+// GetEntry returns a copy of the committed entry for identifier, taken under
+// the registry lock so its fields come from the same commit. It copies only
+// that entry, not the whole registry.
+func (a *RegistryAuditor) GetEntry(identifier string) (RegistryEntry, bool) {
+	a.registryMutex.Lock()
+	defer a.registryMutex.Unlock()
+	entry, exists := a.registry[identifier]
+	if !exists || entry == nil {
+		return RegistryEntry{}, false
 	}
-	return entry.FileID
+	return *entry, true
 }
 
 // run keeps up to date the registry depending on different events

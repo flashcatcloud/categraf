@@ -387,20 +387,39 @@ func TestPausedPodSourceResumesReplacedFileFromStart(t *testing.T) {
 	}
 }
 
-func TestCheckResumeOffset(t *testing.T) {
+// startTailerAt starts a tailer on path from offset as the scanner would after
+// reading a registry entry with the given file identity, and returns the
+// position it actually starts reading from.
+func startTailerAt(t *testing.T, path string, recordedFileID string, offset int64, whence int) (*Tailer, chan *message.Message) {
+	t.Helper()
+	output := make(chan *message.Message, 8)
+	source := newTestFileSource(path)
+	tailer := NewTailerWithCloseTimeout(output, NewFile(path, source, false), 5*time.Millisecond, NewDecoderFromSource(source), 150*time.Millisecond)
+	tailer.resumeFileID = recordedFileID
+	if err := tailer.Start(offset, whence); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(tailer.Stop)
+	return tailer, output
+}
+
+func TestTailerResumeOffset(t *testing.T) {
 	dir := t.TempDir()
-	write := func(name, content string) string {
+	path := filepath.Join(dir, "app.log")
+	other := filepath.Join(dir, "other.log")
+	writeTestFile(t, path, []byte("0123456789"))
+	writeTestFile(t, other, []byte("0123456789"))
+	idOf := func(p string) string {
 		t.Helper()
-		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		f, err := openFile(p)
+		if err != nil {
 			t.Fatal(err)
 		}
-		return path
+		defer f.Close()
+		return fileIDOf(f)
 	}
-	path := write("app.log", "0123456789")
-	other := write("other.log", "0123456789")
-	if fileIDAt(path) == "" || fileIDAt(path) == fileIDAt(other) {
-		t.Fatalf("file identities not usable: %q, %q", fileIDAt(path), fileIDAt(other))
+	if idOf(path) == "" || idOf(path) == idOf(other) {
+		t.Fatalf("file identities not usable: %q, %q", idOf(path), idOf(other))
 	}
 
 	for _, tc := range []struct {
@@ -412,18 +431,70 @@ func TestCheckResumeOffset(t *testing.T) {
 	}{
 		{name: "no recorded identity, offset within size", offset: 4, whence: io.SeekStart, want: 4},
 		{name: "no recorded identity, offset past size", offset: 40, whence: io.SeekStart, want: 0},
-		{name: "same file", recorded: fileIDAt(path), offset: 4, whence: io.SeekStart, want: 4},
-		{name: "replaced file longer than offset", recorded: fileIDAt(other), offset: 4, whence: io.SeekStart, want: 0},
-		{name: "seek from end is left alone", recorded: fileIDAt(other), offset: 0, whence: io.SeekEnd, want: 0},
+		{name: "same file", recorded: idOf(path), offset: 4, whence: io.SeekStart, want: 4},
+		{name: "replaced file longer than offset", recorded: idOf(other), offset: 4, whence: io.SeekStart, want: 0},
+		{name: "seek from end is left alone", recorded: idOf(other), offset: 0, whence: io.SeekEnd, want: 10},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			reg := newTestRegistry()
-			reg.SetFileID("file:"+path, tc.recorded)
-			s := &Scanner{registry: reg}
-			if got := s.checkResumeOffset("file:"+path, path, tc.offset, tc.whence); got != tc.want {
-				t.Fatalf("checkResumeOffset() = %d, want %d", got, tc.want)
+			tailer, _ := startTailerAt(t, path, tc.recorded, tc.offset, tc.whence)
+			if got := tailer.GetReadOffset(); got != tc.want {
+				t.Fatalf("read offset = %d, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+// The identity must be checked on the handle the tailer reads, not on an
+// earlier open of the path: a rotation after the registry was read but before
+// the tailer opened the path would otherwise go unnoticed.
+func TestTailerChecksIdentityOfOpenedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.log")
+	writeTestFile(t, path, []byte("old-0\n"))
+	f, err := openFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorded := fileIDOf(f)
+	f.Close()
+
+	// The scanner has read (offset 6, identity of the old file); the file is
+	// rotated before the tailer opens the path.
+	if err := os.Rename(path, path+".1"); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, path, []byte("new-0\nnew-1\n"))
+
+	_, output := startTailerAt(t, path, recorded, 6, io.SeekStart)
+	select {
+	case msg := <-output:
+		if string(msg.Content) != "new-0" {
+			t.Fatalf("first message %q, want new-0", msg.Content)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no message")
+	}
+}
+
+// Offset, tailing mode and file identity must come from one registry entry:
+// separate getters can see different commits and pair an offset with the
+// identity of another file.
+func TestStartNewTailerReadsOneRegistryEntry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.log")
+	writeTestFile(t, path, []byte("line-0\n"))
+	reg := newTestRegistry()
+	output := make(chan *message.Message, 8)
+	scanner := NewScanner(logsconfig.NewLogSources(), 10, 1000, 5, newTestPipelineProvider(output),
+		reg, 5*time.Millisecond, false, time.Second, 150*time.Millisecond)
+	defer scanner.Stop()
+
+	scanner.addSource(newTestFileSource(path))
+	select {
+	case <-output:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no message")
+	}
+	if n := reg.SplitReads(); n != 0 {
+		t.Fatalf("scanner made %d separate GetOffset/GetTailingMode reads", n)
 	}
 }
 

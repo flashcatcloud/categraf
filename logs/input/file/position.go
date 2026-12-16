@@ -12,16 +12,14 @@ import (
 	"strconv"
 
 	logsconfig "flashcat.cloud/categraf/config/logs"
-	"flashcat.cloud/categraf/logs/auditor"
 )
 
-// Position returns the position from where logs should be collected.
-func Position(registry auditor.Registry, identifier string, mode logsconfig.TailingMode) (int64, int, error) {
+// Position returns the position from where logs should be collected, given
+// the committed offset value from the registry (empty when there is none).
+func Position(value string, mode logsconfig.TailingMode) (int64, int, error) {
 	var offset int64
 	var whence int
 	var err error
-
-	value := registry.GetOffset(identifier)
 
 	switch {
 	case mode == logsconfig.ForceBeginning:

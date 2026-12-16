@@ -8,7 +8,6 @@
 package file
 
 import (
-	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -438,15 +437,17 @@ func (s *Scanner) startNewTailer(file *File, m logsconfig.TailingMode) bool {
 
 	tailer := s.createTailer(file, s.pipelineProvider.NextPipelineChan())
 
-	var offset int64
-	var whence int
-	mode := s.handleTailingModeChange(tailer.Identifier(), m)
+	// Read the committed entry once: its tailing mode, offset and file
+	// identity must come from the same commit.
+	entry, _ := s.registry.GetEntry(tailer.Identifier())
+	mode := s.handleTailingModeChange(tailer.Identifier(), entry.TailingMode, m)
 
-	offset, whence, err := Position(s.registry, tailer.Identifier(), mode)
+	offset, whence, err := Position(entry.Offset, mode)
 	if err != nil {
 		log.Println("W! Could not recover offset for file with path", file.Path, err)
 	}
-	offset = s.checkResumeOffset(tailer.Identifier(), file.Path, offset, whence)
+	// The tailer checks the identity against the file it actually opens.
+	tailer.resumeFileID = entry.FileID
 
 	if util.Debug() {
 		log.Printf("Starting a new tailer for: %s (offset: %d, whence: %d) for tailer key %s\n", file.Path, offset, whence, file.GetScanKey())
@@ -459,35 +460,6 @@ func (s *Scanner) startNewTailer(file *File, m logsconfig.TailingMode) bool {
 
 	s.tailers[tailer.file.GetScanKey()] = tailer
 	return true
-}
-
-// checkResumeOffset returns 0 instead of a recorded offset that belongs to a
-// different file, otherwise offset unchanged. Offsets are keyed by path, so
-// after a rotation while no tailer was reading the path (a paused or removed
-// pod source, or the agent was down) the recorded offset may come from the
-// previous file. Reading the replacement from that offset would skip its
-// first lines. The file is treated as replaced when its identity differs from
-// the one recorded with the offset, or when it is shorter than the offset
-// (also covers registries written before identities were recorded).
-func (s *Scanner) checkResumeOffset(identifier, path string, offset int64, whence int) int64 {
-	if whence != io.SeekStart || offset <= 0 {
-		return offset
-	}
-	current, err := os.Stat(path)
-	if err != nil {
-		return offset
-	}
-	if recorded := s.registry.GetFileID(identifier); recorded != "" {
-		if id := fileIDAt(path); id != "" && id != recorded {
-			log.Printf("I! %s was replaced since offset %d was recorded, reading it from the beginning", path, offset)
-			return 0
-		}
-	}
-	if current.Size() < offset {
-		log.Printf("I! %s is shorter (%d bytes) than the recorded offset %d, reading it from the beginning", path, current.Size(), offset)
-		return 0
-	}
-	return offset
 }
 
 // shouldIgnore resolves symlinks in /var/log/containers in order to use that redirection
@@ -554,11 +526,11 @@ func (s *Scanner) shouldIgnore(file *File) bool {
 // "end" (2). If the tailing mode is set to forceEnd or forceBeginning it will remain unchanged.
 // If (1) then the resulting tailing mode if "beginning" in order to honor existing offset to avoid duplicated lines to be sent.
 // If (2) then the resulting tailing mode is "forceEnd" to drop any saved offset and tail from the end of the file.
-func (s *Scanner) handleTailingModeChange(tailerID string, currentTailingMode logsconfig.TailingMode) logsconfig.TailingMode {
+func (s *Scanner) handleTailingModeChange(tailerID string, previous string, currentTailingMode logsconfig.TailingMode) logsconfig.TailingMode {
 	if currentTailingMode == logsconfig.ForceBeginning || currentTailingMode == logsconfig.ForceEnd {
 		return currentTailingMode
 	}
-	previousMode, _ := logsconfig.TailingModeFromString(s.registry.GetTailingMode(tailerID))
+	previousMode, _ := logsconfig.TailingModeFromString(previous)
 	if previousMode != currentTailingMode {
 		log.Printf("Tailing mode changed for %v. Was: %v: Now: %v\n", tailerID, previousMode, currentTailingMode)
 		if currentTailingMode == logsconfig.Beginning {
