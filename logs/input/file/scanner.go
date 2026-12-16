@@ -437,14 +437,17 @@ func (s *Scanner) startNewTailer(file *File, m logsconfig.TailingMode) bool {
 
 	tailer := s.createTailer(file, s.pipelineProvider.NextPipelineChan())
 
-	var offset int64
-	var whence int
-	mode := s.handleTailingModeChange(tailer.Identifier(), m)
+	// Read the committed entry once: its tailing mode, offset and file
+	// identity must come from the same commit.
+	entry, _ := s.registry.GetEntry(tailer.Identifier())
+	mode := s.handleTailingModeChange(tailer.Identifier(), entry.TailingMode, m)
 
-	offset, whence, err := Position(s.registry, tailer.Identifier(), mode)
+	offset, whence, err := Position(entry.Offset, mode)
 	if err != nil {
 		log.Println("W! Could not recover offset for file with path", file.Path, err)
 	}
+	// The tailer checks the identity against the file it actually opens.
+	tailer.resumeFileID = entry.FileID
 
 	if util.Debug() {
 		log.Printf("Starting a new tailer for: %s (offset: %d, whence: %d) for tailer key %s\n", file.Path, offset, whence, file.GetScanKey())
@@ -523,11 +526,11 @@ func (s *Scanner) shouldIgnore(file *File) bool {
 // "end" (2). If the tailing mode is set to forceEnd or forceBeginning it will remain unchanged.
 // If (1) then the resulting tailing mode if "beginning" in order to honor existing offset to avoid duplicated lines to be sent.
 // If (2) then the resulting tailing mode is "forceEnd" to drop any saved offset and tail from the end of the file.
-func (s *Scanner) handleTailingModeChange(tailerID string, currentTailingMode logsconfig.TailingMode) logsconfig.TailingMode {
+func (s *Scanner) handleTailingModeChange(tailerID string, previous string, currentTailingMode logsconfig.TailingMode) logsconfig.TailingMode {
 	if currentTailingMode == logsconfig.ForceBeginning || currentTailingMode == logsconfig.ForceEnd {
 		return currentTailingMode
 	}
-	previousMode, _ := logsconfig.TailingModeFromString(s.registry.GetTailingMode(tailerID))
+	previousMode, _ := logsconfig.TailingModeFromString(previous)
 	if previousMode != currentTailingMode {
 		log.Printf("Tailing mode changed for %v. Was: %v: Now: %v\n", tailerID, previousMode, currentTailingMode)
 		if currentTailingMode == logsconfig.Beginning {

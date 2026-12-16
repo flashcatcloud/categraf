@@ -13,6 +13,7 @@ import (
 
 	coreconfig "flashcat.cloud/categraf/config"
 	logsconfig "flashcat.cloud/categraf/config/logs"
+	"flashcat.cloud/categraf/logs/auditor"
 	"flashcat.cloud/categraf/logs/message"
 )
 
@@ -58,13 +59,47 @@ type testRegistry struct {
 	mu      sync.Mutex
 	offsets map[string]string
 	modes   map[string]string
+	fileIDs map[string]string
+	// splitReads counts GetOffset/GetTailingMode calls, which the scanner
+	// must not use when starting a tailer (see GetEntry).
+	splitReads int
 }
 
 func newTestRegistry() *testRegistry {
 	return &testRegistry{
 		offsets: make(map[string]string),
 		modes:   make(map[string]string),
+		fileIDs: make(map[string]string),
 	}
+}
+
+// Commit stands in for the auditor: it records a delivered message's offset
+// together with the identity of the file it was read from.
+func (r *testRegistry) Commit(msg *message.Message) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.offsets[msg.Origin.Identifier] = msg.Origin.Offset
+	r.modes[msg.Origin.Identifier] = "beginning"
+	r.fileIDs[msg.Origin.Identifier] = msg.Origin.FileID
+}
+
+func (r *testRegistry) SetFileID(identifier, fileID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.fileIDs[identifier] = fileID
+}
+
+func (r *testRegistry) GetEntry(identifier string) (auditor.RegistryEntry, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	offset, ok := r.offsets[identifier]
+	return auditor.RegistryEntry{Offset: offset, TailingMode: r.modes[identifier], FileID: r.fileIDs[identifier]}, ok
+}
+
+func (r *testRegistry) SplitReads() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.splitReads
 }
 
 func (r *testRegistry) Set(identifier, offset, mode string) {
@@ -77,12 +112,14 @@ func (r *testRegistry) Set(identifier, offset, mode string) {
 func (r *testRegistry) GetOffset(identifier string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.splitReads++
 	return r.offsets[identifier]
 }
 
 func (r *testRegistry) GetTailingMode(identifier string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.splitReads++
 	return r.modes[identifier]
 }
 

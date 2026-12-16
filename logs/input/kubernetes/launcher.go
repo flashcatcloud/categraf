@@ -255,11 +255,16 @@ func (l *Launcher) getSource(pod *kubernetes.Pod, container kubernetes.Container
 			logsSource = shortImageName
 		}
 		rules := make([]*logsconfig.ProcessingRule, 0)
-		ruleStr, ok := pod.Metadata.Annotations[AnnotationRuleKey]
-		if ok {
-			err = json.Unmarshal([]byte(ruleStr), &rules)
-			if err != nil {
-				log.Printf("pod rule %s unmarshal error %s", ruleStr, err)
+		// A blank value means no rules and "[]" clears them on purpose. A value
+		// that does not parse must not fall back to an empty rule set: the
+		// source would pass validation, a running tailer would switch to it,
+		// and lines previously masked would be sent in clear text. Refuse the
+		// source instead, the same way an invalid rule pattern is refused, so
+		// collection for this container pauses until the annotation is fixed.
+		// The next tailer resumes from the recorded offset.
+		if ruleStr := strings.TrimSpace(pod.Metadata.Annotations[AnnotationRuleKey]); ruleStr != "" {
+			if err := json.Unmarshal([]byte(ruleStr), &rules); err != nil {
+				return nil, fmt.Errorf("invalid %s annotation, collection paused until it is fixed: %v", AnnotationRuleKey, err)
 			}
 		}
 		topic := pod.Metadata.Annotations[AnnotationTopicKey]

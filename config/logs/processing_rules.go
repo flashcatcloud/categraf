@@ -38,7 +38,11 @@ type ProcessingRule struct {
 // - a valid type
 // - a valid pattern that compiles
 func ValidateProcessingRules(rules []*ProcessingRule) error {
-	for _, rule := range rules {
+	for i, rule := range rules {
+		// A JSON null element, e.g. a pod annotation of [null], decodes to nil.
+		if rule == nil {
+			return fmt.Errorf("processing rule #%d is empty", i+1)
+		}
 		if rule.Name == "" {
 			return fmt.Errorf("all processing rules must have a name")
 		}
@@ -65,7 +69,10 @@ func ValidateProcessingRules(rules []*ProcessingRule) error {
 
 // CompileProcessingRules compiles all processing rule regular expressions.
 func CompileProcessingRules(rules []*ProcessingRule) error {
-	for _, rule := range rules {
+	for i, rule := range rules {
+		if rule == nil {
+			return fmt.Errorf("processing rule #%d is empty", i+1)
+		}
 		re, err := regexp.Compile(rule.Pattern)
 		if err != nil {
 			return err

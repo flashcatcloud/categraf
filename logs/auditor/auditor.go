@@ -32,6 +32,10 @@ const registryAPIVersion = 2
 type Registry interface {
 	GetOffset(identifier string) string
 	GetTailingMode(identifier string) string
+	// GetEntry returns a copy of one committed entry. Use it when several of
+	// its fields are needed together (offset, tailing mode and file identity):
+	// separate getters can observe different commits in between.
+	GetEntry(identifier string) (RegistryEntry, bool)
 }
 
 // A RegistryEntry represents an entry in the registry where we keep track
@@ -40,6 +44,11 @@ type RegistryEntry struct {
 	LastUpdated time.Time
 	Offset      string
 	TailingMode string
+	// FileID identifies the file Offset belongs to (inode, or volume serial
+	// number and file index on Windows). Offsets are keyed by path, so after a
+	// rotation it tells whether the path still holds the same file. Optional:
+	// registries written by older versions do not have it.
+	FileID string `json:",omitempty"`
 }
 
 // JSONRegistry represents the registry that will be written on disk
@@ -123,23 +132,28 @@ func (a *RegistryAuditor) Channel() chan *message.Message {
 // GetOffset returns the last committed offset for a given identifier,
 // returns an empty string if it does not exist.
 func (a *RegistryAuditor) GetOffset(identifier string) string {
-	r := a.readOnlyRegistryCopy()
-	entry, exists := r[identifier]
-	if !exists {
-		return ""
-	}
+	entry, _ := a.GetEntry(identifier)
 	return entry.Offset
 }
 
 // GetTailingMode returns the last committed offset for a given identifier,
 // returns an empty string if it does not exist.
 func (a *RegistryAuditor) GetTailingMode(identifier string) string {
-	r := a.readOnlyRegistryCopy()
-	entry, exists := r[identifier]
-	if !exists {
-		return ""
-	}
+	entry, _ := a.GetEntry(identifier)
 	return entry.TailingMode
+}
+
+// GetEntry returns a copy of the committed entry for identifier, taken under
+// the registry lock so its fields come from the same commit. It copies only
+// that entry, not the whole registry.
+func (a *RegistryAuditor) GetEntry(identifier string) (RegistryEntry, bool) {
+	a.registryMutex.Lock()
+	defer a.registryMutex.Unlock()
+	entry, exists := a.registry[identifier]
+	if !exists || entry == nil {
+		return RegistryEntry{}, false
+	}
+	return *entry, true
 }
 
 // run keeps up to date the registry depending on different events
@@ -162,7 +176,7 @@ func (a *RegistryAuditor) run() {
 				return
 			}
 			// update the registry with new entry
-			a.updateRegistry(msg.Origin.Identifier, msg.Origin.Offset, msg.Origin.LogSource.Config.TailingMode)
+			a.updateRegistry(msg.Origin.Identifier, msg.Origin.Offset, msg.Origin.LogSource.Config.TailingMode, msg.Origin.FileID)
 		case <-cleanUpTicker.C:
 			// remove expired offsets from registry
 			a.cleanupRegistry()
@@ -214,7 +228,7 @@ func (a *RegistryAuditor) cleanupRegistry() {
 }
 
 // updateRegistry updates the registry entry matching identifier with new the offset and timestamp
-func (a *RegistryAuditor) updateRegistry(identifier string, offset string, tailingMode string) {
+func (a *RegistryAuditor) updateRegistry(identifier string, offset string, tailingMode string, fileID string) {
 	a.registryMutex.Lock()
 	defer a.registryMutex.Unlock()
 	if identifier == "" {
@@ -227,6 +241,7 @@ func (a *RegistryAuditor) updateRegistry(identifier string, offset string, taili
 		LastUpdated: time.Now().UTC(),
 		Offset:      offset,
 		TailingMode: tailingMode,
+		FileID:      fileID,
 	}
 }
 

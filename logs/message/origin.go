@@ -21,6 +21,8 @@ type Origin struct {
 	Identifier string
 	LogSource  *logsconfig.LogSource
 	Offset     string
+	// FileID identifies the file Offset belongs to; empty for non-file inputs.
+	FileID     string
 	service    string
 	source     string
 	mergedTags []string

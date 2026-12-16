@@ -34,6 +34,8 @@ func (t *Tailer) setup(offset int64, whence int) error {
 	if err != nil {
 		return err
 	}
+	t.fileID = fileIDOf(f)
+	offset = t.resumeOffset(f, offset, whence)
 	filePos, err := f.Seek(offset, whence)
 	if err != nil {
 		f.Close()
