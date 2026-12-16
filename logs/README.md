@@ -73,6 +73,8 @@ metadata:
 
 创建日志源时，采集器读取 `logstash` 或 `spring-boot`。如果格式写错，采集器会记录警告并继续按文本采集。添加、修改或删除格式注解后，当采集器为同一容器和文件重新发现日志源时，后续转发的消息使用新格式。删除格式注解可恢复文本采集，已转发的消息仍使用原来的格式。
 
+不只是格式注解：修改 Pod 的 annotations 或 labels 后，采集器会为同一容器重新发现日志源，正在读取的文件不会重新打开，后续消息改用新日志源的配置，包括 `log_format`、过滤和脱敏规则（`exclude_at_match`、`include_at_match`、`mask_sequences`）、`topic`、`source`、`service` 和 tags。多行合并（`multi_line` 规则）和编码属于解码器配置，在开始读取文件时确定，修改后需要等文件轮转或重启 Pod 才会生效。
+
 ## source、service 与 tags
 
 - `source`：日志来源类型，输出为 `fcsource`，例如 `spring-boot`、`tomcat`、`nginx`。它不是文件路径，也不参与结构化解析。

@@ -196,15 +196,25 @@ func NewTailerWithCloseTimeout(outputChan chan *message.Message, file *File, sle
 	return t
 }
 
-// refreshPodSource switches formats without reopening the file or modifying
-// the source held by messages that have already been forwarded.
+// refreshPodSource attaches the replacement source for the same container to
+// subsequent messages, without reopening the file or modifying the source held
+// by messages that have already been forwarded.
+//
+// A pod metadata change (annotations, labels) makes the kubernetes launcher
+// remove and re-add the source for every container of the pod. The tailer
+// keeps its scan key, so without this switch it would keep using the stale
+// source and ignore every annotation change until the file rotates or the
+// agent restarts. Settings read per message follow the new source: log_format,
+// processing rules applied by the processor (exclude/include/mask), topic,
+// source, service and tags. The decoder is built once per tailer, so
+// decoder-level settings such as multi_line rules and encoding keep the values
+// the tailer started with.
 func (t *Tailer) refreshPodSource(next *logsconfig.LogSource) {
 	current := t.source.Load()
 	if current == next || current == nil || next == nil || current.Config == nil || next.Config == nil {
 		return
 	}
-	if current.Config.LogFormat == next.Config.LogFormat ||
-		next.Config.Identifier == "" || current.Config.Identifier != next.Config.Identifier {
+	if next.Config.Identifier == "" || current.Config.Identifier != next.Config.Identifier {
 		return
 	}
 	if current.GetSourceType() != logsconfig.KubernetesSourceType || next.GetSourceType() != logsconfig.KubernetesSourceType {

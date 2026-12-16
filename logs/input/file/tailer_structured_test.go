@@ -118,3 +118,72 @@ func TestPodLogFormatChangeKeepsFilePosition(t *testing.T) {
 		}
 	}
 }
+
+// A pod metadata change that leaves log_format untouched (for example a new
+// topic annotation or label) must still reach subsequent messages.
+func TestPodSourceChangeWithoutFormatChange(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "0.log")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	output := make(chan *message.Message, 8)
+	scanner := NewScanner(logsconfig.NewLogSources(), 1, 1000, 5, newTestPipelineProvider(output),
+		newTestRegistry(), 5*time.Millisecond, false, time.Second, 150*time.Millisecond)
+	defer scanner.Stop()
+
+	var previous *message.Message
+	topics := []string{"topic-a", "topic-b", "topic-c"}
+	for i, topic := range topics {
+		source := logsconfig.NewLogSource("ns/pod/app", &logsconfig.LogsConfig{
+			Type: logsconfig.FileType, Path: filepath.Join(dir, "*.log"), Identifier: "container-id",
+			LogFormat: logsconfig.LogFormatLogstash, Topic: topic, Tags: []string{"rev:" + topic},
+		})
+		source.SetSourceType(logsconfig.KubernetesSourceType)
+		source.SetcontainerdFlg("Y")
+		if previous != nil {
+			scanner.removeSource(previous.Origin.LogSource)
+		}
+		scanner.addSource(source)
+		line := fmt.Sprintf("entry-%d", i)
+		if _, err := fmt.Fprintf(f, "2026-01-01T00:00:02Z stdout F %s\n", line); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case msg := <-output:
+			if string(msg.Content) != line || msg.Origin.LogSource != source {
+				t.Fatalf("got %q with topic %q, want %q with %q", msg.Content, msg.Origin.LogSource.Config.Topic, line, topic)
+			}
+			if !containsTag(msg.Origin.Tags(), "rev:"+topic) {
+				t.Fatalf("tags %v do not include rev:%s", msg.Origin.Tags(), topic)
+			}
+			if previous != nil {
+				if got := previous.Origin.LogSource.Config.Topic; got != topics[i-1] {
+					t.Fatalf("previous message topic changed to %q", got)
+				}
+				if inputs := previous.Origin.LogSource.GetInputs(); len(inputs) != 0 {
+					t.Fatalf("old source still tracking %v", inputs)
+				}
+			}
+			if inputs := source.GetInputs(); len(inputs) != 1 || inputs[0] != path {
+				t.Fatalf("current source tracks %v, want %s", inputs, path)
+			}
+			previous = msg
+			scanner.scan()
+		case <-time.After(2 * time.Second):
+			t.Fatalf("missing %q with topic %q", line, topic)
+		}
+	}
+}
+
+func containsTag(tags []string, want string) bool {
+	for _, tag := range tags {
+		if tag == want {
+			return true
+		}
+	}
+	return false
+}
