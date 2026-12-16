@@ -4,7 +4,6 @@ package file
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -72,7 +71,7 @@ func TestReloadResumeAfterRotation(t *testing.T) {
 				reg.Set(msg.Origin.Identifier, msg.Origin.Offset, tc.mode)
 				reg.SetFileID(msg.Origin.Identifier, msg.Origin.FileID)
 			}, "old-0", "old-1")
-			if reg.GetFileID(id) == "" {
+			if entry, _ := reg.GetEntry(id); entry.FileID == "" {
 				t.Fatal("acknowledged offset has no file identity")
 			}
 			acked := reg.GetOffset(id)
@@ -99,13 +98,14 @@ func TestReloadResumeAfterRotation(t *testing.T) {
 			next := newTestRegistry()
 			next.Set(id, acked, tc.mode)
 			if !tc.legacy {
-				next.SetFileID(id, reg.GetFileID(id))
+				entry, _ := reg.GetEntry(id)
+				next.SetFileID(id, entry.FileID)
 			}
 			output = make(chan *message.Message, 32)
 			second := NewScanner(logsconfig.NewLogSources(), 10, 1000, 5, newTestPipelineProvider(output),
 				next, 5*time.Millisecond, false, time.Second, 150*time.Millisecond)
 			defer second.Stop()
-			second.Resume(first, map[string]auditor.RegistryEntry{id: {Offset: acked, TailingMode: tc.mode, FileID: next.GetFileID(id)}})
+			second.Resume(first, map[string]auditor.RegistryEntry{id: {Offset: acked, TailingMode: tc.mode, FileID: func() string { e, _ := next.GetEntry(id); return e.FileID }()}})
 			second.addSource(source())
 			expectLines(t, output, nil, tc.want...)
 			select {
@@ -117,36 +117,52 @@ func TestReloadResumeAfterRotation(t *testing.T) {
 	}
 }
 
-func TestReloadCheckResumeOffset(t *testing.T) {
+// A start the old pipeline never acknowledged is carried over by Resume. It
+// belongs to the file the old tailer had open, so an identity the registry
+// recorded for an earlier file at the same path must not reset it to 0.
+func TestReloadResumeUnacknowledgedStart(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "app.log")
+	writeTestFile(t, path, []byte("pre-0\npre-1\n"))
 	other := filepath.Join(dir, "other.log")
-	writeTestFile(t, path, []byte("0123456789"))
-	writeTestFile(t, other, []byte("0123456789"))
-	if fileIDAt(path) == "" || fileIDAt(path) == fileIDAt(other) {
-		t.Fatalf("file identities not usable: %q, %q", fileIDAt(path), fileIDAt(other))
+	writeTestFile(t, other, []byte("x\n"))
+	f, err := openFile(other)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range []struct {
-		name     string
-		recorded string
-		offset   int64
-		whence   int
-		want     int64
-	}{
-		{name: "legacy entry, offset within size", offset: 4, whence: io.SeekStart, want: 4},
-		{name: "legacy entry, offset past size", offset: 40, whence: io.SeekStart, want: 0},
-		{name: "same file", recorded: fileIDAt(path), offset: 4, whence: io.SeekStart, want: 4},
-		{name: "replaced file longer than offset", recorded: fileIDAt(other), offset: 4, whence: io.SeekStart, want: 0},
-		{name: "seek from end is left alone", recorded: fileIDAt(other), offset: 0, whence: io.SeekEnd, want: 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			reg := newTestRegistry()
-			reg.SetFileID("file:"+path, tc.recorded)
-			s := &Scanner{registry: reg}
-			if got := s.checkResumeOffset("file:"+path, path, tc.offset, tc.whence); got != tc.want {
-				t.Fatalf("checkResumeOffset() = %d, want %d", got, tc.want)
-			}
-		})
+	otherID := fileIDOf(f)
+	_ = f.Close()
+	id := "file:" + path
+	source := func() *logsconfig.LogSource {
+		return logsconfig.NewLogSource("app", &logsconfig.LogsConfig{Type: logsconfig.FileType, Path: path, TailingMode: "end"})
+	}
+
+	output := make(chan *message.Message, 32)
+	first := NewScanner(logsconfig.NewLogSources(), 10, 1000, 5, newTestPipelineProvider(output),
+		newTestRegistry(), 5*time.Millisecond, false, time.Second, 150*time.Millisecond)
+	first.addSource(source())
+	waitUntil(t, time.Second, "tailer at end", func() bool {
+		tailer := first.tailers[NewFile(path, nil, false).GetScanKey()]
+		return tailer != nil && tailer.GetReadOffset() == int64(len("pre-0\npre-1\n"))
+	})
+	appendLines(t, path, "new-0")
+	first.Stop()
+
+	// The registry still holds an identity from an earlier file at path,
+	// without an offset for the running file.
+	next := newTestRegistry()
+	next.SetFileID(id, otherID)
+	output = make(chan *message.Message, 32)
+	second := NewScanner(logsconfig.NewLogSources(), 10, 1000, 5, newTestPipelineProvider(output),
+		next, 5*time.Millisecond, false, time.Second, 150*time.Millisecond)
+	defer second.Stop()
+	second.Resume(first, nil)
+	second.addSource(source())
+	expectLines(t, output, nil, "new-0")
+	select {
+	case msg := <-output:
+		t.Fatalf("unexpected extra message %q", msg.Content)
+	case <-time.After(100 * time.Millisecond):
 	}
 }
 
