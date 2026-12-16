@@ -8,8 +8,6 @@
 package processor
 
 import (
-	"time"
-
 	"flashcat.cloud/categraf/logs/message"
 	"flashcat.cloud/categraf/logs/pb"
 )
@@ -25,7 +23,7 @@ func (p *protoEncoder) Encode(msg *message.Message, redactedMsg []byte) ([]byte,
 	return (&pb.Log{
 		Message:   toValidUtf8(redactedMsg),
 		Status:    msg.GetStatus(),
-		Timestamp: time.Now().UTC().UnixNano(),
+		Timestamp: eventTime(msg).UnixNano(),
 		Hostname:  msg.GetHostname(),
 		Service:   msg.Origin.Service(),
 		Source:    msg.Origin.Source(),

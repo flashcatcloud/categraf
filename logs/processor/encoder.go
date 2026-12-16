@@ -8,6 +8,7 @@
 package processor
 
 import (
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -17,6 +18,13 @@ import (
 // Encoder turns a message into a raw byte array ready to be sent.
 type Encoder interface {
 	Encode(msg *message.Message, redactedMsg []byte) ([]byte, error)
+}
+
+func eventTime(msg *message.Message) time.Time {
+	if msg.Timestamp.IsZero() {
+		return time.Now().UTC()
+	}
+	return msg.Timestamp.UTC()
 }
 
 // toValidUtf8 ensures all characters are UTF-8.

@@ -37,6 +37,13 @@ const (
 	HZGB2312 string = "hz-gb2312"
 	GBK      string = "gbk"
 	BIG5     string = "big5"
+
+	// LogFormatLogstash parses Logstash JSON events, as produced by Spring Boot
+	// with logging.structured.format.file=logstash.
+	LogFormatLogstash string = "logstash"
+	// LogFormatSpringBoot parses Logstash JSON events and falls back to Spring
+	// Boot's plain-text log headers.
+	LogFormatSpringBoot string = "spring-boot"
 )
 
 // LogsConfig represents a log source config, which can be for instance
@@ -51,9 +58,13 @@ type (
 		Topic       string `mapstructure:"topic" json:"topic" toml:"topic"`
 		Accuracy    string `mapstructure:"accuracy" json:"accuracy" toml:"accuracy"`
 
-		Encoding     string   `mapstructure:"encoding" json:"encoding" toml:"encoding"`                   // File
-		ExcludePaths []string `mapstructure:"exclude_paths" json:"exclude_paths" toml:"exclude_paths"`    // File
-		TailingMode  string   `mapstructure:"start_position" json:"start_position" toml:"start_position"` // File
+		Encoding       string   `mapstructure:"encoding" json:"encoding" toml:"encoding"`                         // File
+		ExcludePaths   []string `mapstructure:"exclude_paths" json:"exclude_paths" toml:"exclude_paths"`          // File
+		TailingMode    string   `mapstructure:"start_position" json:"start_position" toml:"start_position"`       // File
+		LogFormat      string   `mapstructure:"log_format" json:"log_format" toml:"log_format"`                   // File
+		KeepRawContent *bool    `mapstructure:"keep_raw_content" json:"keep_raw_content" toml:"keep_raw_content"` // File, structured parsing only
+		MDCAllowKeys   []string `mapstructure:"mdc_allow_keys" json:"mdc_allow_keys" toml:"mdc_allow_keys"`       // File, structured parsing only
+		MDCDenyKeys    []string `mapstructure:"mdc_deny_keys" json:"mdc_deny_keys" toml:"mdc_deny_keys"`          // File, structured parsing only
 
 		IncludeUnits  []string `mapstructure:"include_units" json:"include_units" toml:"include_units"`    // Journald
 		ExcludeUnits  []string `mapstructure:"exclude_units" json:"exclude_units" toml:"exclude_units"`    // Journald
@@ -126,7 +137,27 @@ func (mode TailingMode) String() string {
 	return ""
 }
 
-// Validate returns an error if the config is misconfigured
+// KeepRawContentEnabled reports whether to include the line after masking in JSON output.
+// It defaults to true.
+func (c *LogsConfig) KeepRawContentEnabled() bool {
+	if c.KeepRawContent == nil {
+		return true
+	}
+	return *c.KeepRawContent
+}
+
+// ParseLogFormat normalizes a supported application log format.
+func ParseLogFormat(value string) (string, bool) {
+	format := strings.ToLower(strings.TrimSpace(value))
+	switch format {
+	case LogFormatLogstash, LogFormatSpringBoot:
+		return format, true
+	default:
+		return "", false
+	}
+}
+
+// Validate returns an error if the config is misconfigured.
 func (c *LogsConfig) Validate() error {
 	switch {
 	case c.Type == "":
@@ -146,6 +177,14 @@ func (c *LogsConfig) Validate() error {
 		return fmt.Errorf("tcp source must have a port")
 	case c.Type == UDPType && c.Port == 0:
 		return fmt.Errorf("udp source must have a port")
+	}
+	if c.LogFormat != "" {
+		if c.Type != FileType {
+			return fmt.Errorf("log_format is only supported for file sources")
+		}
+		if _, ok := ParseLogFormat(c.LogFormat); !ok {
+			return fmt.Errorf("unsupported log_format '%v' for %v", c.LogFormat, c.Path)
+		}
 	}
 	err := ValidateProcessingRules(c.ProcessingRules)
 	if err != nil {

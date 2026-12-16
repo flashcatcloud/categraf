@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	logsconfig "flashcat.cloud/categraf/config/logs"
 )
 
 func TestLogsValidateAndFileCloseTimeout(t *testing.T) {
@@ -92,5 +94,81 @@ func TestInitConfigLogsFileCloseTimeoutValidation(t *testing.T) {
 	}
 	if got := FileCloseTimeout(); got != 25*time.Second {
 		t.Fatalf("FileCloseTimeout() = %v, want 25s", got)
+	}
+}
+
+func TestInitConfigLogFormatMapping(t *testing.T) {
+	original := Config
+	t.Cleanup(func() { Config = original })
+
+	writeConfigs := func(t *testing.T, logsToml string) string {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[global]\nhostname = \"test-host\"\n"), 0644); err != nil {
+			t.Fatalf("write config.toml: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "logs.toml"), []byte(logsToml), 0644); err != nil {
+			t.Fatalf("write logs.toml: %v", err)
+		}
+		return dir
+	}
+
+	dir := writeConfigs(t, `[logs]
+enable = true
+tags = ["namespace:spring-boot", "profile:pre"]
+[[logs.items]]
+type = "file"
+path = "/var/log/app/spring.log"
+log_format = "spring-boot"
+`)
+	if err := InitConfig(dir, 0, false, false, 0, ""); err != nil {
+		t.Fatalf("InitConfig() unexpected error: %v", err)
+	}
+	if len(Config.Logs.Items) != 1 {
+		t.Fatalf("items = %d, want 1", len(Config.Logs.Items))
+	}
+	if got, want := Config.Logs.Items[0].LogFormat, "spring-boot"; got != want {
+		t.Fatalf("LogFormat = %q, want %q", got, want)
+	}
+	if got, want := Config.Logs.Tags, []string{"namespace:spring-boot", "profile:pre"}; len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("logs.tags = %v, want %v", got, want)
+	}
+
+	invalidDir := writeConfigs(t, `[logs]
+enable = true
+[[logs.items]]
+type = "file"
+path = "/var/log/app/spring.log"
+log_format = "json"
+`)
+	if err := InitConfig(invalidDir, 0, false, false, 0, ""); err != nil {
+		t.Fatalf("InitConfig() should leave per-item validation to the logs agent: %v", err)
+	}
+	if err := Config.Logs.Items[0].Validate(); err == nil {
+		t.Fatal("item Validate() expected an error for an unsupported log_format")
+	}
+}
+
+func TestNewLogSourceSetsGlobalTags(t *testing.T) {
+	old := Config
+	t.Cleanup(func() { Config = old })
+	Config = &ConfigType{}
+	Config.Logs.Tags = []string{"env:pre"}
+
+	src := NewLogSourceWithGlobalTags("test", &logsconfig.LogsConfig{Type: logsconfig.FileType, Path: "/tmp/a.log"})
+	tags := src.GlobalTags()
+	if len(tags) != 1 || tags[0] != "env:pre" {
+		t.Fatalf("GlobalTags() = %v, want [env:pre]", tags)
+	}
+}
+
+func TestNewLogSourceNilConfig(t *testing.T) {
+	old := Config
+	t.Cleanup(func() { Config = old })
+	Config = nil
+
+	src := NewLogSourceWithGlobalTags("test", &logsconfig.LogsConfig{Type: logsconfig.FileType, Path: "/tmp/a.log"})
+	if tags := src.GlobalTags(); len(tags) != 0 {
+		t.Fatalf("GlobalTags() = %v, want empty", tags)
 	}
 }
