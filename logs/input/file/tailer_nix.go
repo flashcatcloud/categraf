@@ -37,6 +37,7 @@ func (t *Tailer) setup(offset int64, whence int) error {
 	}
 
 	t.osFile = f
+	t.fileID = fileIDOf(f)
 	ret, _ := f.Seek(offset, whence)
 	t.SetReadOffset(ret)
 	t.SetDecodedOffset(ret)

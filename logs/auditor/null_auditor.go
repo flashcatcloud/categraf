@@ -32,6 +32,9 @@ func (a *NullAuditor) GetAllEntries() map[string]RegistryEntry { return nil }
 // GetTailingMode returns an empty string.
 func (a *NullAuditor) GetTailingMode(identifier string) string { return "" }
 
+// GetFileID returns an empty string.
+func (a *NullAuditor) GetFileID(identifier string) string { return "" }
+
 // Start starts the NullAuditor main loop.
 func (a *NullAuditor) Start() {
 	go a.run()

@@ -255,8 +255,7 @@ func TestPodSourcePausedWhileRefusedKeepsMasking(t *testing.T) {
 			if record["message"] != want || msg.Origin.LogSource != source {
 				t.Fatalf("message = %v from %p, want %q from %p", record["message"], msg.Origin.LogSource, want, source)
 			}
-			// Stand in for the auditor, which records delivered offsets.
-			reg.Set("file:"+path, msg.Origin.Offset, "beginning")
+			reg.Commit(msg)
 		case <-time.After(2 * time.Second):
 			t.Fatalf("missing %q", want)
 		}
@@ -339,7 +338,7 @@ func TestPausedPodSourceResumesReplacedFileFromStart(t *testing.T) {
 					if string(msg.Content) != want {
 						t.Fatalf("got %q, want %q", msg.Content, want)
 					}
-					reg.Set("file:"+path, msg.Origin.Offset, "beginning")
+					reg.Commit(msg)
 				case <-time.After(2 * time.Second):
 					t.Fatalf("missing %q", want)
 				}
@@ -400,35 +399,101 @@ func TestCheckResumeOffset(t *testing.T) {
 	}
 	path := write("app.log", "0123456789")
 	other := write("other.log", "0123456789")
-	info := func(p string) os.FileInfo {
-		t.Helper()
-		fi, err := os.Stat(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return fi
+	if fileIDAt(path) == "" || fileIDAt(path) == fileIDAt(other) {
+		t.Fatalf("file identities not usable: %q, %q", fileIDAt(path), fileIDAt(other))
 	}
 
 	for _, tc := range []struct {
 		name     string
-		previous os.FileInfo
+		recorded string
 		offset   int64
 		whence   int
 		want     int64
 	}{
-		{name: "no previous file, offset within size", offset: 4, whence: io.SeekStart, want: 4},
-		{name: "no previous file, offset past size", offset: 40, whence: io.SeekStart, want: 0},
-		{name: "same file", previous: info(path), offset: 4, whence: io.SeekStart, want: 4},
-		{name: "replaced file longer than offset", previous: info(other), offset: 4, whence: io.SeekStart, want: 0},
-		{name: "seek from end is left alone", previous: info(other), offset: 0, whence: io.SeekEnd, want: 0},
+		{name: "no recorded identity, offset within size", offset: 4, whence: io.SeekStart, want: 4},
+		{name: "no recorded identity, offset past size", offset: 40, whence: io.SeekStart, want: 0},
+		{name: "same file", recorded: fileIDAt(path), offset: 4, whence: io.SeekStart, want: 4},
+		{name: "replaced file longer than offset", recorded: fileIDAt(other), offset: 4, whence: io.SeekStart, want: 0},
+		{name: "seek from end is left alone", recorded: fileIDAt(other), offset: 0, whence: io.SeekEnd, want: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := &Scanner{stoppedFiles: map[string]stoppedFile{}}
-			if tc.previous != nil {
-				s.stoppedFiles["file:"+path] = stoppedFile{path: path, info: tc.previous}
-			}
+			reg := newTestRegistry()
+			reg.SetFileID("file:"+path, tc.recorded)
+			s := &Scanner{registry: reg}
 			if got := s.checkResumeOffset("file:"+path, path, tc.offset, tc.whence); got != tc.want {
 				t.Fatalf("checkResumeOffset() = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// The registry outlives the agent process. If the file is rotated while the
+// agent is down and the replacement already extends past the recorded offset,
+// the restarted agent must still read the replacement from its first line;
+// an unrotated file must resume without duplicates.
+func TestRestartResumesReplacedFileFromStart(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		rotate  bool
+		want    []string
+		appends []string
+	}{
+		{name: "rotated while down", rotate: true, appends: []string{"new-0", "new-1", "new-2"}, want: []string{"new-0", "new-1", "new-2"}},
+		{name: "same file", appends: []string{"old-2"}, want: []string{"old-2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "app.log")
+			writeTestFile(t, path, []byte("old-0\nold-1\n"))
+			reg := newTestRegistry()
+			receive := func(output chan *message.Message, want string) {
+				t.Helper()
+				select {
+				case msg := <-output:
+					if string(msg.Content) != want {
+						t.Fatalf("got %q, want %q", msg.Content, want)
+					}
+					reg.Commit(msg)
+				case <-time.After(2 * time.Second):
+					t.Fatalf("missing %q", want)
+				}
+			}
+
+			// First run: read both lines, then stop as on agent shutdown.
+			output := make(chan *message.Message, 8)
+			first := NewScanner(logsconfig.NewLogSources(), 10, 1000, 5, newTestPipelineProvider(output),
+				reg, 5*time.Millisecond, false, time.Second, 150*time.Millisecond)
+			first.addSource(newTestFileSource(path))
+			receive(output, "old-0")
+			receive(output, "old-1")
+			first.Stop()
+
+			if tc.rotate {
+				if err := os.Rename(path, path+".1"); err != nil {
+					t.Fatal(err)
+				}
+				writeTestFile(t, path, nil)
+			}
+			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, line := range tc.appends {
+				if _, err := f.WriteString(line + "\n"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := f.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			// Second run with the same registry.
+			output = make(chan *message.Message, 8)
+			second := NewScanner(logsconfig.NewLogSources(), 10, 1000, 5, newTestPipelineProvider(output),
+				reg, 5*time.Millisecond, false, time.Second, 150*time.Millisecond)
+			defer second.Stop()
+			second.addSource(newTestFileSource(path))
+			for _, want := range tc.want {
+				receive(output, want)
 			}
 		})
 	}

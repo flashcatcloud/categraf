@@ -63,6 +63,9 @@ type Tailer struct {
 	fullpath string
 	osFile   *os.File
 	tags     []string
+	// fileID identifies osFile; it is recorded with each offset so a later
+	// tailer can tell whether the path still holds the same file.
+	fileID string
 
 	outputChan  chan *message.Message
 	decoder     *decoder.Decoder
@@ -708,6 +711,7 @@ func (t *Tailer) forwardMessages() {
 		origin := message.NewOrigin(t.source.Load())
 		origin.Identifier = identifier
 		origin.Offset = strconv.FormatInt(offset, 10)
+		origin.FileID = t.fileID
 		origin.SetTags(append(t.tags, t.tagProvider.GetTags()...))
 		msg := message.NewMessage(output.Content, origin, output.Status, output.IngestionTimestamp)
 

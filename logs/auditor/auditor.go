@@ -32,6 +32,9 @@ const registryAPIVersion = 2
 type Registry interface {
 	GetOffset(identifier string) string
 	GetTailingMode(identifier string) string
+	// GetFileID returns the identity of the file the offset was read from, or
+	// an empty string when unknown (non-file sources, older registry files).
+	GetFileID(identifier string) string
 }
 
 // A RegistryEntry represents an entry in the registry where we keep track
@@ -40,6 +43,11 @@ type RegistryEntry struct {
 	LastUpdated time.Time
 	Offset      string
 	TailingMode string
+	// FileID identifies the file Offset belongs to (device and inode, or
+	// volume and file index on Windows). Offsets are keyed by path, so after a
+	// rotation it tells whether the path still holds the same file. Optional:
+	// registries written by older versions do not have it.
+	FileID string `json:",omitempty"`
 }
 
 // JSONRegistry represents the registry that will be written on disk
@@ -142,6 +150,17 @@ func (a *RegistryAuditor) GetTailingMode(identifier string) string {
 	return entry.TailingMode
 }
 
+// GetFileID returns the identity of the file the committed offset belongs to,
+// returns an empty string if it is unknown.
+func (a *RegistryAuditor) GetFileID(identifier string) string {
+	r := a.readOnlyRegistryCopy()
+	entry, exists := r[identifier]
+	if !exists {
+		return ""
+	}
+	return entry.FileID
+}
+
 // run keeps up to date the registry depending on different events
 func (a *RegistryAuditor) run() {
 	cleanUpTicker := time.NewTicker(defaultCleanupPeriod)
@@ -162,7 +181,7 @@ func (a *RegistryAuditor) run() {
 				return
 			}
 			// update the registry with new entry
-			a.updateRegistry(msg.Origin.Identifier, msg.Origin.Offset, msg.Origin.LogSource.Config.TailingMode)
+			a.updateRegistry(msg.Origin.Identifier, msg.Origin.Offset, msg.Origin.LogSource.Config.TailingMode, msg.Origin.FileID)
 		case <-cleanUpTicker.C:
 			// remove expired offsets from registry
 			a.cleanupRegistry()
@@ -214,7 +233,7 @@ func (a *RegistryAuditor) cleanupRegistry() {
 }
 
 // updateRegistry updates the registry entry matching identifier with new the offset and timestamp
-func (a *RegistryAuditor) updateRegistry(identifier string, offset string, tailingMode string) {
+func (a *RegistryAuditor) updateRegistry(identifier string, offset string, tailingMode string, fileID string) {
 	a.registryMutex.Lock()
 	defer a.registryMutex.Unlock()
 	if identifier == "" {
@@ -227,6 +246,7 @@ func (a *RegistryAuditor) updateRegistry(identifier string, offset string, taili
 		LastUpdated: time.Now().UTC(),
 		Offset:      offset,
 		TailingMode: tailingMode,
+		FileID:      fileID,
 	}
 }
 
