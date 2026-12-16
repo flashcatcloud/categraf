@@ -207,8 +207,9 @@ func NewTailerWithCloseTimeout(outputChan chan *message.Message, file *File, sle
 // agent restarts. Settings read per message follow the new source: log_format,
 // processing rules applied by the processor (exclude/include/mask), topic,
 // source, service and tags. The decoder is built once per tailer, so
-// decoder-level settings such as multi_line rules and encoding keep the values
-// the tailer started with.
+// multi_line rules keep the values the tailer started with. The switch only
+// happens while this tailer is still running; if a scan stopped it between the
+// removal and the addition, the scanner reopens the file for the new source.
 func (t *Tailer) refreshPodSource(next *logsconfig.LogSource) {
 	current := t.source.Load()
 	if current == next || current == nil || next == nil || current.Config == nil || next.Config == nil {

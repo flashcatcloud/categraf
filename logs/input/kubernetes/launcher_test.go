@@ -84,3 +84,44 @@ func TestGetSourceLogFormatAnnotation(t *testing.T) {
 		})
 	}
 }
+
+// A processing_rules annotation that does not parse must not yield a source
+// with an empty rule set: a running tailer would switch to it and send lines
+// that were masked before in clear text. Blank values and "[]" stay valid.
+func TestGetSourceProcessingRulesAnnotation(t *testing.T) {
+	l := &Launcher{collectAll: true, serviceNameFunc: ServiceNameFromTags, kubeutil: fakeKubeUtil{}}
+	ctr := kubernetes.ContainerStatus{Name: "app", ID: "containerd://abc123"}
+	const valid = `[{"type":"mask_sequences","name":"example","pattern":"sample","replace_placeholder":"REDACTED"}]`
+	for _, tc := range []struct {
+		name, value string
+		wantErr     bool
+		wantRules   int
+	}{
+		{name: "valid", value: valid, wantRules: 1},
+		{name: "explicit empty list", value: "[]"},
+		{name: "null", value: "null"},
+		{name: "blank", value: "  "},
+		{name: "missing closing bracket", value: valid[:len(valid)-1], wantErr: true},
+		{name: "object instead of list", value: `{"type":"mask_sequences"}`, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pod := &kubernetes.Pod{Metadata: kubernetes.PodMetadata{
+				Name: "demo", Namespace: "default", UID: "uid1",
+				Annotations: map[string]string{AnnotationRuleKey: tc.value},
+			}}
+			src, err := l.getSource(pod, ctr)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected an error, got a source with %d rules", len(src.Config.ProcessingRules))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got := len(src.Config.ProcessingRules); got != tc.wantRules {
+				t.Fatalf("rules = %d, want %d", got, tc.wantRules)
+			}
+		})
+	}
+}

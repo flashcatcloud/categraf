@@ -73,7 +73,9 @@ metadata:
 
 创建日志源时，采集器读取 `logstash` 或 `spring-boot`。如果格式写错，采集器会记录警告并继续按文本采集。添加、修改或删除格式注解后，当采集器为同一容器和文件重新发现日志源时，后续转发的消息使用新格式。删除格式注解可恢复文本采集，已转发的消息仍使用原来的格式。
 
-不只是格式注解：修改 Pod 的 annotations 或 labels 后，采集器会为同一容器重新发现日志源，正在读取的文件不会重新打开，后续消息改用新日志源的配置，包括 `log_format`、过滤和脱敏规则（`exclude_at_match`、`include_at_match`、`mask_sequences`）、`topic`、`source`、`service` 和 tags。多行合并（`multi_line` 规则）和编码属于解码器配置，在开始读取文件时确定，修改后需要等文件轮转或重启 Pod 才会生效。
+不只是格式注解：修改 Pod 的 annotations 或 labels 后，采集器会为同一容器重新发现日志源。重新发现同一容器、同一文件的日志源时，若原采集器（tailer）仍在正常运行，会直接切换到新日志源，无需重新打开文件；后续消息改用新日志源的配置，包括 `log_format`、过滤和脱敏规则（`exclude_at_match`、`include_at_match`、`mask_sequences`）、`topic`、`source`、`service` 和 tags。若原采集器已经停止（例如移除和添加日志源之间恰好发生了一次扫描），则会重新打开文件，从已记录的位置继续读取。多行合并（`multi_line` 规则）在采集器开始读取文件时确定，只修改该规则时，需要等文件轮转或重启 Pod 才会生效。
+
+`categraf/logs.stdout.processing_rules` 必须是合法的 JSON 数组。值为空或为 `[]` 表示不使用规则；若无法解析，采集器会记录错误并暂停该容器的采集，而不是按空规则继续发送，避免原本被脱敏的内容明文上报。修正注解后，采集从上次记录的位置继续，暂停期间写入的日志会被补采（前提是文件尚未被轮转清理）。
 
 ## source、service 与 tags
 

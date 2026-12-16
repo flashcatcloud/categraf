@@ -3,14 +3,18 @@
 package file
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	coreconfig "flashcat.cloud/categraf/config"
 	logsconfig "flashcat.cloud/categraf/config/logs"
+	"flashcat.cloud/categraf/logs/diagnostic"
 	"flashcat.cloud/categraf/logs/message"
+	"flashcat.cloud/categraf/logs/processor"
 )
 
 func TestTailerPassesRawLinesWhenLogFormatConfigured(t *testing.T) {
@@ -186,4 +190,102 @@ func containsTag(tags []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// When a pod annotation becomes invalid the launcher refuses the replacement
+// source, so the container has no active source. Collection must pause instead
+// of sending lines without the masking rules, and resume from the recorded
+// offset once a valid source returns. Checks the final encoded message.
+func TestPodSourcePausedWhileRefusedKeepsMasking(t *testing.T) {
+	oldConfig, oldHost := coreconfig.Config, coreconfig.HostInfo
+	t.Cleanup(func() { coreconfig.Config, coreconfig.HostInfo = oldConfig, oldHost })
+	coreconfig.Config = &coreconfig.ConfigType{}
+	coreconfig.HostInfo = &coreconfig.HostInfoCache{}
+	coreconfig.HostInfo.SetHostname("test-agent")
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "0.log")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	writeLine := func(line string) {
+		t.Helper()
+		if _, err := fmt.Fprintf(f, "2026-01-01T00:00:02Z stdout F %s\n", line); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	tailed := make(chan *message.Message, 8)
+	encoded := make(chan *message.Message, 8)
+	proc := processor.New(tailed, encoded, nil, processor.JSONEncoder, &diagnostic.NoopMessageReceiver{})
+	proc.Start()
+	defer proc.Stop()
+
+	reg := newTestRegistry()
+	scanner := NewScanner(logsconfig.NewLogSources(), 1, 1000, 5, newTestPipelineProvider(tailed),
+		reg, 5*time.Millisecond, false, time.Second, 150*time.Millisecond)
+	defer scanner.Stop()
+
+	newMaskedSource := func() *logsconfig.LogSource {
+		cfg := &logsconfig.LogsConfig{
+			Type: logsconfig.FileType, Path: filepath.Join(dir, "*.log"), Identifier: "container-id",
+			ProcessingRules: []*logsconfig.ProcessingRule{{
+				Type: logsconfig.MaskSequences, Name: "example", Pattern: "sample", ReplacePlaceholder: "REDACTED",
+			}},
+		}
+		if err := cfg.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		source := logsconfig.NewLogSource("ns/pod/app", cfg)
+		source.SetSourceType(logsconfig.KubernetesSourceType)
+		source.SetcontainerdFlg("Y")
+		return source
+	}
+	receive := func(want string, source *logsconfig.LogSource) {
+		t.Helper()
+		select {
+		case msg := <-encoded:
+			var record map[string]any
+			if err := json.Unmarshal(msg.Content, &record); err != nil {
+				t.Fatal(err)
+			}
+			if record["message"] != want || msg.Origin.LogSource != source {
+				t.Fatalf("message = %v from %p, want %q from %p", record["message"], msg.Origin.LogSource, want, source)
+			}
+			// Stand in for the auditor, which records delivered offsets.
+			reg.Set("file:"+path, msg.Origin.Offset, "beginning")
+		case <-time.After(2 * time.Second):
+			t.Fatalf("missing %q", want)
+		}
+	}
+
+	initial := newMaskedSource()
+	scanner.addSource(initial)
+	writeLine("sample-0")
+	receive("REDACTED-0", initial)
+
+	// The annotation turns invalid: the old source is removed and the launcher
+	// adds nothing in its place.
+	scanner.removeSource(initial)
+	scanner.scan()
+	select {
+	case tailer := <-scanner.tailerDoneCh:
+		scanner.onTailerStopped(tailer)
+	case <-time.After(2 * time.Second):
+		t.Fatal("tailer kept running without an active source")
+	}
+	writeLine("sample-1")
+	scanner.scan()
+	select {
+	case msg := <-encoded:
+		t.Fatalf("sent %q while no valid source was active", msg.Content)
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	// The annotation is fixed: collection resumes after the last delivered line.
+	fixed := newMaskedSource()
+	scanner.addSource(fixed)
+	receive("REDACTED-1", fixed)
 }
