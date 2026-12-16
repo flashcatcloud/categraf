@@ -43,8 +43,8 @@ type RegistryEntry struct {
 	LastUpdated time.Time
 	Offset      string
 	TailingMode string
-	// FileID identifies the file Offset belongs to (device and inode, or
-	// volume and file index on Windows). Offsets are keyed by path, so after a
+	// FileID identifies the file Offset belongs to (inode, or volume serial
+	// number and file index on Windows). Offsets are keyed by path, so after a
 	// rotation it tells whether the path still holds the same file. Optional:
 	// registries written by older versions do not have it.
 	FileID string `json:",omitempty"`
