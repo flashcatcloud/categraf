@@ -5,6 +5,7 @@ package file
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -288,4 +289,147 @@ func TestPodSourcePausedWhileRefusedKeepsMasking(t *testing.T) {
 	fixed := newMaskedSource()
 	scanner.addSource(fixed)
 	receive("REDACTED-1", fixed)
+}
+
+// While a pod source is paused (or removed) the file can be rotated. The
+// registry keys offsets by path, so the next tailer must not resume the old
+// file's offset in the replacement and skip lines written after the fix.
+func TestPausedPodSourceResumesReplacedFileFromStart(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// writeBeforeResume writes the new lines before the source returns,
+		// so the replacement already extends past the old offset.
+		writeBeforeResume bool
+	}{
+		{name: "replacement empty at resume"},
+		{name: "replacement past old offset at resume", writeBeforeResume: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "0.log")
+			f, err := os.Create(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeLine := func(f *os.File, line string) {
+				t.Helper()
+				if _, err := fmt.Fprintf(f, "2026-01-01T00:00:02Z stdout F %s\n", line); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			output := make(chan *message.Message, 8)
+			reg := newTestRegistry()
+			scanner := NewScanner(logsconfig.NewLogSources(), 1, 1000, 5, newTestPipelineProvider(output),
+				reg, 5*time.Millisecond, false, time.Second, 150*time.Millisecond)
+			defer scanner.Stop()
+
+			newSource := func() *logsconfig.LogSource {
+				source := logsconfig.NewLogSource("ns/pod/app", &logsconfig.LogsConfig{
+					Type: logsconfig.FileType, Path: filepath.Join(dir, "*.log"), Identifier: "container-id",
+				})
+				source.SetSourceType(logsconfig.KubernetesSourceType)
+				source.SetcontainerdFlg("Y")
+				return source
+			}
+			receive := func(want string) {
+				t.Helper()
+				select {
+				case msg := <-output:
+					if string(msg.Content) != want {
+						t.Fatalf("got %q, want %q", msg.Content, want)
+					}
+					reg.Set("file:"+path, msg.Origin.Offset, "beginning")
+				case <-time.After(2 * time.Second):
+					t.Fatalf("missing %q", want)
+				}
+			}
+
+			initial := newSource()
+			scanner.addSource(initial)
+			writeLine(f, "sample-0")
+			receive("sample-0")
+
+			scanner.removeSource(initial)
+			scanner.scan()
+			select {
+			case tailer := <-scanner.tailerDoneCh:
+				scanner.onTailerStopped(tailer)
+			case <-time.After(2 * time.Second):
+				t.Fatal("tailer did not stop")
+			}
+
+			// Rotate: keep the old file under another name, recreate the path.
+			if err := f.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(path, path+".1"); err != nil {
+				t.Fatal(err)
+			}
+			replacement, err := os.Create(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer replacement.Close()
+			if tc.writeBeforeResume {
+				writeLine(replacement, "sample-1")
+				writeLine(replacement, "sample-2")
+			}
+
+			scanner.addSource(newSource())
+			if !tc.writeBeforeResume {
+				writeLine(replacement, "sample-1")
+				writeLine(replacement, "sample-2")
+			}
+			scanner.scan()
+			receive("sample-1")
+			receive("sample-2")
+		})
+	}
+}
+
+func TestCheckResumeOffset(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	path := write("app.log", "0123456789")
+	other := write("other.log", "0123456789")
+	info := func(p string) os.FileInfo {
+		t.Helper()
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fi
+	}
+
+	for _, tc := range []struct {
+		name     string
+		previous os.FileInfo
+		offset   int64
+		whence   int
+		want     int64
+	}{
+		{name: "no previous file, offset within size", offset: 4, whence: io.SeekStart, want: 4},
+		{name: "no previous file, offset past size", offset: 40, whence: io.SeekStart, want: 0},
+		{name: "same file", previous: info(path), offset: 4, whence: io.SeekStart, want: 4},
+		{name: "replaced file longer than offset", previous: info(other), offset: 4, whence: io.SeekStart, want: 0},
+		{name: "seek from end is left alone", previous: info(other), offset: 0, whence: io.SeekEnd, want: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &Scanner{stoppedFiles: map[string]stoppedFile{}}
+			if tc.previous != nil {
+				s.stoppedFiles["file:"+path] = stoppedFile{path: path, info: tc.previous}
+			}
+			if got := s.checkResumeOffset("file:"+path, path, tc.offset, tc.whence); got != tc.want {
+				t.Fatalf("checkResumeOffset() = %d, want %d", got, tc.want)
+			}
+		})
+	}
 }

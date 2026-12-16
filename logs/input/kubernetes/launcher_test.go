@@ -103,6 +103,8 @@ func TestGetSourceProcessingRulesAnnotation(t *testing.T) {
 		{name: "blank", value: "  "},
 		{name: "missing closing bracket", value: valid[:len(valid)-1], wantErr: true},
 		{name: "object instead of list", value: `{"type":"mask_sequences"}`, wantErr: true},
+		{name: "null element", value: "[null]", wantErr: true},
+		{name: "null element after a valid rule", value: valid[:len(valid)-1] + ",null]", wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pod := &kubernetes.Pod{Metadata: kubernetes.PodMetadata{

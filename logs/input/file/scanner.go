@@ -8,6 +8,7 @@
 package file
 
 import (
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -70,6 +71,13 @@ type Scanner struct {
 	validatePodContainerID bool
 	scanPeriod             time.Duration
 
+	// stoppedFiles remembers, by tailer identifier, which file a stopped
+	// tailer was reading. The registry keys offsets by path only, so without
+	// it a later tailer for the same path would resume the recorded offset in
+	// a file that replaced the old one meanwhile (rotation while a pod source
+	// was paused or removed) and skip the start of the new file.
+	stoppedFiles map[string]stoppedFile
+
 	lifeMu   sync.Mutex
 	started  bool
 	stopping bool
@@ -94,6 +102,7 @@ func NewScanner(sources *logsconfig.LogSources, tailingLimit int, maxTraverseLim
 		stoppingTailers:        make(map[*Tailer]struct{}),
 		rotationRetries:        make(map[string]rotationRetry),
 		deferredLaunches:       make(map[string]deferredLaunch),
+		stoppedFiles:           make(map[string]stoppedFile),
 		tailerDoneCh:           make(chan *Tailer, 64),
 		readExitCh:             make(chan *Tailer, 64),
 		registry:               registry,
@@ -195,6 +204,9 @@ func (s *Scanner) cleanup() {
 	for key := range s.deferredLaunches {
 		delete(s.deferredLaunches, key)
 	}
+	for key := range s.stoppedFiles {
+		delete(s.stoppedFiles, key)
+	}
 
 	stopper := restart.NewParallelStopper()
 	for tailer := range toStop {
@@ -283,6 +295,7 @@ func (s *Scanner) scan() {
 			s.stopTailer(tailer)
 		}
 	}
+	s.pruneStoppedFiles()
 }
 
 // addSource keeps track of the new source and launch new tailers for this source.
@@ -445,6 +458,7 @@ func (s *Scanner) startNewTailer(file *File, m logsconfig.TailingMode) bool {
 	if err != nil {
 		log.Println("W! Could not recover offset for file with path", file.Path, err)
 	}
+	offset = s.checkResumeOffset(tailer.Identifier(), file.Path, offset, whence)
 
 	if util.Debug() {
 		log.Printf("Starting a new tailer for: %s (offset: %d, whence: %d) for tailer key %s\n", file.Path, offset, whence, file.GetScanKey())
@@ -456,7 +470,60 @@ func (s *Scanner) startNewTailer(file *File, m logsconfig.TailingMode) bool {
 	}
 
 	s.tailers[tailer.file.GetScanKey()] = tailer
+	delete(s.stoppedFiles, tailer.Identifier())
 	return true
+}
+
+type stoppedFile struct {
+	path string
+	info os.FileInfo
+}
+
+// rememberStoppedFile records the identity of the file a tailer is reading
+// before it stops, so checkResumeOffset can tell whether a later tailer for the
+// same path opens the same file.
+func (s *Scanner) rememberStoppedFile(tailer *Tailer) {
+	if tailer.file == nil || tailer.osFile == nil {
+		return
+	}
+	if info, err := tailer.osFile.Stat(); err == nil {
+		s.stoppedFiles[tailer.Identifier()] = stoppedFile{path: tailer.file.Path, info: info}
+	}
+}
+
+// checkResumeOffset returns 0 instead of a recorded offset that belongs to a
+// different file: the file at path was replaced since a tailer last read it,
+// or it is now shorter than the offset. Otherwise it returns offset unchanged.
+// The size check also covers a rotation while the agent was not running; a
+// replacement file that already grew past the offset is only detected when
+// this process saw the previous file.
+func (s *Scanner) checkResumeOffset(identifier, path string, offset int64, whence int) int64 {
+	if whence != io.SeekStart || offset <= 0 {
+		return offset
+	}
+	current, err := os.Stat(path)
+	if err != nil {
+		return offset
+	}
+	if previous, ok := s.stoppedFiles[identifier]; ok && !os.SameFile(previous.info, current) {
+		log.Printf("I! %s was replaced since it was last tailed, reading it from the beginning instead of offset %d", path, offset)
+		return 0
+	}
+	if current.Size() < offset {
+		log.Printf("I! %s is shorter (%d bytes) than the recorded offset %d, reading it from the beginning", path, current.Size(), offset)
+		return 0
+	}
+	return offset
+}
+
+// pruneStoppedFiles forgets files that no longer exist, so entries for
+// containers that never come back do not accumulate.
+func (s *Scanner) pruneStoppedFiles() {
+	for identifier, stopped := range s.stoppedFiles {
+		if _, err := os.Stat(stopped.path); os.IsNotExist(err) {
+			delete(s.stoppedFiles, identifier)
+		}
+	}
 }
 
 // shouldIgnore resolves symlinks in /var/log/containers in order to use that redirection
@@ -593,6 +660,7 @@ func (s *Scanner) stopTailer(tailer *Tailer) {
 			delete(s.tailers, key)
 		}
 	}
+	s.rememberStoppedFile(tailer)
 	s.trackStoppingTailer(tailer)
 	tailer.StartStop()
 }
