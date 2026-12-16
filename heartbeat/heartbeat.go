@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -95,7 +96,8 @@ func (w *Worker) Stop() {
 func newHTTPClient(h config.HeartbeatConfig) (*http.Client, error) {
 	proxy, err := h.Proxy()
 	if err != nil {
-		return nil, err
+		// The parse error quotes the proxy URL, which can carry credentials.
+		return nil, errors.New("invalid http_proxy")
 	}
 
 	timeout := time.Duration(h.Timeout) * time.Millisecond
@@ -110,7 +112,8 @@ func newHTTPClient(h config.HeartbeatConfig) (*http.Client, error) {
 		h.UseTLS = true
 		tlsCfg, err := h.TLSConfig()
 		if err != nil {
-			return nil, err
+			// These errors name files and settings, never their contents.
+			return nil, fmt.Errorf("cannot load tls settings: %w", err)
 		}
 
 		trans.TLSClientConfig = tlsCfg

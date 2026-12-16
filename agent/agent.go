@@ -26,9 +26,13 @@ type Agent struct {
 	unavailable map[int]bool
 	retired     []*MetricsAgent
 	stoppedLogs *LogsAgent
-	shutdown    chan struct{}
-	running     bool
-	watch       *configWatcher
+	// deadBefore records, for the duration of one reload, the configuration
+	// of each retryDead module that was already not running when the reload
+	// began.
+	deadBefore map[int]*config.ConfigType
+	shutdown   chan struct{}
+	running    bool
+	watch      *configWatcher
 }
 
 // AgentModule is the interface for agent modules
@@ -44,6 +48,10 @@ type moduleSpec struct {
 	create  func() AgentModule
 	// rebuild reports a change that a running module applies by restarting.
 	rebuild func(old, next *config.ConfigType) bool
+	// retryDead makes restarting a module that was already not running
+	// before the reload best effort while its section is unchanged: a
+	// failure is logged and neither fails nor rolls back the reload.
+	retryDead bool
 }
 
 // reconfigurer is a running module that applies a changed section in place.
@@ -74,6 +82,7 @@ var modules = []moduleSpec{
 		rebuild: func(old, next *config.ConfigType) bool {
 			return !reflect.DeepEqual(old.Prometheus, next.Prometheus) || config.ModuleFamilyChanged(old, next, config.ModuleAgentPrometheus)
 		},
+		retryDead: true,
 	},
 	{enabled: func(c *config.ConfigType) bool { return c.Ibex != nil && c.Ibex.Enable }, create: NewIbexAgent},
 }
@@ -104,7 +113,7 @@ func (a *Agent) Start() {
 	log.Println("I! agent starting")
 	h, err := heartbeat.Prepare(config.Config.Load().Heartbeat)
 	if err != nil {
-		log.Print("E! failed to create heartbeat client")
+		log.Printf("E! failed to create heartbeat client: %v", err)
 	}
 	a.heartbeat = h
 	h.Start()
@@ -174,8 +183,18 @@ func (a *Agent) ReloadFrom(source string) error {
 // Both triggers hold a.mu. Apply and recovery share the last stopped log
 // pipeline, even when a failed replacement left the module slot empty.
 func (a *Agent) reloadLocked(source string, watched bool) error {
-	defer func() { a.stoppedLogs = nil }()
+	a.deadBefore = a.notRunning()
+	defer func() { a.stoppedLogs, a.deadBefore = nil, nil }()
+	rollback := false
 	return config.Reload(source, func(_, next *config.ConfigType) (func() error, error) {
+		// Only the change itself is refused; a rollback must restore what
+		// the change already touched.
+		if !rollback {
+			rollback = true
+			if err := a.checkReplaying(config.Config.Load(), next); err != nil {
+				return nil, err
+			}
+		}
 		// Heartbeat and writers commit only after all modules succeed. On
 		// rollback the published snapshot already matches those components.
 		return a.prepare(config.Config.Load(), next, watched)
@@ -183,6 +202,55 @@ func (a *Agent) reloadLocked(source string, watched bool) error {
 }
 
 var errNotRunning = errors.New("agent is not running")
+
+// notRunning returns the configuration of each retryDead module that is
+// enabled but has no running instance.
+func (a *Agent) notRunning() map[int]*config.ConfigType {
+	dead := map[int]*config.ConfigType{}
+	for i, m := range modules {
+		if !m.retryDead || i >= len(a.agents) || i >= len(a.applied) || a.applied[i] == nil || a.unavailable[i] || !m.enabled(a.applied[i]) {
+			continue
+		}
+		s, ok := a.agents[i].(interface{ stopping() bool })
+		if a.agents[i] == nil || ok && s.stopping() {
+			dead[i] = a.applied[i]
+		}
+	}
+	return dead
+}
+
+// moduleError names the module in a preparation failure for the reload
+// audit log. Callers pass errors that carry no URLs or credentials.
+func moduleError(module string, err error) error {
+	var reason *config.PrepareError
+	if errors.As(err, &reason) {
+		return err
+	}
+	return &config.PrepareError{Reason: module + ": " + err.Error()}
+}
+
+// checkReplaying refuses a reload that would have to stop a module still
+// replaying its storage: the replay cannot be interrupted, and a new instance
+// must not open the same storage before it ends.
+func (a *Agent) checkReplaying(old, next *config.ConfigType) error {
+	for i, m := range modules {
+		if i >= len(a.agents) || m.rebuild == nil {
+			continue
+		}
+		r, ok := a.agents[i].(interface{ replaying() bool })
+		if !ok {
+			continue
+		}
+		base := old
+		if i < len(a.applied) && a.applied[i] != nil {
+			base = a.applied[i]
+		}
+		if (!m.enabled(next) || m.rebuild(base, next)) && r.replaying() {
+			return &config.PrepareError{Reason: "prometheus: embedded instance is still replaying its WAL, retry the reload once it is ready"}
+		}
+	}
+	return nil
+}
 
 type preparedMetrics struct {
 	agent  *MetricsAgent
@@ -203,7 +271,7 @@ func (a *Agent) prepare(old, next *config.ConfigType, watched bool) (func() erro
 	logsChanged := !reflect.DeepEqual(old.Logs, next.Logs)
 	if logsChanged && next.Logs.Enabled() {
 		if err := validateLogs(next); err != nil {
-			return nil, err
+			return nil, moduleError("logs", err)
 		}
 	}
 	heartbeatChanged := !reflect.DeepEqual(old.Heartbeat, next.Heartbeat)
@@ -212,7 +280,7 @@ func (a *Agent) prepare(old, next *config.ConfigType, watched bool) (func() erro
 		var err error
 		h, err = heartbeat.Prepare(next.Heartbeat)
 		if err != nil {
-			return nil, err
+			return nil, moduleError("heartbeat", err)
 		}
 	}
 	// A failed rollback can leave the metrics agent on a different provider,
@@ -354,6 +422,10 @@ func (a *Agent) reconcileModule(i int, m moduleSpec, next *config.ConfigType, pr
 	if m, ok := active.(interface{ stopping() bool }); ok && m.stopping() {
 		rebuild = true
 	}
+	// Retrying a module that was not running before this reload, with the
+	// section it failed with, must not fail the reload or its rollback.
+	dead, known := a.deadBefore[i]
+	known = known && m.retryDead && !m.rebuild(dead, next)
 	// A pipeline still stopping owns the registry. Let Stop below
 	// report that state without connecting a producer we cannot use.
 	if logs, ok := active.(*LogsAgent); ok && !logs.stopping() && want && rebuild {
@@ -372,6 +444,10 @@ func (a *Agent) reconcileModule(i int, m moduleSpec, next *config.ConfigType, pr
 	}
 	if active != nil && (!want || rebuild) {
 		if err := active.Stop(); err != nil {
+			if known && want {
+				log.Printf("W! [%T] is still stopping, will retry on the next reload: %v", active, err)
+				return nil
+			}
 			if logs, ok := active.(*LogsAgent); ok {
 				logs.resumeAfterStop(a)
 			}
@@ -431,7 +507,15 @@ func (a *Agent) reconcileModule(i int, m moduleSpec, next *config.ConfigType, pr
 			start = r.StartForReload
 		}
 		if err := start(); err != nil {
-			if stopErr := replacement.Stop(); stopErr != nil {
+			stopErr := replacement.Stop()
+			if known {
+				// Keep the instance: it reports stopping, so the next
+				// reload retries it.
+				log.Printf("E! [%T] is still not running, will retry on the next reload: %v", replacement, err)
+				a.agents[i] = replacement
+				return nil
+			}
+			if stopErr != nil {
 				a.agents[i] = replacement
 				return stopErr
 			}

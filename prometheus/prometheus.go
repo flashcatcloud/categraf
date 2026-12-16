@@ -559,6 +559,11 @@ func (opts agentOptions) ToAgentOptions() agent.Options {
 // up to their one-minute deadline.
 const stopTimeout = 90 * time.Second
 
+// replayStopTimeout bounds Stop while the WAL is still being replayed. The
+// replay cannot be interrupted, so waiting for it would hold up the rest of
+// the shutdown; the instance exits on its own once the replay ends.
+var replayStopTimeout = 5 * time.Second
+
 // startTimeout bounds the wait for the WAL to open and the scrape
 // configuration to load.
 const startTimeout = 2 * time.Minute
@@ -567,12 +572,14 @@ const startTimeout = 2 * time.Minute
 // scrape configuration errors, from the reload audit log.
 var errStart = errors.New("embedded prometheus failed to start, see its log")
 var errStopping = errors.New("embedded prometheus is still stopping")
+var errReplaying = fmt.Errorf("%w, its WAL replay has not finished", errStopping)
 var openWAL = agent.Open
 
 var running struct {
 	sync.Mutex
-	stop chan struct{} // nil after shutdown has been requested
-	done chan struct{}
+	stop  chan struct{} // nil after shutdown has been requested
+	done  chan struct{}
+	ready chan struct{} // closed once the WAL is open and the configuration loaded
 }
 
 // Start runs the embedded agent from the active configuration and returns
@@ -604,7 +611,7 @@ func start(readyTimeout time.Duration) error {
 		cleanup()
 		return err
 	}
-	running.stop, running.done = stop, done
+	running.stop, running.done, running.ready = stop, done, ready
 	go func() {
 		defer close(done)
 		defer cleanup()
@@ -658,8 +665,29 @@ func Exited() bool {
 	}
 }
 
+// Replaying reports a running instance that has not finished replaying its
+// WAL and loading the scrape configuration. Stopping it cannot complete before
+// the replay ends.
+func Replaying() bool {
+	running.Lock()
+	defer running.Unlock()
+	if running.done == nil || running.stop == nil {
+		return false
+	}
+	select {
+	case <-running.done:
+		return false
+	case <-running.ready:
+		return false
+	default:
+		return true
+	}
+}
+
 // Stop shuts the embedded agent down and waits, at most stopTimeout, for it
-// to release its listener, storage and collectors.
+// to release its listener, storage and collectors. An instance still
+// replaying its WAL is waited for only replayStopTimeout: it keeps the WAL
+// until the replay ends, and later starts report errStopping until then.
 func Stop() error { return stopWithin(stopTimeout) }
 
 func stopWithin(timeout time.Duration) error {
@@ -679,12 +707,18 @@ func stopWithin(timeout time.Duration) error {
 	}
 	close(running.stop)
 	running.stop = nil
+	timeoutErr := errStopping
+	select {
+	case <-running.ready:
+	default:
+		timeout, timeoutErr = min(timeout, replayStopTimeout), errReplaying
+	}
 	select {
 	case <-running.done:
 		running.done = nil
 		return nil
 	case <-time.After(timeout):
-		return errStopping
+		return timeoutErr
 	}
 }
 
