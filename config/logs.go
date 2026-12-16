@@ -40,6 +40,7 @@ type (
 		ContainerExclude      []string                     `json:"container_exclude" toml:"container_exclude"`
 		GlobalProcessingRules []*logsconfig.ProcessingRule `json:"processing_rules" toml:"processing_rules"`
 		Items                 []*logsconfig.LogsConfig     `json:"items" toml:"items"`
+		Tags                  []string                     `json:"tags" toml:"tags"`
 		Accuracy              string                       `toml:"accuracy" json:"accuracy"`
 		KafkaConfig
 		KubeConfig
@@ -81,6 +82,15 @@ type (
 		KubeletCAPath    string `json:"kubelet_client_ca" toml:"kubelet_client_ca"`
 	}
 )
+
+// NewLogSourceWithGlobalTags captures the global tags for a configured or discovered source.
+func NewLogSourceWithGlobalTags(name string, cfg *logsconfig.LogsConfig) *logsconfig.LogSource {
+	source := logsconfig.NewLogSource(name, cfg)
+	if c := Config.Load(); c != nil {
+		source.SetGlobalTags(c.Logs.Tags)
+	}
+	return source
+}
 
 func GetLogRunPath() string {
 	c := Config.Load()

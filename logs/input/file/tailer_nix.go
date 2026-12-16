@@ -69,8 +69,8 @@ func (t *Tailer) read() (int, error) {
 	}
 	if err != nil && err != io.EOF {
 		// an unexpected error occurred, stop the tailer
-		if t.file != nil && t.file.Source != nil {
-			t.file.Source.Status.Error(err)
+		if source := t.source.Load(); source != nil {
+			source.Status.Error(err)
 		}
 		return n, fmt.Errorf("unexpected error occurred while reading file: %v", err)
 	}

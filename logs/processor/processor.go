@@ -16,6 +16,7 @@ import (
 	logsconfig "flashcat.cloud/categraf/config/logs"
 	"flashcat.cloud/categraf/logs/diagnostic"
 	"flashcat.cloud/categraf/logs/message"
+	"flashcat.cloud/categraf/logs/parser"
 	"flashcat.cloud/categraf/logs/util"
 )
 
@@ -88,22 +89,26 @@ func (p *Processor) run() {
 }
 
 func (p *Processor) processMessage(msg *message.Message) {
-	if shouldProcess, redactedMsg := p.applyRedactingRules(msg); shouldProcess {
-
-		p.diagnosticMessageReceiver.HandleMessage(*msg, redactedMsg)
-
-		// Encode the message to its final format
-		content, err := p.encoder.Encode(msg, redactedMsg)
-		if err != nil {
-			log.Println("unable to encode msg ", err)
-			return
-		}
-		if util.Debug() {
-			log.Println("D! log item:", string(content))
-		}
-		msg.Content = content
-		p.outputChan <- msg
+	shouldProcess, redactedMsg := p.applyRedactingRules(msg)
+	if !shouldProcess {
+		return
 	}
+
+	redactedMsg = p.applyStructuredParsing(msg, redactedMsg)
+
+	p.diagnosticMessageReceiver.HandleMessage(*msg, redactedMsg)
+
+	// Encode the message to its final format
+	content, err := p.encoder.Encode(msg, redactedMsg)
+	if err != nil {
+		log.Println("unable to encode msg ", err)
+		return
+	}
+	if util.Debug() {
+		log.Println("D! log item:", string(content))
+	}
+	msg.Content = content
+	p.outputChan <- msg
 }
 
 // applyRedactingRules returns given a message if we should process it or not,
@@ -126,4 +131,28 @@ func (p *Processor) applyRedactingRules(msg *message.Message) (bool, []byte) {
 		}
 	}
 	return true, content
+}
+
+func (p *Processor) applyStructuredParsing(msg *message.Message, redactedMsg []byte) []byte {
+	if msg.Origin == nil || msg.Origin.LogSource == nil || msg.Origin.LogSource.Config == nil {
+		return redactedMsg
+	}
+	source := msg.Origin.LogSource
+	if source.Config.LogFormat == "" {
+		return redactedMsg
+	}
+	parsed := parser.ParseStructuredForSource(source, redactedMsg)
+	if parsed == nil {
+		return redactedMsg
+	}
+	if parsed.Status != "" {
+		msg.SetStatus(parsed.Status)
+	}
+	if !parsed.Timestamp.IsZero() {
+		msg.Timestamp = parsed.Timestamp
+	}
+	if len(parsed.Fields) > 0 {
+		msg.ExtraFields = parsed.Fields
+	}
+	return parsed.Content
 }

@@ -14,6 +14,7 @@ import (
 
 // conf.sha256 was exported with InitConfig("../conf", 0, false, false, 0, "")
 // on 8d295579. Hash each section separately to avoid copying sample credentials.
+// The Logs row was refreshed after merging #1544, which only added empty fields.
 func TestStartupBaseline(t *testing.T) {
 	c, err := (options{dir: "../conf"}).read()
 	if err != nil {

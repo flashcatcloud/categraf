@@ -299,6 +299,8 @@ func (s *Scanner) scan() {
 				tailersLen--
 				continue
 			}
+		} else {
+			tailer.refreshPodSource(file.Source)
 		}
 
 		filesTailed[tailerKey] = true
@@ -349,11 +351,16 @@ func (s *Scanner) launchTailers(source *logsconfig.LogSource) {
 		return
 	}
 	for _, file := range files {
-		if len(s.tailers) >= s.tailingLimit {
-			return
-		}
 		tailerKey := file.GetScanKey()
-		if _, isTailed := s.tailers[tailerKey]; isTailed {
+		if tailer, isTailed := s.tailers[tailerKey]; isTailed {
+			tailer.refreshPodSource(source)
+			continue
+		}
+		if len(s.tailers) >= s.tailingLimit {
+			if source.Config.Identifier == "" {
+				return
+			}
+			// Later files for this container might already have a tailer.
 			continue
 		}
 		mode, _ := logsconfig.TailingModeFromString(source.Config.TailingMode)

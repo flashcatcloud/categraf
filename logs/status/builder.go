@@ -189,6 +189,7 @@ func (b *Builder) toDictionary(c *logsconfig.LogsConfig) map[string]interface{} 
 	case logsconfig.FileType:
 		dictionary["Path"] = c.Path
 		dictionary["TailingMode"] = c.TailingMode
+		dictionary["LogFormat"] = c.LogFormat
 		dictionary["Identifier"] = c.Identifier
 	case logsconfig.DockerType:
 		dictionary["Image"] = c.Image

@@ -9,6 +9,7 @@ package logs
 
 import (
 	"expvar"
+	"strings"
 	"sync"
 	"time"
 )
@@ -50,11 +51,13 @@ type LogSource struct {
 	LatencyStats *StatsTracker
 	// Determine if it is a containerd CRI environment, if yes , containerdFlg is Y
 	containerdFlg string
+	globalTags    []string
+	mdcFilter     MDCFilter
 }
 
 // NewLogSource creates a new log source.
 func NewLogSource(name string, config *LogsConfig) *LogSource {
-	return &LogSource{
+	source := &LogSource{
 		Name:         name,
 		Config:       config,
 		Status:       NewLogStatus(),
@@ -65,6 +68,55 @@ func NewLogSource(name string, config *LogsConfig) *LogSource {
 		info:         make(map[string]InfoProvider),
 		LatencyStats: NewStatsTracker(time.Hour*24, time.Hour),
 	}
+	if config != nil {
+		source.mdcFilter = NewMDCFilter(config.MDCAllowKeys, config.MDCDenyKeys)
+	}
+	return source
+}
+
+// MDCFilter is an immutable selection of allowed and denied MDC keys.
+type MDCFilter struct {
+	allow, deny map[string]struct{}
+}
+
+// NewMDCFilter normalizes the lists once per source.
+func NewMDCFilter(allow, deny []string) MDCFilter {
+	return MDCFilter{allow: mdcKeySet(allow), deny: mdcKeySet(deny)}
+}
+
+func mdcKeySet(keys []string) map[string]struct{} {
+	if len(keys) == 0 {
+		return nil
+	}
+	set := make(map[string]struct{}, len(keys))
+	for _, key := range keys {
+		if key = strings.TrimSpace(key); key != "" {
+			set[key] = struct{}{}
+		}
+	}
+	return set
+}
+
+// AllowsMDCKey checks an original MDC key before output aliases are applied.
+func (s *LogSource) AllowsMDCKey(key string) bool {
+	return s.mdcFilter.Allows(key)
+}
+
+// Allows gives the deny list priority over the allow list.
+func (f MDCFilter) Allows(key string) bool {
+	_, allowed := f.allow[key]
+	_, denied := f.deny[key]
+	return !denied && (len(f.allow) == 0 || allowed)
+}
+
+// SetGlobalTags sets global [logs].tags captured once at source creation.
+func (s *LogSource) SetGlobalTags(tags []string) {
+	s.globalTags = append([]string(nil), tags...)
+}
+
+// GlobalTags returns the global [logs].tags associated with this source.
+func (s *LogSource) GlobalTags() []string {
+	return s.globalTags
 }
 
 // AddInput registers an input as being handled by this source.

@@ -2,6 +2,114 @@
 
 日志采集模块源自 Datadog logs-agent。完整配置示例见 [conf/logs.toml](../conf/logs.toml)。
 
+## 结构化日志解析
+
+文件采集项可通过 `log_format` 开启结构化解析。采集器先对整行应用过滤和脱敏规则，再解析处理后的内容。
+
+| `log_format` | 行为 |
+| --- | --- |
+| 不配置 | 按文本采集，跳过结构化解析 |
+| `logstash` | 解析 Logstash JSON 事件，适合 Spring Boot `logging.structured.format.file=logstash` |
+| `spring-boot` | 优先解析 Logstash JSON，未匹配时尝试识别下方示例中的两种文本头 |
+
+解析 Logstash JSON 时，两种模式都要求 `@timestamp` 为非空字符串，允许省略 `@version` 和 `logger_name`。`message` 和 `stack_trace` 出现时必须是字符串。可以只提供非空的 `stack_trace`，也可以将 `message` 设为空字符串。
+
+带有 `"ecs.version"` 或 `"ecs": {"version": …}` 的事件、正文类型不符的 JSON 和其他未匹配的行会保留过滤和脱敏后的原文。即使设置了 `keep_raw_content = false`，这些行也会作为 `message` 发送。
+
+匹配到 Logstash JSON 后，采集器按下表生成 JSON 输出。
+
+| 日志字段 | 处理 |
+| --- | --- |
+| `message` | 作为输出 `message`（日志正文）；有 `stack_trace` 时追加到正文并保留换行 |
+| 整行 JSON | 默认将整行文本写入顶层字段 `content`。若配置了脱敏规则，写入的是处理后的文本。可用 `keep_raw_content = false` 关闭 |
+| `@timestamp` | 按 RFC 3339 解析事件时间。解析失败时保留已有时间，未设置时间时使用编码时的当前时间 |
+| `level` | 映射为 `status`：`TRACE`/`DEBUG` → `debug`，`INFO` → `info`，`WARN`/`WARNING` → `warn`，`ERROR` → `error`，`FATAL`/`CRITICAL` → `critical` |
+| `logger_name` | 输出为顶层字段 `logger` |
+| `thread_name` | 输出为顶层字段 `thread` |
+| `trace_id` / `traceId` | 输出为顶层字段 `trace_id` |
+| `span_id` / `spanId` | 输出为顶层字段 `span_id` |
+| 其他可提取的顶层字段（MDC） | 数字和布尔值转为字符串。字符串原样保留，包括首尾空白和空字符串。跳过对象、数组、`null` 和输出保留字段 |
+
+`mdc_allow_keys` 和 `mdc_deny_keys` 按原始键名筛选要提取的 MDC 标量，拒绝名单优先。由标准字段映射出的 `level`、`logger`、`thread`、`trace_id`、`span_id` 不受影响。例如，拒绝 `logger` 会过滤同名 MDC，仍可从 `logger_name` 提取日志器名称。
+
+**MDC 过滤只控制提取字段。** 默认的 `content`、正文和未匹配的原始行仍可能包含敏感值。需要脱敏时请使用 `mask_sequences`，该规则在结构化解析之前执行。
+
+要发送 `content`、`logger`、`thread` 和 MDC 等额外字段，请使用 HTTP 或 Kafka 的 JSON 输出。TCP 文本编码和 Proto 编码均不携带这些额外字段。开启结构化解析后，TCP 文本编码将正文和堆栈中的回车、换行分别转义为字面量 `\r` 和 `\n`，保留帧末尾的换行分隔符。
+
+### 文件采集示例
+
+```toml
+[[logs.items]]
+type = "file"
+path = "/opt/logs/spring-boot/spring.log"
+source = "spring-boot"
+service = "my-app"
+log_format = "logstash"
+```
+
+每行一个 JSON 事件时无需配置 `multi_line`。请让 `path` 只匹配要采集的未压缩日志文件。文件采集项设置了不支持的 `log_format` 时，该项校验失败。
+
+### 文本回退示例
+
+`spring-boot` 模式可识别以下两种文本头。
+
+```text
+2026-01-01T00:00:00.000Z  INFO 123 --- [demo] [group] [main] a.b.App : ready
+2026-01-01 00:00:00.000 WARN  [123] [worker] [a.b.Client#?:?] - retry
+```
+
+匹配后保留整行正文，提取日志级别、线程和日志器名称，按级别设置 `status`。第一种格式中，线程名之前的应用名和应用组均可省略。线程名之后可带 `[traceId-spanId]` 或 `trace_id=… span_id=…`，其中 trace ID 和 span ID 分别为 32 位和 16 位十六进制数。文本模式不解析行内时间戳。
+
+### Kubernetes Pod 标准输出
+
+启用容器日志采集后，在 Pod 的 `metadata.annotations` 中指定应用日志格式。解码器先处理容器运行时的 Docker JSON 或 CRI 外层格式。
+
+```yaml
+metadata:
+  annotations:
+    categraf/logs.stdout.collect: "true"
+    categraf/logs.stdout.log_format: "spring-boot"
+```
+
+创建日志源时，采集器读取 `logstash` 或 `spring-boot`。如果格式写错，采集器会记录警告并继续按文本采集。添加、修改或删除格式注解后，当采集器为同一容器和文件重新发现日志源时，后续转发的消息使用新格式。删除格式注解可恢复文本采集，已转发的消息仍使用原来的格式。
+
+## source、service 与 tags
+
+- `source`：日志来源类型，输出为 `fcsource`，例如 `spring-boot`、`tomcat`、`nginx`。它不是文件路径，也不参与结构化解析。
+- `service`：服务名，输出为 `fcservice`。
+- `tags`：键值标签，输出到 `fctags`。推荐写成 `key:value` 或 `key=value`；没有分隔符的 tag 不会写入 JSON 的 `fctags`。
+
+`source` / `service` 的取值优先级：
+
+```text
+配置字段 source/service > 运行时 source/service > 同名标签 source/service
+```
+
+**升级注意**：已有采集项如果没有配置 `source` 或 `service`，运行时也没有提供对应值，但存在同名标签，原先为空的 `fcsource` 或 `fcservice` 将使用标签值。依赖空值筛选的查询需要相应调整。
+
+`[logs]` 下的全局 `tags` 适用于所有日志源。`[[logs.items]]` 下的 `tags` 只适用于对应采集项。输出 JSON 的 `fctags` 时，同名标签按以下顺序取值。
+
+```text
+[[logs.items]].tags > 运行时标签（如 filename） > [logs].tags
+```
+
+示例：
+
+```toml
+[logs]
+tags = ["namespace:demo", "env:test"]
+
+[[logs.items]]
+type = "file"
+path = "/opt/app/logs/spring.log"
+source = "spring-boot"
+service = "my-app"
+tags = ["component:api"]
+log_format = "logstash"
+```
+
+全局 tags 同样适用于容器日志等非文件采集项。
+
 ## 文件停止与轮转宽限时间
 
 `file_close_timeout` 控制单个文件采集器（tailer）停止或轮转时的宽限时间，单位为秒。

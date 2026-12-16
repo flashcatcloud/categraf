@@ -22,17 +22,19 @@ type Origin struct {
 	LogSource  *logsconfig.LogSource
 	Offset     string
 	// FileID identifies the file Offset belongs to; empty for non-file inputs.
-	FileID  string
-	service string
-	source  string
-	tags    []string
+	FileID     string
+	service    string
+	source     string
+	mergedTags []string
 }
 
 // NewOrigin returns a new Origin
 func NewOrigin(source *logsconfig.LogSource) *Origin {
-	return &Origin{
+	o := &Origin{
 		LogSource: source,
 	}
+	o.SetTags(nil)
+	return o
 }
 
 // Tags returns the tags of the origin.
@@ -53,9 +55,7 @@ func (o *Origin) TagsPayload() []byte {
 		tagsPayload = append(tagsPayload, []byte("[fc fcsourcecategory=\""+sourceCategory+"\"]")...)
 	}
 
-	var tags []string
-	tags = append(tags, o.LogSource.Config.Tags...)
-	tags = append(tags, o.tags...)
+	tags := o.mergedTags
 
 	if len(tags) > 0 {
 		tagsPayload = append(tagsPayload, []byte("[fc fctags=\""+strings.Join(tags, ",")+"\"]")...)
@@ -68,35 +68,9 @@ func (o *Origin) TagsPayload() []byte {
 
 func (o *Origin) TagsToJsonString() string {
 	tagsMap := make(map[string]string)
-	tags := append(o.tags, o.LogSource.Config.Tags...)
-	for _, tag := range tags {
-		if tag == "" {
-			continue
-		}
-
-		// 找到第一个 '=' 或 ':'
-		iEq := strings.IndexRune(tag, '=')
-		iColon := strings.IndexRune(tag, ':')
-		idx := -1
-		if iEq >= 0 && iColon >= 0 {
-			if iEq < iColon {
-				idx = iEq
-			} else {
-				idx = iColon
-			}
-		} else if iEq >= 0 {
-			idx = iEq
-		} else if iColon >= 0 {
-			idx = iColon
-		}
-
-		if idx < 0 {
-			continue
-		}
-
-		key := strings.TrimSpace(tag[:idx])
-		value := strings.TrimSpace(tag[idx+1:])
-		if key == "" {
+	for _, tag := range o.mergedTags {
+		key, value, ok := splitTag(tag)
+		if !ok {
 			continue
 		}
 		tagsMap[key] = value
@@ -126,21 +100,40 @@ func (o *Origin) TagsToString() string {
 }
 
 func (o *Origin) tagsToStringArray() []string {
-	tags := o.tags
+	tags := append([]string(nil), o.mergedTags...)
 
 	sourceCategory := o.LogSource.Config.SourceCategory
 	if sourceCategory != "" {
 		tags = append(tags, "sourcecategory"+":"+sourceCategory)
 	}
 
-	tags = append(tags, o.LogSource.Config.Tags...)
-
 	return tags
 }
 
-// SetTags sets the tags of the origin.
-func (o *Origin) SetTags(tags []string) {
-	o.tags = tags
+func splitTag(tag string) (string, string, bool) {
+	idx := strings.IndexAny(tag, "=:")
+	if idx <= 0 {
+		return "", "", false
+	}
+	key := strings.TrimSpace(tag[:idx])
+	if key == "" {
+		return "", "", false
+	}
+	return key, strings.TrimSpace(tag[idx+1:]), true
+}
+
+// SetTags captures all three tag layers for this message.
+func (o *Origin) SetTags(runtime []string) {
+	var global, item []string
+	if o.LogSource != nil {
+		global = o.LogSource.GlobalTags()
+		if o.LogSource.Config != nil {
+			item = o.LogSource.Config.Tags
+		}
+	}
+	o.mergedTags = append(o.mergedTags[:0], global...)
+	o.mergedTags = append(o.mergedTags, runtime...)
+	o.mergedTags = append(o.mergedTags, item...)
 }
 
 // SetSource sets the source of the origin.
@@ -148,13 +141,25 @@ func (o *Origin) SetSource(source string) {
 	o.source = source
 }
 
-// Source returns the source of the configuration if set or the source of the message,
-// if none are defined, returns an empty string by default.
+// tagValue follows the same last-key-wins order as TagsToJsonString.
+func (o *Origin) tagValue(name string) string {
+	for i := len(o.mergedTags) - 1; i >= 0; i-- {
+		if key, value, ok := splitTag(o.mergedTags[i]); ok && key == name {
+			return value
+		}
+	}
+	return ""
+}
+
+// Source prefers explicit configuration, then a runtime value, then tags.
 func (o *Origin) Source() string {
-	if o.LogSource.Config.Source != "" {
+	if o.LogSource != nil && o.LogSource.Config != nil && o.LogSource.Config.Source != "" {
 		return o.LogSource.Config.Source
 	}
-	return o.source
+	if o.source != "" {
+		return o.source
+	}
+	return o.tagValue("source")
 }
 
 // SetService sets the service of the origin.
@@ -162,13 +167,15 @@ func (o *Origin) SetService(service string) {
 	o.service = service
 }
 
-// Service returns the service of the configuration if set or the service of the message,
-// if none are defined, returns an empty string by default.
+// Service prefers explicit configuration, then a runtime value, then tags.
 func (o *Origin) Service() string {
-	if o.LogSource.Config.Service != "" {
+	if o.LogSource != nil && o.LogSource.Config != nil && o.LogSource.Config.Service != "" {
 		return o.LogSource.Config.Service
 	}
-	return o.service
+	if o.service != "" {
+		return o.service
+	}
+	return o.tagValue("service")
 }
 
 func (o *Origin) GetIdentifier() string {
