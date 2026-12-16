@@ -766,7 +766,7 @@ func setup(stop <-chan struct{}, ready chan<- struct{}) (group *run.Group, logge
 	if debug() {
 		cfg.promlogConfig.Level.Set("debug")
 	} else {
-		cfg.promlogConfig.Level.Set(coreconfig.Config.Load().Prometheus.LogLevel)
+		_ = cfg.promlogConfig.Level.Set(coreconfig.Config.Load().Prometheus.LogLevel)
 	}
 
 	if cfg.promlogConfig.Level.String() == "" {

@@ -53,7 +53,7 @@ func (l *UDPListener) Stop() {
 		l.tailer.Stop()
 		l.tailer = nil
 	} else {
-		l.conn.Close()
+		_ = l.conn.Close()
 	}
 }
 

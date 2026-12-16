@@ -56,7 +56,7 @@ func (t *Tailer) Stop() {
 	// Shutdown and the peer closing the socket can both stop this tailer.
 	t.stopOnce.Do(func() {
 		close(t.stop)
-		t.conn.Close()
+		_ = t.conn.Close()
 		<-t.done
 	})
 }

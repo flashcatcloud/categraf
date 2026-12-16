@@ -699,7 +699,7 @@ func prepareInput(name, sum string, input inputs.Input, requireAll bool) error {
 func inputChecksum(files []cfg.ConfigWithFormat) [sha256.Size]byte {
 	hash := sha256.New()
 	for _, f := range files {
-		fmt.Fprintf(hash, "%s:%d:%s", f.Format, len(f.Config), f.Config)
+		_, _ = fmt.Fprintf(hash, "%s:%d:%s", f.Format, len(f.Config), f.Config)
 	}
 	return [sha256.Size]byte(hash.Sum(nil))
 }
@@ -743,12 +743,8 @@ func parseFilter(filterStr string) map[string]struct{} {
 	return filtermap
 }
 
-// reloadLocalInputs holds the agent lock. A failed input must not prevent
+// reloadInputs holds the agent lock. A failed input must not prevent
 // independent changes in the same batch from being applied.
-func (ma *MetricsAgent) reloadLocalInputs(keys []string) error {
-	return ma.reloadInputs(keys, nil)
-}
-
 func (ma *MetricsAgent) reloadInputs(keys []string, retry func(string)) error {
 	for _, p := range ma.InputProviders {
 		if p.Name() != "local" {

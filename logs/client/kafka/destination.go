@@ -109,15 +109,15 @@ func newDestination(endpoint logsconfig.Endpoint, contentType string, destinatio
 	if logs.UseCompression {
 		switch logs.CompressionCodec {
 		case "gzip":
-			logs.Config.Producer.Compression = sarama.CompressionGZIP
+			logs.Producer.Compression = sarama.CompressionGZIP
 		case "snappy":
-			logs.Config.Producer.Compression = sarama.CompressionSnappy
+			logs.Producer.Compression = sarama.CompressionSnappy
 		case "lz4":
-			logs.Config.Producer.Compression = sarama.CompressionLZ4
+			logs.Producer.Compression = sarama.CompressionLZ4
 		case "zstd":
-			logs.Config.Producer.Compression = sarama.CompressionZSTD
+			logs.Producer.Compression = sarama.CompressionZSTD
 		default:
-			logs.Config.Producer.Compression = sarama.CompressionNone
+			logs.Producer.Compression = sarama.CompressionNone
 		}
 		logs.Producer.CompressionLevel = logs.CompressionLevel
 	}
@@ -128,40 +128,40 @@ func newDestination(endpoint logsconfig.Endpoint, contentType string, destinatio
 	if util.Debug() {
 		log.Println("D! producer type:", typ, logs.ChannelBufferSize, logs.Net.MaxOpenRequests)
 	}
-	logs.Config.Producer.Timeout = timeout
+	logs.Producer.Timeout = timeout
 
 	if logs.SendWithTLS && logs.SendType == "kafka" {
-		logs.Config.Net.TLS.Enable = true
+		logs.Net.TLS.Enable = true
 		logs.UseTLS = true
 		var err error
-		logs.Net.TLS.Config, err = logs.KafkaConfig.ClientConfig.TLSConfig()
+		logs.Net.TLS.Config, err = logs.TLSConfig()
 		if err != nil {
 			return nil, fmt.Errorf("kafka TLS config: %w", err)
 		}
 	}
 	if logs.SaslEnable {
-		logs.Config.Net.SASL.Enable = true
-		logs.Config.Net.SASL.User = logs.SaslUser
-		logs.Config.Net.SASL.Password = logs.SaslPassword
-		logs.Config.Net.SASL.Mechanism = sarama.SASLMechanism(logs.SaslMechanism)
-		logs.Config.Net.SASL.Version = logs.SaslVersion
-		logs.Config.Net.SASL.Handshake = logs.SaslHandshake
-		logs.Config.Net.SASL.AuthIdentity = logs.SaslAuthIdentity
+		logs.Net.SASL.Enable = true
+		logs.Net.SASL.User = logs.SaslUser
+		logs.Net.SASL.Password = logs.SaslPassword
+		logs.Net.SASL.Mechanism = sarama.SASLMechanism(logs.SaslMechanism)
+		logs.Net.SASL.Version = logs.SaslVersion
+		logs.Net.SASL.Handshake = logs.SaslHandshake
+		logs.Net.SASL.AuthIdentity = logs.SaslAuthIdentity
 
-		if logs.Config.Net.SASL.Mechanism == sarama.SASLTypeSCRAMSHA256 {
-			logs.Config.Net.SASL.SCRAMClientGeneratorFunc = func() sarama.SCRAMClient {
+		if logs.Net.SASL.Mechanism == sarama.SASLTypeSCRAMSHA256 {
+			logs.Net.SASL.SCRAMClientGeneratorFunc = func() sarama.SCRAMClient {
 				return &XDGSCRAMClient{HashGeneratorFcn: SHA256}
 			}
 		}
-		if logs.Config.Net.SASL.Mechanism == sarama.SASLTypeSCRAMSHA512 {
-			logs.Config.Net.SASL.SCRAMClientGeneratorFunc = func() sarama.SCRAMClient { return &XDGSCRAMClient{HashGeneratorFcn: SHA512} }
+		if logs.Net.SASL.Mechanism == sarama.SASLTypeSCRAMSHA512 {
+			logs.Net.SASL.SCRAMClientGeneratorFunc = func() sarama.SCRAMClient { return &XDGSCRAMClient{HashGeneratorFcn: SHA512} }
 		}
 	}
 
 	if len(logs.KafkaVersion) != 0 {
 		for _, v := range sarama.SupportedVersions {
 			if v.String() == logs.KafkaVersion {
-				logs.Config.Version = v
+				logs.Version = v
 				break
 			}
 		}

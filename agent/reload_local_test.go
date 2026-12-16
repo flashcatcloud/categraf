@@ -248,3 +248,8 @@ func TestReloadLocalHostIP(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// reloadLocalInputs reloads keys without scheduling retries.
+func (ma *MetricsAgent) reloadLocalInputs(keys []string) error {
+	return ma.reloadInputs(keys, nil)
+}

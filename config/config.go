@@ -608,9 +608,9 @@ func (c *ConfigType) GlobalLabels() map[string]string {
 
 func Expand(nv string) string { return Config.Load().Expand(nv) }
 func (c *ConfigType) Expand(nv string) string {
-	nv = strings.Replace(nv, "$hostname", c.GetHostname(), -1)
-	nv = strings.Replace(nv, "$ip", c.GetHostIP(), -1)
-	nv = strings.Replace(nv, "$sn", c.GetHostSN(), -1)
+	nv = strings.ReplaceAll(nv, "$hostname", c.GetHostname())
+	nv = strings.ReplaceAll(nv, "$ip", c.GetHostIP())
+	nv = strings.ReplaceAll(nv, "$sn", c.GetHostSN())
 	nv = os.Expand(nv, GetEnv)
 	return nv
 }

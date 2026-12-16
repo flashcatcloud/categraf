@@ -163,7 +163,7 @@ type endpoint struct {
 
 func newEndpoint(conf config.HTTP, addr string, ln *sharedListener) *endpoint {
 	// Both settings are process-wide; avoid rewriting them under live requests.
-	if gin.Mode() != conf.RunMode && !(conf.RunMode == "" && gin.Mode() == gin.DebugMode) {
+	if gin.Mode() != conf.RunMode && (conf.RunMode != "" || gin.Mode() != gin.DebugMode) {
 		gin.SetMode(conf.RunMode)
 	}
 	if strings.ToLower(conf.RunMode) == "release" {
@@ -295,7 +295,7 @@ func listen(addr string) (*sharedListener, error) {
 func (s *sharedListener) run() {
 	defer close(s.exited)
 	for {
-		conn, err := s.Listener.Accept()
+		conn, err := s.Accept()
 		select {
 		case s.accepted <- accepted{conn, err}:
 		case <-s.closing:
@@ -305,7 +305,7 @@ func (s *sharedListener) run() {
 			return
 		}
 		var temp interface{ Temporary() bool }
-		if err != nil && !(errors.As(err, &temp) && temp.Temporary()) {
+		if err != nil && (!errors.As(err, &temp) || !temp.Temporary()) {
 			return
 		}
 	}

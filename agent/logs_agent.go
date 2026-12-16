@@ -423,7 +423,7 @@ func validateLogs(c *coreconfig.ConfigType) error {
 		if l.SendType == "kafka" {
 			address, _, _ = strings.Cut(address, ",")
 			if l.SendWithTLS {
-				if _, err := l.KafkaConfig.ClientConfig.TLSConfig(); err != nil {
+				if _, err := l.TLSConfig(); err != nil {
 					return err
 				}
 			}

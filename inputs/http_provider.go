@@ -398,7 +398,7 @@ func (hrp *HTTPProvider) StartReloader() {
 				if hrp.add.len() > 0 {
 					log.Println("I! http provider: new or updated input count:", hrp.add.len())
 					for inputKey, cm := range hrp.add.snapshot() {
-						hrp.preStop(inputKey)
+						_ = hrp.preStop(inputKey)
 						for _, conf := range cm {
 							hrp.op.RegisterInput(FormatInputName(hrp.Name(), inputKey), []cfg.ConfigWithFormat{conf})
 						}
