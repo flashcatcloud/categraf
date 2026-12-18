@@ -150,7 +150,7 @@ agent 串行处理重载。主配置读取或校验失败时，原有采集和�
 | `prometheus` | 任一项变化时重启内嵌 prometheus | 重启期间暂停抓取，WAL 数据保留在原目录。`scrape_config_file` 的文件内容只在内嵌 prometheus 收到 `SIGHUP` 时重读。`paramchange` 和文件监听不会重读该文件，除非 `[prometheus]` 配置段本身变化导致重启 |
 | `http_provider` | 地址、凭据、headers、TLS、超时和轮询间隔在下一轮拉取时生效 | 保留已下发的插件和版本号。`SIGHUP` 或 `paramchange` 成功后立即异步拉取一次，文件监听按轮询间隔拉取 |
 
-精简构建（如 `no_ibex`、`no_logs`、`no_prometheus` 构建标签）不包含对应模块。重载时新启用这类模块会在任何模块变更前被拒绝，原因为 `<模块>: not included in this build, cannot enable it`，其他配置也不生效。启动时已启用的这类模块与启动时一样被忽略，不影响重载。
+使用 `no_ibex` 或 `no_prometheus` 构建标签的精简构建不包含对应模块。重载时新启用这类模块会在任何模块变更前被拒绝，原因为 `<模块>: not included in this build, cannot enable it`，其他配置也不生效。启动时已启用的这类模块与启动时一样被忽略，不影响重载。`no_logs` 构建不解析 `[logs]` 配置段，启用或修改它都不生效，也不影响重载。
 
 ### Prometheus 就绪检查
 
