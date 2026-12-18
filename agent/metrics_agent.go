@@ -782,11 +782,18 @@ func inputChecksum(files []cfg.ConfigWithFormat) [sha256.Size]byte {
 func (ma *MetricsAgent) startReader(name, sum string, input inputs.Input, files []cfg.ConfigWithFormat) *InputReader {
 	reader := newInputReader(name, input)
 	ma.stoppedMu.Lock()
-	if s, ok := ma.schedules[name]; ok {
-		reader.lastStart.Store(s.lastStart)
-		reader.runCounter = s.runCounter
-	}
+	s := ma.schedules[name]
 	ma.stoppedMu.Unlock()
+	// The HTTP provider starts a changed input before it stops the reader
+	// it replaces, which is then still running.
+	running, _ := ma.InputReaders.GetInput(name)
+	for _, r := range running {
+		if last := r.lastStart.Load(); last > s.lastStart {
+			s = readerSchedule{lastStart: last, runCounter: atomic.LoadUint64(&r.runCounter)}
+		}
+	}
+	reader.lastStart.Store(s.lastStart)
+	reader.runCounter = s.runCounter
 	if provider, _ := inputs.ParseInputName(name); provider == "local" {
 		reader.checksum = inputChecksum(files)
 		reader.localFiles = slices.Clone(files)

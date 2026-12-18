@@ -130,18 +130,41 @@ func TestRebuiltInputKeepsSchedule(t *testing.T) {
 	if got := atomic.LoadUint64(&after.runCounter); got < 7 {
 		t.Fatalf("runCounter=%d, want 7 carried over", got)
 	}
-	// The rebuilt reader reads the same files: count all gathers.
-	first, _ := l.find("gather", "v1")
-	time.Sleep(scheduleInterval - 300*time.Millisecond)
-	var gathers []time.Duration
+	// The rebuilt reader reads the same files: its first gather is the
+	// second one in the log, one interval after the first.
+	waitFor(t, "gather of the rebuilt reader", func() bool { return len(gathers(l)) >= 2 })
+	g := gathers(l)
+	if gap := g[1].Sub(g[0]); gap < scheduleInterval-50*time.Millisecond {
+		t.Fatalf("rebuilt reader gathered %v after the previous gather, interval %v", gap, scheduleInterval)
+	}
+}
+
+func gathers(l *scheduleLog) []time.Time {
+	var at []time.Time
 	for _, e := range l.get() {
 		if e.kind == "gather" {
-			gathers = append(gathers, e.at.Sub(first.at))
+			at = append(at, e.at)
 		}
 	}
-	if len(gathers) != 1 {
-		t.Fatalf("gathers within one interval at %v, want only the first", gathers)
+	return at
+}
+
+// The HTTP provider starts a changed input before it stops the running
+// reader, which the new reader continues.
+func TestReplacementStartedBeforeStopKeepsSchedule(t *testing.T) {
+	a, l, _, _ := startScheduleAgent(t, "tag='v1'")
+	ma := a.agents[metricsModule].(*MetricsAgent)
+	name := "local." + scheduleInput
+	old := localReader(a, scheduleInput)
+	atomic.StoreUint64(&old.runCounter, 7)
+	in := &scheduleTestInput{log: l, Tag: "v2"}
+	in.Interval = config.Duration(scheduleInterval)
+	r := ma.startReader(name, "v2", in, nil)
+	ma.DeregisterInput(name, "default")
+	if got := atomic.LoadUint64(&r.runCounter); got < 7 {
+		t.Fatalf("runCounter=%d, want 7 carried over", got)
 	}
+	checkContinuesSchedule(t, l)
 }
 
 // The replacement's first gather comes after the replaced reader's gather in
