@@ -2,6 +2,8 @@
 
 package agent
 
+const ibexBuilt = false
+
 type IbexAgent struct{}
 
 func NewIbexAgent() AgentModule {

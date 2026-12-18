@@ -2,6 +2,8 @@
 
 package agent
 
+const prometheusBuilt = false
+
 type PrometheusAgent struct {
 }
 

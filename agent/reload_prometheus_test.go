@@ -119,7 +119,7 @@ func TestReloadRefusedDuringReplay(t *testing.T) {
 	orig := modules
 	defer func() { modules = orig }()
 	prom := &replayingModule{replay: true}
-	modules = []moduleSpec{{enabled: orig[2].enabled, create: func() AgentModule { return prom }, rebuild: orig[2].rebuild, retryDead: true}}
+	modules = []moduleSpec{{enabled: orig[prometheusModule].enabled, create: func() AgentModule { return prom }, rebuild: orig[prometheusModule].rebuild, retryDead: true}}
 	base := &config.ConfigType{Prometheus: &config.Prometheus{Enable: true, LogLevel: "info"}}
 	a := &Agent{agents: []AgentModule{prom}, applied: []*config.ConfigType{base}, unavailable: map[int]bool{}}
 

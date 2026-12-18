@@ -43,7 +43,7 @@ func TestModuleRebuildAndReconfigure(t *testing.T) {
 				created = append(created, m)
 				return m
 			},
-			rebuild: modules[2].rebuild,
+			rebuild: modules[prometheusModule].rebuild,
 		},
 		{enabled: func(c *config.ConfigType) bool { return c.Ibex != nil && c.Ibex.Enable }, create: func() AgentModule { return ibexModule }},
 	}

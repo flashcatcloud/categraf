@@ -9,6 +9,8 @@ import (
 	"flashcat.cloud/categraf/ibex"
 )
 
+const ibexBuilt = true
+
 type IbexAgent struct {
 }
 
