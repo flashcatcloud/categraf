@@ -96,6 +96,8 @@ func ReloadInputs(names []string, apply func() error) error {
 func Reload(source string, prepare func(previous, target *ConfigType) (apply func() error, err error)) (err error) {
 	reloadMu.Lock()
 	defer reloadMu.Unlock()
+	hostIPMu.Lock()
+	defer hostIPMu.Unlock()
 	var changed, deferred []string
 	degraded := ReloadMetrics().Degraded
 	defer func() {
