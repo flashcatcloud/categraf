@@ -13,9 +13,8 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/inputs/arp_packet/capture"
 	"flashcat.cloud/categraf/types"
-	"github.com/google/gopacket"
-	"github.com/google/gopacket/layers"
 	"github.com/google/gopacket/pcap"
 )
 
@@ -48,19 +47,37 @@ func (r *ArpPacket) GetInstances() []inputs.Instance {
 	return ret
 }
 
+// Drop stops the capture of every instance that Init started.
+func (r *ArpPacket) Drop() {
+	var wg sync.WaitGroup
+	for _, ins := range r.Instances {
+		if !ins.Initialized() {
+			continue
+		}
+		wg.Add(1)
+		// Each Close waits up to readTimeout for a pending read.
+		go func(ins *Instance) {
+			defer wg.Done()
+			ins.Drop()
+		}(ins)
+	}
+	wg.Wait()
+}
+
+const (
+	snapshotLen = 1024
+	promiscuous = false
+	// readTimeout bounds how long Close waits for a blocked read, and how
+	// long libpcap buffers packets before delivering them.
+	readTimeout = time.Second
+)
+
 type Instance struct {
 	config.InstanceConfig
 	Ethdevice string `toml:"eth_device"`
 
-	EthHandle    *pcap.Handle
-	LocalIP      string
-	reqARP       uint64
-	resARP       uint64
-	snapshot_len int32
-	promiscuous  bool
-	timeout      time.Duration
-
-	mutex sync.RWMutex
+	localIP string
+	capture *capture.Capture
 }
 
 func (ins *Instance) GetInterfaceIpv4Addr(interfaceName string) (addr string, err error) {
@@ -85,82 +102,51 @@ func (ins *Instance) GetInterfaceIpv4Addr(interfaceName string) (addr string, er
 	}
 	return ipv4Addr.String(), nil
 }
+// Init returns types.ErrInstancesEmpty only for an instance without a
+// device. Any other failure is a real error, so that a reload with a broken
+// edit keeps the running instance instead of treating the input as empty.
 func (ins *Instance) Init() error {
 	if len(ins.Ethdevice) == 0 {
 		return types.ErrInstancesEmpty
 	}
 	var err error
-	ins.LocalIP, err = ins.GetInterfaceIpv4Addr(ins.Ethdevice)
+	ins.localIP, err = ins.GetInterfaceIpv4Addr(ins.Ethdevice)
 	if err != nil {
 		log.Println("E!", err)
-		return types.ErrInstancesEmpty
+		return err
 	}
-	ins.snapshot_len = 1024
-	ins.promiscuous = false
-	ins.timeout = 30 * time.Second
 	// Open device
-	ins.EthHandle, err = pcap.OpenLive(ins.Ethdevice, ins.snapshot_len, ins.promiscuous, ins.timeout)
+	handle, err := pcap.OpenLive(ins.Ethdevice, snapshotLen, promiscuous, readTimeout)
 	if err != nil {
 		log.Println("E!", err)
-		return types.ErrInstancesEmpty
+		return err
 	}
-	go ins.arpStat()
+	if err = handle.SetBPFFilter("arp"); err != nil {
+		handle.Close()
+		log.Println("E! arp_packet: cannot set filter on", ins.Ethdevice, ":", err)
+		return err
+	}
+	ins.capture = capture.Start(handle, handle.LinkType(), ins.localIP)
 	log.Println("I! start arp stat")
 	return nil
 }
-func (ins *Instance) Gather(slist *types.SampleList) {
-	tags := map[string]string{"sourceAddr": ins.LocalIP}
-	fields := make(map[string]interface{})
-	ins.mutex.RLock()
-	fields["request_num"] = ins.reqARP
-	fields["response_num"] = ins.resARP
-	ins.mutex.RUnlock()
-	slist.PushSamples(inputName, fields, tags)
+
+// Drop releases the pcap handle and stops the capture goroutine.
+func (ins *Instance) Drop() {
+	if ins.capture != nil {
+		ins.capture.Stop()
+	}
 }
 
-func (ins *Instance) arpStat() {
-	var filter string = "arp"
-	ins.EthHandle.SetBPFFilter(filter)
-
-	defer ins.EthHandle.Close()
-	// Use the handle as a packet source to process all packets
-	packetSource := gopacket.NewPacketSource(ins.EthHandle, ins.EthHandle.LinkType())
-
-	for {
-		select {
-		case p := <-packetSource.Packets():
-			arp := p.Layer(layers.LayerTypeARP).(*layers.ARP)
-			if arp.Operation == 2 {
-				macs := net.HardwareAddr(arp.SourceHwAddress)
-				macd := net.HardwareAddr(arp.DstHwAddress)
-				var sip, dip net.IP
-				sip = arp.SourceProtAddress
-				sourceAddr := sip.String()
-				dip = arp.DstProtAddress
-				if sourceAddr == ins.LocalIP {
-					log.Println("I! ARPResp: SourceProtAddress:", sourceAddr, " mac:", macs)
-					log.Println("I! ARPResp: DstProtAddress:", dip.String(), " mac:", macd)
-					ins.mutex.Lock()
-					ins.resARP++
-					ins.mutex.Unlock()
-
-				}
-
-			} else if arp.Operation == 1 {
-				macs := net.HardwareAddr(arp.SourceHwAddress)
-				macd := net.HardwareAddr(arp.DstHwAddress)
-				var sip, dip net.IP
-				sip = arp.SourceProtAddress
-				sourceAddr := sip.String()
-				dip = arp.DstProtAddress
-				if sourceAddr == ins.LocalIP {
-					log.Println("I! ARPReq: SourceProtAddress:", sourceAddr, " mac:", macs)
-					log.Println("I! ARPReq: DstProtAddress:", dip.String(), " mac:", macd)
-					ins.mutex.Lock()
-					ins.reqARP++
-					ins.mutex.Unlock()
-				}
-			}
-		}
+func (ins *Instance) Gather(slist *types.SampleList) {
+	if ins.capture == nil {
+		return
 	}
+	tags := map[string]string{"sourceAddr": ins.localIP}
+	req, res := ins.capture.Counts()
+	fields := map[string]interface{}{
+		"request_num":  req,
+		"response_num": res,
+	}
+	slist.PushSamples(inputName, fields, tags)
 }
