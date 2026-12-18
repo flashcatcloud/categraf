@@ -4,6 +4,8 @@ package agent
 
 import "flashcat.cloud/categraf/config"
 
+const logsBuilt = false
+
 type LogsAgent struct {
 }
 

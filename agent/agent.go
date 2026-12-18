@@ -52,6 +52,10 @@ type moduleSpec struct {
 	// before the reload best effort while its section is unchanged: a
 	// failure is logged and neither fails nor rolls back the reload.
 	retryDead bool
+	// name identifies the module in reload errors.
+	name string
+	// excluded is set when a build tag leaves the module out of the binary.
+	excluded bool
 }
 
 // reconfigurer is a running module that applies a changed section in place.
@@ -59,32 +63,43 @@ type reconfigurer interface {
 	Reconfigure(old, next *config.ConfigType)
 }
 
+// Stopping a Prometheus instance that is still replaying its WAL can time
+// out, so a rollback must never have to undo a Prometheus restart because a
+// later module failed. Only ibex follows it: it cannot fail to apply once
+// checkBuilt has accepted the change. ibex comes last so that a reload that
+// fails at any other module never connects it to the new servers.
 const (
 	metricsModule = iota
 	logsModule
+	prometheusModule
+	ibexModule
 )
 
 var logsNetworkModules = []string{config.ModuleLogsHTTP, config.ModuleLogsTCP, config.ModuleLogsKafka, config.ModuleLogsDocker, config.ModuleLogsKubelet}
 
 // Keep constructor order stable for startup, reconciliation and shutdown.
 var modules = []moduleSpec{
-	metricsModule: {enabled: func(c *config.ConfigType) bool { return len(c.Global.Providers) > 0 }, create: NewMetricsAgent},
+	metricsModule: {name: "metrics", enabled: func(c *config.ConfigType) bool { return len(c.Global.Providers) > 0 }, create: NewMetricsAgent},
 	logsModule: {
-		enabled: func(c *config.ConfigType) bool { return c.Logs.Enabled() },
-		create:  NewLogsAgent,
+		name:     "logs",
+		excluded: !logsBuilt,
+		enabled:  func(c *config.ConfigType) bool { return c.Logs.Enabled() },
+		create:   NewLogsAgent,
 		rebuild: func(old, next *config.ConfigType) bool {
 			return slices.ContainsFunc(logsNetworkModules, func(name string) bool { return config.ModuleFamilyChanged(old, next, name) })
 		},
 	},
-	{
-		enabled: func(c *config.ConfigType) bool { return c.Prometheus != nil && c.Prometheus.Enable },
-		create:  NewPrometheusAgent,
+	prometheusModule: {
+		name:     "prometheus",
+		excluded: !prometheusBuilt,
+		enabled:  func(c *config.ConfigType) bool { return c.Prometheus != nil && c.Prometheus.Enable },
+		create:   NewPrometheusAgent,
 		rebuild: func(old, next *config.ConfigType) bool {
 			return !reflect.DeepEqual(old.Prometheus, next.Prometheus) || config.ModuleFamilyChanged(old, next, config.ModuleAgentPrometheus)
 		},
 		retryDead: true,
 	},
-	{enabled: func(c *config.ConfigType) bool { return c.Ibex != nil && c.Ibex.Enable }, create: NewIbexAgent},
+	ibexModule: {name: "ibex", excluded: !ibexBuilt, enabled: func(c *config.ConfigType) bool { return c.Ibex != nil && c.Ibex.Enable }, create: NewIbexAgent},
 }
 
 func NewAgent() (*Agent, error) {
@@ -191,6 +206,9 @@ func (a *Agent) reloadLocked(source string, watched bool) error {
 		// the change already touched.
 		if !rollback {
 			rollback = true
+			if err := a.checkBuilt(config.Config.Load(), next); err != nil {
+				return nil, err
+			}
 			if err := a.checkReplaying(config.Config.Load(), next); err != nil {
 				return nil, err
 			}
@@ -227,6 +245,25 @@ func moduleError(module string, err error) error {
 		return err
 	}
 	return &config.PrepareError{Reason: module + ": " + err.Error()}
+}
+
+// checkBuilt refuses a reload that enables a module this binary was built
+// without, before any module changes. A module enabled since startup stays
+// tolerated, as it was at startup.
+func (a *Agent) checkBuilt(old, next *config.ConfigType) error {
+	for i, m := range modules {
+		if !m.excluded || !m.enabled(next) {
+			continue
+		}
+		base := old
+		if i < len(a.applied) && a.applied[i] != nil {
+			base = a.applied[i]
+		}
+		if !m.enabled(base) {
+			return &config.PrepareError{Reason: m.name + ": not included in this build, cannot enable it"}
+		}
+	}
+	return nil
 }
 
 // checkReplaying refuses a reload that would have to stop a module still

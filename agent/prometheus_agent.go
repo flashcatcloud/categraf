@@ -9,6 +9,8 @@ import (
 	"flashcat.cloud/categraf/prometheus"
 )
 
+const prometheusBuilt = true
+
 type PrometheusAgent struct {
 	stopPending bool
 }

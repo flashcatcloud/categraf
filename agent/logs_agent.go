@@ -34,6 +34,8 @@ import (
 	logService "flashcat.cloud/categraf/logs/service"
 )
 
+const logsBuilt = true
+
 const (
 	intakeTrackType         = "logs"
 	AgentJSONIntakeProtocol = "agent-json"
