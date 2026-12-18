@@ -479,6 +479,9 @@ func (a *Agent) reconcileModule(i int, m moduleSpec, next *config.ConfigType, pr
 		for _, apply := range prepared.providers {
 			apply()
 		}
+		if ma != nil && ma != prepared.agent {
+			prepared.agent.inheritSchedules(ma)
+		}
 		prepared.agent.applyInputs(prepared.inputs, ma != prepared.agent, old.Interval() != next.Interval(), prepared.family)
 		a.agents[i] = prepared.agent
 		delete(a.unavailable, i)

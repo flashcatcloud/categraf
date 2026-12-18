@@ -26,6 +26,9 @@ type InputReader struct {
 	runCounter      uint64
 	intervalChanged chan struct{}
 	waitGroup       sync.WaitGroup
+	// lastStart is when the latest gather began, in Unix nanoseconds. A
+	// replacement reader starts with the value of the reader it replaces.
+	lastStart atomic.Int64
 
 	// failedChecksum and failedInitKey identify the last local edit that
 	// failed to replace this exclusive input, which was then restored.
@@ -52,12 +55,16 @@ func (r *InputReader) Stop() {
 	inputs.MayDrop(r.input)
 }
 
+func (r *InputReader) interval() time.Duration {
+	if r.input.GetInterval() > 0 {
+		return time.Duration(r.input.GetInterval())
+	}
+	return config.GetInterval()
+}
+
 func (r *InputReader) startInput() {
 	defer close(r.done)
-	interval := config.GetInterval()
-	if r.input.GetInterval() > 0 {
-		interval = time.Duration(r.input.GetInterval())
-	}
+	interval := r.interval()
 	if si, ok := r.input.(inputs.ServiceInput); ok {
 		slist := types.NewSampleList()
 		err := si.Start(slist)
@@ -66,9 +73,16 @@ func (r *InputReader) startInput() {
 			return
 		}
 	}
-	timer := time.NewTimer(0 * time.Second)
-	defer timer.Stop()
+	// Continue the schedule of a replaced reader: gathering at once would
+	// add a sample to the current interval.
 	var start time.Time
+	var first time.Duration
+	if last := r.lastStart.Load(); last != 0 {
+		start = time.Unix(0, last)
+		first = min(max(0, interval-time.Since(start)), interval)
+	}
+	timer := time.NewTimer(first)
+	defer timer.Stop()
 
 	for {
 		select {
@@ -82,6 +96,7 @@ func (r *InputReader) startInput() {
 			}
 		case <-timer.C:
 			start = time.Now()
+			r.lastStart.Store(start.UnixNano())
 			if config.Config.Load().DebugMode {
 				log.Println("D!", r.inputName, ": before gather once")
 			}
