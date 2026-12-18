@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -126,6 +127,15 @@ type MetricsAgent struct {
 	// stopped by an earlier Reload are still waited for at shutdown.
 	stoppedMu sync.Mutex
 	stopped   map[*InputReader]string
+
+	// schedules keeps, per input name, the gather schedule of the readers
+	// stopped last, so that a replacement continues it. Guarded by stoppedMu.
+	schedules map[string]readerSchedule
+}
+
+type readerSchedule struct {
+	lastStart  int64
+	runCounter uint64
 }
 
 type Readers struct {
@@ -283,7 +293,7 @@ func (ma *MetricsAgent) Stop() error {
 		for sum, r := range inputs {
 			r.Stop()
 			ma.InputReaders.Del(name, sum)
-			ma.trackStopped(r, name+"/"+sum)
+			ma.trackStopped(r, name, name+"/"+sum)
 		}
 	}
 	return nil
@@ -537,10 +547,38 @@ func (ma *MetricsAgent) drained() bool {
 	return true
 }
 
-// trackStopped records a reader that was told to stop until it has exited.
-func (ma *MetricsAgent) trackStopped(r *InputReader, key string) {
+// inheritSchedules lets the readers of ma continue the schedules of prev,
+// which a reload replaces, for example when global.providers changes.
+func (ma *MetricsAgent) inheritSchedules(prev *MetricsAgent) {
+	prev.stoppedMu.Lock()
+	schedules := maps.Clone(prev.schedules)
+	prev.stoppedMu.Unlock()
 	ma.stoppedMu.Lock()
 	defer ma.stoppedMu.Unlock()
+	for name, s := range schedules {
+		if ma.schedules == nil {
+			ma.schedules = map[string]readerSchedule{}
+		}
+		if s.lastStart > ma.schedules[name].lastStart {
+			ma.schedules[name] = s
+		}
+	}
+}
+
+// trackStopped records a reader that was told to stop until it has exited,
+// and its schedule for a reader that replaces it under the same name.
+func (ma *MetricsAgent) trackStopped(r *InputReader, name, key string) {
+	ma.stoppedMu.Lock()
+	defer ma.stoppedMu.Unlock()
+	if last := r.lastStart.Load(); last != 0 {
+		if ma.schedules == nil {
+			ma.schedules = map[string]readerSchedule{}
+		}
+		// An HTTP provider input runs one reader per fragment.
+		if s := ma.schedules[name]; last > s.lastStart {
+			ma.schedules[name] = readerSchedule{lastStart: last, runCounter: atomic.LoadUint64(&r.runCounter)}
+		}
+	}
 	if ma.stopped == nil {
 		ma.stopped = map[*InputReader]string{}
 	}
@@ -743,6 +781,12 @@ func inputChecksum(files []cfg.ConfigWithFormat) [sha256.Size]byte {
 
 func (ma *MetricsAgent) startReader(name, sum string, input inputs.Input, files []cfg.ConfigWithFormat) *InputReader {
 	reader := newInputReader(name, input)
+	ma.stoppedMu.Lock()
+	if s, ok := ma.schedules[name]; ok {
+		reader.lastStart.Store(s.lastStart)
+		reader.runCounter = s.runCounter
+	}
+	ma.stoppedMu.Unlock()
 	if provider, _ := inputs.ParseInputName(name); provider == "local" {
 		reader.checksum = inputChecksum(files)
 		reader.localFiles = slices.Clone(files)
@@ -759,7 +803,7 @@ func (ma *MetricsAgent) DeregisterInput(name string, sum string) {
 		for isum, input := range inputs {
 			if len(sum) == 0 || sum == isum {
 				input.Stop()
-				ma.trackStopped(input, name+"/"+isum)
+				ma.trackStopped(input, name, name+"/"+isum)
 			}
 		}
 		ma.InputReaders.Del(name, sum)

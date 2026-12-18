@@ -148,7 +148,7 @@ func TestStoppedReadersArePruned(t *testing.T) {
 	<-r.done
 	r2 := newInputReader("other", in)
 	close(r2.done)
-	ma.trackStopped(r2, "other/x")
+	ma.trackStopped(r2, "other", "other/x")
 	ma.stoppedMu.Lock()
 	n := len(ma.stopped)
 	ma.stoppedMu.Unlock()
