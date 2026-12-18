@@ -516,7 +516,9 @@ func (m *SNMPClientManager) createClient(agent string) (*gosnmp.GoSNMP, error) {
 		UseUnconnectedUDPSocket: m.config.UnconnectedUDPSocket,
 	}
 	if m.config.DebugMode {
-		client.Logger = gosnmp.NewLogger(log.New(log.Writer(), "", 0))
+		// The standard logger, not its current writer: a reload may move the
+		// process log while this cached client lives on.
+		client.Logger = gosnmp.NewLogger(log.Default())
 	}
 
 	if agentConfig.Version == 3 {
