@@ -102,6 +102,9 @@ func (ins *Instance) GetInterfaceIpv4Addr(interfaceName string) (addr string, er
 	}
 	return ipv4Addr.String(), nil
 }
+// Init returns types.ErrInstancesEmpty only for an instance without a
+// device. Any other failure is a real error, so that a reload with a broken
+// edit keeps the running instance instead of treating the input as empty.
 func (ins *Instance) Init() error {
 	if len(ins.Ethdevice) == 0 {
 		return types.ErrInstancesEmpty
@@ -110,18 +113,18 @@ func (ins *Instance) Init() error {
 	ins.localIP, err = ins.GetInterfaceIpv4Addr(ins.Ethdevice)
 	if err != nil {
 		log.Println("E!", err)
-		return types.ErrInstancesEmpty
+		return err
 	}
 	// Open device
 	handle, err := pcap.OpenLive(ins.Ethdevice, snapshotLen, promiscuous, readTimeout)
 	if err != nil {
 		log.Println("E!", err)
-		return types.ErrInstancesEmpty
+		return err
 	}
 	if err = handle.SetBPFFilter("arp"); err != nil {
 		handle.Close()
 		log.Println("E! arp_packet: cannot set filter on", ins.Ethdevice, ":", err)
-		return types.ErrInstancesEmpty
+		return err
 	}
 	ins.capture = capture.Start(handle, handle.LinkType(), ins.localIP)
 	log.Println("I! start arp stat")
