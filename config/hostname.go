@@ -100,28 +100,44 @@ func InitHostInfo() error {
 func (c *HostInfoCache) update() {
 	for {
 		time.Sleep(time.Minute)
-		name, err := os.Hostname()
-		if err != nil {
-			log.Println("E! failed to get hostname:", err)
-		} else {
-			c.SetHostname(name)
-		}
-		ip := os.Getenv("HOSTIP")
-		if ip == "" {
-			nip, err := GetOutboundIP()
-			if err != nil {
-				log.Println("E! failed to get ip:", err)
-			} else {
-				c.SetIP(fmt.Sprint(nip))
-			}
-		} else {
-			c.SetIP(fmt.Sprint(ip))
-		}
-		sn, err := GetBiosSn()
-		if err == nil {
-			c.SetSN(sn)
-		}
+		c.refresh()
 	}
+}
+
+// hostIPMu orders the periodic IP refresh with Reload, which holds it from
+// before it reads the active snapshot until it commits or rolls back. A
+// refresh therefore probes with the policy that stays active and cannot
+// overwrite the IP a reload or its rollback stored. Lock order: reloadMu,
+// then hostIPMu.
+var hostIPMu sync.Mutex
+
+func (c *HostInfoCache) refresh() {
+	name, err := os.Hostname()
+	if err != nil {
+		log.Println("E! failed to get hostname:", err)
+	} else {
+		c.SetHostname(name)
+	}
+	c.refreshIP()
+	sn, err := GetBiosSn()
+	if err == nil {
+		c.SetSN(sn)
+	}
+}
+
+func (c *HostInfoCache) refreshIP() {
+	hostIPMu.Lock()
+	defer hostIPMu.Unlock()
+	if ip := os.Getenv("HOSTIP"); ip != "" {
+		c.SetIP(ip)
+		return
+	}
+	nip, err := GetOutboundIP()
+	if err != nil {
+		log.Println("E! failed to get ip:", err)
+		return
+	}
+	c.SetIP(fmt.Sprint(nip))
 }
 
 // candidateIP holds the host IP probed for a configuration under
