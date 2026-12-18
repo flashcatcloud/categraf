@@ -14,6 +14,7 @@ import (
 
 	"github.com/chai2010/winsvc"
 	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/eventlog"
 
 	"flashcat.cloud/categraf/agent"
 	"flashcat.cloud/categraf/config"
@@ -36,7 +37,7 @@ func runAgent(ag *agent.Agent) {
 		logoutput.SetFileFallback("categraf.log")
 		logoutput.Init(config.Config.Load().Log)
 
-		if err := svc.Run(*flagWinSvcName, &winService{ag: ag}); err != nil {
+		if err := runService(ag); err != nil {
 			log.Fatalln("F! failed to run windows service:", err)
 		}
 		return
@@ -45,6 +46,37 @@ func runAgent(ag *agent.Agent) {
 	ag.Start()
 	go profile()
 	handleSignal(ag)
+}
+
+// runService runs the agent under the service manager. It writes the same
+// events as winsvc.RunAsService did, under the event source that
+// winsvc.InstallService registers, for those who watch the event log.
+func runService(ag *agent.Agent) error {
+	name := *flagWinSvcName
+	elog, err := eventlog.Open(name)
+	if err != nil {
+		// Run anyway: the event log only mirrors start and stop.
+		log.Printf("W! cannot open windows event log source %s: %v", name, err)
+	} else {
+		defer elog.Close()
+	}
+	event := func(failed bool, msg string) {
+		if elog == nil {
+			return
+		}
+		if failed {
+			_ = elog.Error(1, msg)
+		} else {
+			_ = elog.Info(1, msg)
+		}
+	}
+	event(false, fmt.Sprintf("winsvc.RunAsService: starting %s service", name))
+	if err := svc.Run(name, &winService{ag: ag}); err != nil {
+		event(true, fmt.Sprintf("%s service failed: %v", name, err))
+		return err
+	}
+	event(false, fmt.Sprintf("winsvc.RunAsService: %s service stopped", name))
+	return nil
 }
 
 // paramChangeSource is the reload trigger reported for the service control
