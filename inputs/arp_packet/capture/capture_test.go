@@ -1,4 +1,4 @@
-package arp_packet
+package capture
 
 import (
 	"io"
@@ -81,25 +81,25 @@ func ipv4Frame(t *testing.T) []byte {
 
 func TestCaptureCountsOwnARP(t *testing.T) {
 	h := newFakeHandle()
-	c := startCapture(h, layers.LinkTypeEthernet, "10.0.0.1")
+	c := Start(h, layers.LinkTypeEthernet, "10.0.0.1")
 	h.packets <- arpFrame(t, layers.ARPRequest, "10.0.0.1")
 	h.packets <- arpFrame(t, layers.ARPRequest, "10.0.0.1")
 	h.packets <- arpFrame(t, layers.ARPReply, "10.0.0.1")
 	h.packets <- arpFrame(t, layers.ARPRequest, "10.0.0.2") // another host
-	h.packets <- ipv4Frame(t)                                // no ARP layer
+	h.packets <- ipv4Frame(t)                               // no ARP layer
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if req, res := c.counts(); req == 2 && res == 1 && len(h.packets) == 0 {
+		if req, res := c.Counts(); req == 2 && res == 1 && len(h.packets) == 0 {
 			break
 		}
 		if time.Now().After(deadline) {
-			req, res := c.counts()
+			req, res := c.Counts()
 			t.Fatalf("counts req=%d res=%d, want 2 and 1", req, res)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	c.stop()
-	if req, res := c.counts(); req != 2 || res != 1 {
+	c.Stop()
+	if req, res := c.Counts(); req != 2 || res != 1 {
 		t.Fatalf("counts after stop req=%d res=%d, want 2 and 1", req, res)
 	}
 }
@@ -111,10 +111,10 @@ func TestCaptureStopReleasesGoroutines(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		h := newFakeHandle()
 		h.endless = arpFrame(t, layers.ARPRequest, "10.0.0.2")
-		c := startCapture(h, layers.LinkTypeEthernet, "10.0.0.1")
+		c := Start(h, layers.LinkTypeEthernet, "10.0.0.1")
 		time.Sleep(20 * time.Millisecond)
 		stopped := make(chan struct{})
-		go func() { c.stop(); c.stop(); close(stopped) }()
+		go func() { c.Stop(); c.Stop(); close(stopped) }()
 		select {
 		case <-stopped:
 		case <-time.After(5 * time.Second):

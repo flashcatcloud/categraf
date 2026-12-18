@@ -1,4 +1,7 @@
-package arp_packet
+// Package capture counts the ARP requests and replies a host sends, reading
+// packets from a pcap handle. It needs no cgo, so it is tested without the
+// arppacket build tag.
+package capture
 
 import (
 	"log"
@@ -9,18 +12,18 @@ import (
 	"github.com/google/gopacket/layers"
 )
 
-// packetHandle is the part of *pcap.Handle the capture uses. Close must make
+// Handle is the part of *pcap.Handle the capture uses. Close must make
 // ReadPacketData return io.EOF, which ends the packet source.
-type packetHandle interface {
+type Handle interface {
 	gopacket.PacketDataSource
 	Close()
 }
 
-// capture counts ARP requests and replies sent from localIP, reading packets
-// from its handle on its own goroutine until stop.
-type capture struct {
+// Capture counts ARP requests and replies sent from localIP, reading packets
+// from its handle on its own goroutine until Stop.
+type Capture struct {
 	localIP string
-	handle  packetHandle
+	handle  Handle
 	exited  chan struct{}
 	once    sync.Once
 
@@ -29,8 +32,9 @@ type capture struct {
 	resARP uint64
 }
 
-func startCapture(h packetHandle, dec gopacket.Decoder, localIP string) *capture {
-	c := &capture{localIP: localIP, handle: h, exited: make(chan struct{})}
+// Start begins reading packets from h, decoded with dec.
+func Start(h Handle, dec gopacket.Decoder, localIP string) *Capture {
+	c := &Capture{localIP: localIP, handle: h, exited: make(chan struct{})}
 	packets := gopacket.NewPacketSource(h, dec).Packets()
 	go func() {
 		defer close(c.exited)
@@ -43,7 +47,7 @@ func startCapture(h packetHandle, dec gopacket.Decoder, localIP string) *capture
 	return c
 }
 
-func (c *capture) count(p gopacket.Packet) {
+func (c *Capture) count(p gopacket.Packet) {
 	arp, ok := p.Layer(layers.LayerTypeARP).(*layers.ARP)
 	if !ok {
 		return
@@ -71,15 +75,16 @@ func (c *capture) count(p gopacket.Packet) {
 	}
 }
 
-func (c *capture) counts() (req, res uint64) {
+// Counts returns the requests and replies counted so far.
+func (c *Capture) Counts() (req, res uint64) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.reqARP, c.resARP
 }
 
-// stop closes the handle and waits for the capture goroutine to exit. It is
+// Stop closes the handle and waits for the capture goroutine to exit. It is
 // safe to call more than once.
-func (c *capture) stop() {
+func (c *Capture) Stop() {
 	c.once.Do(func() {
 		c.handle.Close()
 		<-c.exited

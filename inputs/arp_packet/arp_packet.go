@@ -13,6 +13,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/inputs/arp_packet/capture"
 	"flashcat.cloud/categraf/types"
 	"github.com/google/gopacket/pcap"
 )
@@ -76,7 +77,7 @@ type Instance struct {
 	Ethdevice string `toml:"eth_device"`
 
 	localIP string
-	capture *capture
+	capture *capture.Capture
 }
 
 func (ins *Instance) GetInterfaceIpv4Addr(interfaceName string) (addr string, err error) {
@@ -122,7 +123,7 @@ func (ins *Instance) Init() error {
 		log.Println("E! arp_packet: cannot set filter on", ins.Ethdevice, ":", err)
 		return types.ErrInstancesEmpty
 	}
-	ins.capture = startCapture(handle, handle.LinkType(), ins.localIP)
+	ins.capture = capture.Start(handle, handle.LinkType(), ins.localIP)
 	log.Println("I! start arp stat")
 	return nil
 }
@@ -130,7 +131,7 @@ func (ins *Instance) Init() error {
 // Drop releases the pcap handle and stops the capture goroutine.
 func (ins *Instance) Drop() {
 	if ins.capture != nil {
-		ins.capture.stop()
+		ins.capture.Stop()
 	}
 }
 
@@ -139,7 +140,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 		return
 	}
 	tags := map[string]string{"sourceAddr": ins.localIP}
-	req, res := ins.capture.counts()
+	req, res := ins.capture.Counts()
 	fields := map[string]interface{}{
 		"request_num":  req,
 		"response_num": res,
