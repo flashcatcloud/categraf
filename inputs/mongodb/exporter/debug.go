@@ -17,12 +17,16 @@ package exporter
 
 import (
 	"encoding/json"
+	"log/slog"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"github.com/sirupsen/logrus"
 )
 
+// debugResult writes m at debug level. Both the instance log_level and the
+// process level must allow it before m is serialized.
 func debugResult(log *logrus.Logger, m interface{}) {
-	if !log.IsLevelEnabled(logrus.DebugLevel) {
+	if !log.IsLevelEnabled(logrus.DebugLevel) || !logx.Enabled(slog.LevelDebug) {
 		return
 	}
 

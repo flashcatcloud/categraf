@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -47,5 +48,28 @@ func TestInstanceLogLevelNarrowsProcessLevel(t *testing.T) {
 	out := buf.String()
 	if !strings.Contains(out, `level=WARN msg="cannot load topology labels:`) || !strings.Contains(out, "level=DEBUG") || !strings.Contains(out, "plugin=mongodb") {
 		t.Fatalf("instance level debug dropped records: %s", out)
+	}
+}
+
+// With log_level unset the instance logger allows everything, so the process
+// level alone keeps debugResult from serializing results.
+func TestDebugResultFollowsProcessLevel(t *testing.T) {
+	var buf bytes.Buffer
+	prev := logx.GetLevel()
+	logx.SetOutput(&buf)
+	t.Cleanup(func() { logx.SetOutput(os.Stderr); logx.SetLevel(prev) })
+
+	unset := logx.Logrus(logx.Plugin("mongodb"), logrus.TraceLevel)
+	// NaN cannot be encoded as JSON: serializing it would log an error.
+	logx.SetLevel(slog.LevelInfo)
+	debugResult(unset, bson.M{"bad": math.NaN()})
+	if buf.Len() != 0 {
+		t.Fatalf("serialized at info level: %s", buf.String())
+	}
+
+	logx.SetLevel(slog.LevelDebug)
+	debugResult(unset, bson.M{"ok": 1})
+	if !strings.Contains(buf.String(), "level=DEBUG") || !strings.Contains(buf.String(), "plugin=mongodb") {
+		t.Fatalf("no debug output at debug level: %s", buf.String())
 	}
 }
