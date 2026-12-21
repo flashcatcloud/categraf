@@ -91,11 +91,11 @@ func (ins *Instance) Init() error {
 		return types.ErrInstancesEmpty
 	}
 
-	if len(ins.LogLevel) == 0 {
-		ins.LogLevel = "info"
+	// log_level 只在配置时收紧进程级别，未配置时跟随 [log] level
+	var logger log.Logger = logx.GoKit(logx.Plugin(inputName))
+	if ins.LogLevel != "" {
+		logger = level.NewFilter(logger, getLevelFilter(ins.LogLevel))
 	}
-	// 使用配置的日志级别
-	logger := level.NewFilter(logx.GoKit(logx.Plugin(inputName)), getLevelFilter(ins.LogLevel))
 	ins.logger = logger
 
 	e, err := exporter.New(logger, &ins.Config, ins.FamilyPolicy())

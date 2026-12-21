@@ -1,11 +1,14 @@
 package config
 
 import (
+	"bytes"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 func TestLogLevel(t *testing.T) {
@@ -57,5 +60,30 @@ func TestReloadInvalidLogLevelKeepsLevel(t *testing.T) {
 	}
 	if got := Config.Load().LogLevel(); got != slog.LevelWarn {
 		t.Fatalf("level after failed reload %v, want warn", got)
+	}
+}
+
+// At warn level a successful reload writes no audit line; the reload
+// metrics still count it, and a failure is still written.
+func TestReloadAuditAtWarnLevel(t *testing.T) {
+	var buf bytes.Buffer
+	prev := logx.GetLevel()
+	logx.SetOutput(&buf)
+	logx.SetLevel(slog.LevelWarn)
+	t.Cleanup(func() { logx.SetOutput(os.Stderr); logx.SetLevel(prev) })
+
+	write := setupReload(t, "[global]\ninterval=5\n[log]\nlevel = \"warn\"\n")
+	write("[global]\ninterval=6\n[log]\nlevel = \"warn\"\n")
+	if err := Reload("SIGHUP", func(*ConfigType, *ConfigType) (func() error, error) {
+		return func() error { return nil }, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if s := ReloadMetrics(); s.Success != 1 || s.LastSuccess == 0 || strings.Contains(buf.String(), `msg="config reload"`) {
+		t.Fatalf("success at warn level: metrics %+v, log %q", s, buf.String())
+	}
+	write("[global]\ninterval=-1\n")
+	if err := Reload("SIGHUP", nil); err == nil || !strings.Contains(buf.String(), `level=ERROR msg="config reload" source=SIGHUP result=failure`) {
+		t.Fatalf("failure not written at warn level: %v %q", err, buf.String())
 	}
 }

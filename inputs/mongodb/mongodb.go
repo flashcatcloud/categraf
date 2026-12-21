@@ -85,12 +85,13 @@ func (ins *Instance) Init() error {
 		return types.ErrInstancesEmpty
 	}
 
-	if len(ins.LogLevel) == 0 {
-		ins.LogLevel = "info"
-	}
-	level, err := logrus.ParseLevel(ins.LogLevel)
-	if err != nil {
-		return err
+	// log_level only narrows the process level when it is set.
+	level := logrus.TraceLevel
+	if ins.LogLevel != "" {
+		var err error
+		if level, err = logrus.ParseLevel(ins.LogLevel); err != nil {
+			return err
+		}
 	}
 
 	l := logx.Logrus(logx.Plugin(inputName), level)

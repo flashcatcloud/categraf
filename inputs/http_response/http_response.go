@@ -301,6 +301,34 @@ func (ins *Instance) gather(slist *types.SampleList, target string) {
 	}
 }
 
+// redactedHeader formats a header for the debug log, only when it is written,
+// without the values of credentials such as Authorization, Cookie or API keys.
+type redactedHeader http.Header
+
+func (h redactedHeader) String() string {
+	out := make(http.Header, len(h))
+	for k, v := range h {
+		if sensitiveHeader(k) {
+			v = []string{"<redacted>"}
+		}
+		out[k] = v
+	}
+	return fmt.Sprint(map[string][]string(out))
+}
+
+func sensitiveHeader(name string) bool {
+	n := strings.ToLower(name)
+	if n == "cookie" || n == "set-cookie" {
+		return true
+	}
+	for _, s := range []string{"auth", "token", "secret", "password", "api-key", "apikey"} {
+		if strings.Contains(n, s) {
+			return true
+		}
+	}
+	return false
+}
+
 func (ins *Instance) httpGather(target string) (map[string]string, map[string]interface{}, error) {
 	// Prepare fields and tags
 	fields := map[string]interface{}{
@@ -331,7 +359,7 @@ func (ins *Instance) httpGather(target string) (map[string]string, map[string]in
 	ins.SetHeaders(request)
 
 	logx.Debugf(">>> %s %s", request.Method, target)
-	logx.Debugf(">>> Request Headers: %v", request.Header)
+	logx.Debugf(">>> Request Headers: %v", redactedHeader(request.Header))
 	if ins.Body != "" {
 		logx.Debugf(">>> Request Body: %s", ins.Body)
 	}
@@ -433,7 +461,7 @@ func (ins *Instance) httpGather(target string) (map[string]string, map[string]in
 	}
 
 	logx.Debugf("<<< %s", resp.Status)
-	logx.Debugf("<<< Response Headers: %v", resp.Header)
+	logx.Debugf("<<< Response Headers: %v", redactedHeader(resp.Header))
 	if debug && len(bs) > 0 {
 		logx.Debugf("<<< Response Body (%d bytes): %s", len(bs), responseBodySnippet(resp, bs))
 	}

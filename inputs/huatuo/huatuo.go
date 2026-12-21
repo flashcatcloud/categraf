@@ -27,6 +27,17 @@ import (
 
 const inputName = "huatuo"
 
+// outputWaitDelay bounds how long Wait copies output after huatuo exits:
+// a process it started may keep the output pipe open.
+var outputWaitDelay = 5 * time.Second
+
+// logOutput writes the output of cmd to the debug log.
+func logOutput(cmd *exec.Cmd) {
+	cmd.Stdout = logx.NewWriter(logx.Plugin(inputName), slog.LevelDebug)
+	cmd.Stderr = cmd.Stdout
+	cmd.WaitDelay = outputWaitDelay
+}
+
 type Huatuo struct {
 	config.PluginConfig
 	Instances []*Instance `toml:"instances"`
@@ -366,9 +377,7 @@ func (ins *Instance) manageProcess(ctx context.Context) {
 			cmd := exec.Command(binPath, "--config", filepath.Base(confPath), "--region", region)
 			cmd.Dir = ins.InstallPath // Set workdir to install path so it finds config if relative
 
-			// The output of huatuo is written to the debug log.
-			cmd.Stdout = logx.NewWriter(logx.Plugin(inputName), slog.LevelDebug)
-			cmd.Stderr = cmd.Stdout
+			logOutput(cmd)
 
 			if err := cmd.Start(); err != nil {
 				logx.Errorf("failed to start huatuo: %v", err)

@@ -38,7 +38,7 @@ level = "info"
 
 ### 插件自带的 log_level
 
-`kafka`、`apache`、`mongodb` 和 `[prometheus]` 的 `log_level` 继续生效。实际输出级别取该配置与 `[log] level` 中更严格的一个。例如 `[log] level = "debug"`、`kafka` 的 `log_level = "error"` 时，kafka 只输出 `ERROR`。
+`kafka`、`apache`、`mongodb` 和 `[prometheus]` 的 `log_level` 继续生效。实际输出级别取该配置与 `[log] level` 中更严格的一个。例如 `[log] level = "debug"`、`kafka` 的 `log_level = "error"` 时，kafka 只输出 `ERROR`。不配置 `log_level` 时只受 `[log] level` 控制；示例配置中 `[prometheus]` 写了 `log_level = "info"`，要看内嵌 prometheus 的 `DEBUG` 记录，请删除该项或改为 `debug`。
 
 ## 输出位置
 
@@ -69,6 +69,7 @@ level = "info"
 
 其他变化：
 
+- `--debug` 原先打开的调试内容，包括 http_response 的请求和响应、snmp_zabbix 报文追踪、心跳请求体，现在 `level = "debug"` 时对所有插件输出，生产环境开启前请评估日志量。http_response 输出请求头和响应头时，`Cookie`、`Set-Cookie` 和名称含 `auth`、`token`、`secret`、`password`、`api-key`、`apikey` 的头（不区分大小写，含 `Authorization`）只记为 `<redacted>`。
 - 原先只在 `--debug` 下输出的日志改为 `DEBUG` 级别，原前缀为 `E!`、`W!`、`I!` 的也一样，例如“no instances for input”、x509_cert 的证书校验明细、procstat 的 md5 失败。`level = "debug"` 时同样输出，不再需要 `--inputs` 中包含 `heartbeat`、`logs-agent` 或 `prometheus`。
-- 配置重载审计日志改为 `msg="config reload"`，`source`、`result`、`reason`、`changed`、`deferred`、`degraded` 为独立字段。按 `level=ERROR msg="config reload"` 过滤可找到失败的重载。
+- 配置重载审计日志改为 `msg="config reload"`，`source`、`result`、`reason`、`changed`、`deferred`、`degraded` 为独立字段。按 `level=ERROR msg="config reload"` 过滤可找到失败的重载。成功的审计行为 `INFO`，`level` 为 `warn` 或 `error` 时不写出，请用 `categraf_config_reload_success_total` 指标确认，见 [重载主配置](config-reload.md)。
 - `cloudwatch` 的 `debug_mode` 追踪在进程级别为 `debug` 时开启，按 `DEBUG` 写出。`snmp_zabbix` 的 SNMP 报文追踪和 `modbus` 的连接追踪按 `DEBUG` 写出，重载切换级别后对已有连接立即生效。`modbus` 的 `debug_connection` 不再起作用。

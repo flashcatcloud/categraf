@@ -766,6 +766,19 @@ func (r *trackingRegisterer) release() {
 	r.registered = nil
 }
 
+// agentLogger returns the logger of the embedded agent: a set
+// prometheus.log_level narrows the process level, an unset one follows it.
+func agentLogger(logLevel string) *slog.Logger {
+	if strings.TrimSpace(logLevel) == "" {
+		return logx.Logger()
+	}
+	level := promlog.NewLevel()
+	if err := level.Set(logLevel); err != nil {
+		_ = level.Set("info")
+	}
+	return logx.WithMinLevel(logx.Logger(), level)
+}
+
 // setup prepares the run group. The group closes ready once the initial
 // configuration is loaded.
 func setup(stop <-chan struct{}, ready chan<- struct{}) (group *run.Group, logger *slog.Logger, cleanup func(), err error) {
@@ -787,18 +800,12 @@ func setup(stop <-chan struct{}, ready chan<- struct{}) (group *run.Group, logge
 		},
 	}
 
-	// prometheus.log_level narrows the process level for the embedded agent.
-	level := promlog.NewLevel()
-	if err := level.Set(coreconfig.Config.Load().Prometheus.LogLevel); err != nil || level.String() == "" {
-		_ = level.Set("info")
-	}
-
 	notifs := notifications.NewNotifications(cfg.maxNotificationsSubscribers, reg)
 	cfg.web.NotificationsSub = notifs.Sub
 	cfg.web.NotificationsGetter = notifs.Get
 	notifs.AddNotification(notifications.StartingUp)
 
-	logger = logx.WithMinLevel(logx.Logger(), level)
+	logger = agentLogger(coreconfig.Config.Load().Prometheus.LogLevel)
 	if err = cfg.setFeatureListOptions(logger); err != nil {
 		return nil, logger, cleanup, fmt.Errorf("%s Error parsing feature list", err)
 	}

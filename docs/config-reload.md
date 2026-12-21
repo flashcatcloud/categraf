@@ -62,7 +62,7 @@ agent 串行处理重载。主配置读取或校验失败时，原有采集和�
 
 ### 查看结果
 
-在进程日志中查找 `msg="config reload" source=SIGHUP`。成功时 `level=INFO`，失败时 `level=ERROR`，按 `level=ERROR msg="config reload"` 过滤即可找到失败的重载。`result` 表示成功或失败，`reason` 说明原因，`changed` 列出变更项，`deferred` 列出已变更但需重启才生效的配置项，目前只可能是 `writer_opt.persist.enable` 和 `writer_opt.persist.data_dir`。`changed` 和 `deferred` 只记录配置项名称。`reason` 不包含凭据、URL、请求头的值和文件内容，但可能包含本地文件路径和监听地址，例如 `cannot load http.cert_file or http.key_file: open <路径>: ...`、`cannot open log.file_name: ...`。即使开启 `print_configs`，重载也不会重新打印完整配置。
+在进程日志中查找 `msg="config reload" source=SIGHUP`。成功时 `level=INFO`，失败时 `level=ERROR`，按 `level=ERROR msg="config reload"` 过滤即可找到失败的重载。`[log] level` 为 `warn` 或 `error` 时不写成功的审计行，包括把级别改为 `warn` 的那次重载，请用下表的 `categraf_config_reload_success_total` 和 `categraf_config_reload_last_success_timestamp_seconds` 确认重载成功。`result` 表示成功或失败，`reason` 说明原因，`changed` 列出变更项，`deferred` 列出已变更但需重启才生效的配置项，目前只可能是 `writer_opt.persist.enable` 和 `writer_opt.persist.data_dir`。`changed` 和 `deferred` 只记录配置项名称。`reason` 不包含凭据、URL、请求头的值和文件内容，但可能包含本地文件路径和监听地址，例如 `cannot load http.cert_file or http.key_file: open <路径>: ...`、`cannot open log.file_name: ...`。即使开启 `print_configs`，重载也不会重新打印完整配置。
 
 启用 `input.self_metrics` 后，可查看以下进程级指标。
 
