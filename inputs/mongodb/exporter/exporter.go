@@ -185,7 +185,7 @@ func (e *Exporter) initCollectors(ctx context.Context, client *mongo.Client) err
 		e.opts.EnableIndexStats = true
 	}
 
-	topologyInfo := newTopologyInfo(ctx, client)
+	topologyInfo := newTopologyInfo(ctx, client, e.opts.Logger)
 	if e.opts.EnableDiagnosticData {
 		ddc := newDiagnosticDataCollector(ctx, client, e.opts.Logger,
 			e.opts.CompatibleMode, topologyInfo)

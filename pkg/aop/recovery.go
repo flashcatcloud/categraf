@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/http/httputil"
 	"os"
 	"runtime"
 	"strings"
@@ -54,21 +53,12 @@ func Recovery() gin.HandlerFunc {
 						}
 					}
 				}
-				stack := stack(3)
-				httpRequest, _ := httputil.DumpRequest(c.Request, false)
-				headers := strings.Split(string(httpRequest), "\r\n")
-				for idx, header := range headers {
-					current := strings.Split(header, ":")
-					if current[0] == "Authorization" {
-						headers[idx] = current[0] + ": *"
-					}
-				}
+				// Only the method and the route template: headers, query strings
+				// and path values can carry credentials.
 				if brokenPipe {
-					logx.Error("connection broken while handling request", "error", err, "request", strings.Join(headers, "\r\n"))
-				} else if gin.IsDebugging() {
-					logx.Error("panic recovered", "error", err, "request", strings.Join(headers, "\r\n"), "stack", string(stack))
+					logx.Error("connection broken while handling request", "error", err, "method", c.Request.Method, "route", c.FullPath())
 				} else {
-					logx.Error("panic recovered", "error", err, "stack", string(stack))
+					logx.Error("panic recovered", "error", err, "method", c.Request.Method, "route", c.FullPath(), "stack", string(stack(3)))
 				}
 
 				// If the connection is dead, we can't write a status to it.

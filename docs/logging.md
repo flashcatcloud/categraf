@@ -65,9 +65,10 @@ level = "info"
 | `D! ...` | `level=DEBUG` |
 | `F! ...`（随后退出） | `level=ERROR`，随后退出 |
 | 无前缀 | 按语义归入四个级别之一 |
+| 原先只在 `--debug` 下输出，任意前缀 | `level=DEBUG` |
 
 其他变化：
 
-- 原先只在 `--debug` 下输出的日志改为 `DEBUG` 级别，`level = "debug"` 时同样输出，不再需要 `--inputs` 中包含 `heartbeat`、`logs-agent` 或 `prometheus`。
+- 原先只在 `--debug` 下输出的日志改为 `DEBUG` 级别，原前缀为 `E!`、`W!`、`I!` 的也一样，例如“no instances for input”、x509_cert 的证书校验明细、procstat 的 md5 失败。`level = "debug"` 时同样输出，不再需要 `--inputs` 中包含 `heartbeat`、`logs-agent` 或 `prometheus`。
 - 配置重载审计日志改为 `msg="config reload"`，`source`、`result`、`reason`、`changed`、`deferred`、`degraded` 为独立字段。按 `level=ERROR msg="config reload"` 过滤可找到失败的重载。
-- `cloudwatch` 的 `debug_mode` 不再要求同时带 `--debug`，SDK 日志按 `DEBUG` 级别写出。`snmp_zabbix` 的 SNMP 报文追踪按 `DEBUG` 级别写出，无需 `--debug`。
+- `cloudwatch` 的 `debug_mode` 追踪在进程级别为 `debug` 时开启，按 `DEBUG` 写出。`snmp_zabbix` 的 SNMP 报文追踪和 `modbus` 的连接追踪按 `DEBUG` 写出，重载切换级别后对已有连接立即生效。`modbus` 的 `debug_connection` 不再起作用。

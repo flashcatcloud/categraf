@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net"
 	"net/url"
 	"path/filepath"
@@ -119,7 +118,7 @@ type Instance struct {
 	Timeout                config.Duration `toml:"timeout"`
 	Retries                int             `toml:"busy_retries"`
 	RetriesWaitTime        config.Duration `toml:"busy_retries_wait"`
-	DebugConnection        bool            `toml:"debug_connection"`
+	DebugConnection        bool            `toml:"debug_connection"` // Deprecated: traces follow the process log level.
 	Workarounds            workarounds     `toml:"workarounds"`
 	ConfigurationType      string          `toml:"configuration_type"`
 	ExcludeRegisterTypeTag bool            `toml:"exclude_register_type_tag"`
@@ -234,10 +233,9 @@ func (ins *Instance) initClient() error {
 		return err
 	}
 
-	var tracelog mb.Logger
-	if ins.DebugConnection || logx.Enabled(slog.LevelDebug) {
-		tracelog = ins
-	}
+	// Connection traces are written at debug level, so a reload that only
+	// changes the level turns them on or off for this client.
+	var tracelog mb.Logger = ins
 
 	switch u.Scheme {
 	case "tcp":

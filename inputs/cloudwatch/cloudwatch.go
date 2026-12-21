@@ -5,6 +5,7 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -77,6 +78,7 @@ type (
 		BatchSize      int    `toml:"batch_size"`
 
 		client          cloudwatchClient
+		logMode         aws.ClientLogMode
 		statFilter      filter.Filter
 		metricCache     *metricCache
 		queryDimensions map[string]*map[string]string
@@ -239,8 +241,32 @@ func (ins *Instance) initializeCloudWatch() error {
 	if err != nil {
 		return err
 	}
+	ins.logMode = 0
+	for _, mode := range ins.DebugMode {
+		switch mode {
+		case "LogRequest":
+			ins.logMode |= aws.LogRequest
+		case "LogRequestWithBody":
+			ins.logMode |= aws.LogRequestWithBody
+		case "LogRequestEventMessage":
+			ins.logMode |= aws.LogRequestEventMessage
+		case "LogRetries":
+			ins.logMode |= aws.LogRetries
+		case "LogResponse":
+			ins.logMode |= aws.LogResponse
+		case "LogResponseWithBody":
+			ins.logMode |= aws.LogResponseWithBody
+		case "LogResponseEventMessage":
+			ins.logMode |= aws.LogResponseEventMessage
+		case "LogSigning":
+			ins.logMode |= aws.LogSigning
+		case "LogDeprecatedUsage":
+			ins.logMode |= aws.LogDeprecatedUsage
+		}
+	}
 	ins.client = cwClient.NewFromConfig(cfg, func(options *cwClient.Options) {
-		// SDK logs are written at debug level, warnings at warn level.
+		// SDK logs are written at debug level, warnings at warn level. The
+		// debug_mode traces are enabled per request by traceOptions.
 		options.ClientLogMode = 0
 		options.Logger = logging.LoggerFunc(func(c logging.Classification, format string, v ...interface{}) {
 			if c == logging.Warn {
@@ -249,28 +275,6 @@ func (ins *Instance) initializeCloudWatch() error {
 				logx.Debugf(format, v...)
 			}
 		})
-		for _, mode := range ins.DebugMode {
-			switch mode {
-			case "LogRequest":
-				options.ClientLogMode |= aws.LogRequest
-			case "LogRequestWithBody":
-				options.ClientLogMode |= aws.LogRequestWithBody
-			case "LogRequestEventMessage":
-				options.ClientLogMode |= aws.LogRequestEventMessage
-			case "LogRetries":
-				options.ClientLogMode |= aws.LogRetries
-			case "LogResponse":
-				options.ClientLogMode |= aws.LogResponse
-			case "LogResponseWithBody":
-				options.ClientLogMode |= aws.LogResponseWithBody
-			case "LogResponseEventMessage":
-				options.ClientLogMode |= aws.LogResponseEventMessage
-			case "LogSigning":
-				options.ClientLogMode |= aws.LogSigning
-			case "LogDeprecatedUsage":
-				options.ClientLogMode |= aws.LogDeprecatedUsage
-			}
-		}
 		options.Retryer = retry.NewStandard(func(options *retry.StandardOptions) {
 			options.MaxAttempts = ins.RetryMaxAttempts
 			options.RateLimiter = ratelimit.NewTokenRateLimit(uint(ins.SdkRateLimitTokens))
@@ -394,7 +398,7 @@ func (ins *Instance) fetchNamespaceMetrics() []types.Metric {
 		}
 
 		for {
-			resp, err := ins.client.ListMetrics(context.Background(), params)
+			resp, err := ins.client.ListMetrics(context.Background(), params, ins.traceOptions)
 			if err != nil {
 				logx.Errorf("failed to list metrics with namespace %s: %v", namespace, err)
 				// skip problem namespace on error and continue to next namespace
@@ -519,6 +523,14 @@ func (ins *Instance) getDataQueries(filteredMetrics []filteredMetric) map[string
 	return dataQueries
 }
 
+// traceOptions turns on the debug_mode traces of a request only while the
+// process log is at debug level: the SDK dumps the messages before logging.
+func (ins *Instance) traceOptions(o *cwClient.Options) {
+	if logx.Enabled(slog.LevelDebug) {
+		o.ClientLogMode = ins.logMode
+	}
+}
+
 // gatherMetrics gets metric data from Cloudwatch.
 func (ins *Instance) gatherMetrics(
 	params *cwClient.GetMetricDataInput,
@@ -526,7 +538,7 @@ func (ins *Instance) gatherMetrics(
 	results := []types.MetricDataResult{}
 
 	for {
-		resp, err := ins.client.GetMetricData(context.Background(), params)
+		resp, err := ins.client.GetMetricData(context.Background(), params, ins.traceOptions)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get metric data: %v", err)
 		}
