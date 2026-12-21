@@ -2,12 +2,12 @@ package mysql
 
 import (
 	"database/sql"
-	"log"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/tagx"
 	"flashcat.cloud/categraf/types"
 )
@@ -21,7 +21,7 @@ func (ins *Instance) gatherGlobalStatus(slist *types.SampleList, db *sql.DB, glo
 	}
 	rows, err := db.Query(SQL_GLOBAL_STATUS)
 	if err != nil {
-		log.Println("E! failed to query global status:", err)
+		logx.Errorf("failed to query global status: %v", err)
 		return
 	}
 

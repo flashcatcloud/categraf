@@ -19,7 +19,6 @@ package collector
 import (
 	"context"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -27,6 +26,8 @@ import (
 
 	"github.com/mattn/go-xmlrpc"
 	"github.com/prometheus/client_golang/prometheus"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 var (
@@ -67,7 +68,7 @@ func NewSupervisordCollector() (Collector, error) {
 		xrpc.HttpClient = currentFamilyPolicy().HTTPClient(xrpc.HttpClient)
 	}
 
-	log.Println("W! this collector is deprecated and will be removed in the next major version release.")
+	logx.Warn("this collector is deprecated and will be removed in the next major version release.")
 
 	return &supervisordCollector{
 		upDesc: prometheus.NewDesc(

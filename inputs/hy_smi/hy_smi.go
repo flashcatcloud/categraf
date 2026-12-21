@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"log"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/cmdx"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -67,7 +67,7 @@ func (s *HySMI) Gather(slist *types.SampleList) {
 	stats, err := s.scrape()
 	if err != nil {
 		slist.PushFront(types.NewSample(inputName, "scraper_up", 0))
-		log.Println("E! failed to scrape hy-smi:", err)
+		logx.Errorf("failed to scrape hy-smi: %v", err)
 		return
 	}
 
@@ -92,17 +92,13 @@ func (s *HySMI) Gather(slist *types.SampleList) {
 
 			metricName, multiplier := fieldToMetric(fieldKey)
 			if metricName == "" {
-				if s.DebugMod {
-					log.Println("D! hy_smi: unknown field:", fieldKey, "value:", rawValue)
-				}
+				logx.Debugf("hy_smi: unknown field: %v value: %v", fieldKey, rawValue)
 				continue
 			}
 
 			val, err := strconv.ParseFloat(strings.TrimSpace(rawValue), 64)
 			if err != nil {
-				if s.DebugMod {
-					log.Println("D! hy_smi: failed to parse field:", fieldKey, "raw value:", rawValue, "error:", err)
-				}
+				logx.Debugf("hy_smi: failed to parse field: %v raw value: %v error: %v", fieldKey, rawValue, err)
 				continue
 			}
 

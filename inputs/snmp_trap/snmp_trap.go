@@ -2,7 +2,7 @@ package snmp_trap
 
 import (
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"strconv"
 	"strings"
@@ -12,6 +12,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/snmp"
 	"flashcat.cloud/categraf/types"
 )
@@ -133,7 +134,7 @@ func (s *Instance) Init() error {
 	}
 
 	if err != nil {
-		log.Printf("Could not get path %v", err)
+		logx.Errorf("Could not get path %v", err)
 	}
 
 	if len(s.ServiceAddress) == 0 {
@@ -294,7 +295,7 @@ func (s *Instance) start() error {
 
 	select {
 	case <-s.listener.Listening():
-		log.Printf("Listening on %s", s.ServiceAddress)
+		logx.Infof("Listening on %s", s.ServiceAddress)
 	case err := <-s.errCh:
 		return err
 	}
@@ -317,7 +318,7 @@ func (s *Instance) Drop() {
 	s.listener.Close()
 	err := <-s.errCh
 	if nil != err {
-		log.Printf("Error stopping trap listener %v", err)
+		logx.Warnf("Error stopping trap listener %v", err)
 	}
 }
 
@@ -370,7 +371,7 @@ func convertTrapValue(t translator, varbind gosnmp.SnmpPDU, conversion string, r
 			}
 			converted, err := snmp.ConvertValueStrict(result.Conversion, result.Value)
 			if err != nil {
-				log.Printf("W! failed to apply convert_rule to trap varbind %s value %v with conversion %q: %v", varbind.Name, result.Value, result.Conversion, err)
+				logx.Warnf("failed to apply convert_rule to trap varbind %s value %v with conversion %q: %v", varbind.Name, result.Value, result.Conversion, err)
 				return normalizeTrapValue(varbind.Value)
 			}
 			return converted
@@ -385,7 +386,7 @@ func convertTrapValue(t translator, varbind gosnmp.SnmpPDU, conversion string, r
 		if conversion != "" {
 			converted, err := snmp.ConvertValue(conversion, value)
 			if err != nil {
-				log.Printf("W! failed to convert trap varbind %s value %q with conversion %q: %v", varbind.Name, value, conversion, err)
+				logx.Warnf("failed to convert trap varbind %s value %q with conversion %q: %v", varbind.Name, value, conversion, err)
 				return value
 			}
 			return converted
@@ -399,7 +400,7 @@ func convertTrapValue(t translator, varbind gosnmp.SnmpPDU, conversion string, r
 
 	converted, err := snmp.ConvertValue(conversion, varbind.Value)
 	if err != nil {
-		log.Printf("W! failed to convert trap varbind %s value %v with conversion %q: %v", varbind.Name, varbind.Value, conversion, err)
+		logx.Warnf("failed to convert trap varbind %s value %v with conversion %q: %v", varbind.Name, varbind.Value, conversion, err)
 		return normalizeTrapValue(varbind.Value)
 	}
 	return converted
@@ -407,8 +408,8 @@ func convertTrapValue(t translator, varbind gosnmp.SnmpPDU, conversion string, r
 
 func makeTrapHandler(s *Instance, slist *types.SampleList) gosnmp.TrapHandlerFunc {
 	return func(packet *gosnmp.SnmpPacket, addr *net.UDPAddr) {
-		if s.DebugMod {
-			log.Printf("Received Trap from: %s, packet content: %v", addr.IP.String(), packet.SafeString())
+		if logx.Enabled(slog.LevelDebug) {
+			logx.Debugf("Received Trap from: %s, packet content: %v", addr.IP.String(), packet.SafeString())
 		}
 		fields := map[string]interface{}{}
 		tags := map[string]string{}

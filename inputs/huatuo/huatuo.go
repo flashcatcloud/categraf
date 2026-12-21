@@ -6,7 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -21,6 +21,7 @@ import (
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/parser"
 	"flashcat.cloud/categraf/parser/prometheus"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -172,7 +173,7 @@ func (ins *Instance) ensureInstalled() error {
 			subBinPath := filepath.Join(ins.InstallPath, entry.Name(), "bin", "huatuo-bamai")
 			if _, err := os.Stat(subBinPath); err == nil {
 				// Found it! Move everything up one level.
-				log.Printf("I! Detected subdirectory %s, moving files up to %s", entry.Name(), ins.InstallPath)
+				logx.Infof("Detected subdirectory %s, moving files up to %s", entry.Name(), ins.InstallPath)
 				srcDir := filepath.Join(ins.InstallPath, entry.Name())
 
 				// Move content
@@ -193,7 +194,7 @@ func (ins *Instance) ensureInstalled() error {
 				}
 				// Remove empty subdir
 				if err := os.Remove(srcDir); err != nil {
-					log.Printf("W! failed to remove empty dir %s: %v", srcDir, err)
+					logx.Warnf("failed to remove empty dir %s: %v", srcDir, err)
 				}
 				return nil
 			}
@@ -365,14 +366,12 @@ func (ins *Instance) manageProcess(ctx context.Context) {
 			cmd := exec.Command(binPath, "--config", filepath.Base(confPath), "--region", region)
 			cmd.Dir = ins.InstallPath // Set workdir to install path so it finds config if relative
 
-			// Redirect stdout/stderr to log?
-			if ins.DebugMod {
-				cmd.Stdout = os.Stdout
-				cmd.Stderr = os.Stderr
-			}
+			// The output of huatuo is written to the debug log.
+			cmd.Stdout = logx.NewWriter(logx.Plugin(inputName), slog.LevelDebug)
+			cmd.Stderr = cmd.Stdout
 
 			if err := cmd.Start(); err != nil {
-				log.Printf("E! failed to start huatuo: %v", err)
+				logx.Errorf("failed to start huatuo: %v", err)
 				select {
 				case <-ctx.Done():
 					return
@@ -402,7 +401,7 @@ func (ins *Instance) manageProcess(ctx context.Context) {
 				}
 				return
 			case err := <-done:
-				log.Printf("I! huatuo process exited: %v", err)
+				logx.Infof("huatuo process exited: %v", err)
 			}
 
 			// Allow quick restart unless context cancelled
@@ -441,7 +440,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 
 	err := ins.scrape(slist)
 	if err != nil {
-		log.Printf("E! failed to scrape huatuo: %v", err)
+		logx.Errorf("failed to scrape huatuo: %v", err)
 	}
 }
 

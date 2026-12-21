@@ -17,11 +17,10 @@
 package exporter
 
 import (
-	"log"
-
 	"github.com/prometheus/client_golang/prometheus"
 
 	"flashcat.cloud/categraf/inputs/ipmi/exporter/freeipmi"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 const (
@@ -50,7 +49,6 @@ var (
 )
 
 type ChassisCollector struct {
-	debugMod bool
 }
 
 func (c ChassisCollector) Name() CollectorName {
@@ -68,17 +66,17 @@ func (c ChassisCollector) Args() []string {
 func (c ChassisCollector) Collect(result freeipmi.Result, ch chan<- prometheus.Metric, target ipmiTarget) (int, error) {
 	currentChassisPowerState, err := freeipmi.GetChassisPowerState(result)
 	if err != nil {
-		log.Println("E!", "Failed to collect chassis data", "target", targetName(target.host), "error", err)
+		logx.Errorf("Failed to collect chassis data target %v error %v", targetName(target.host), err)
 		return 0, err
 	}
 	currentChassisDriveFault, err := freeipmi.GetChassisDriveFault(result)
 	if err != nil {
-		log.Println("E!", "Failed to collect chassis data", "target", targetName(target.host), "error", err)
+		logx.Errorf("Failed to collect chassis data target %v error %v", targetName(target.host), err)
 		return 0, err
 	}
 	currentChassisCoolingFault, err := freeipmi.GetChassisCoolingFault(result)
 	if err != nil {
-		log.Println("E!", "Failed to collect chassis data", "target", targetName(target.host), "error", err)
+		logx.Errorf("Failed to collect chassis data target %v error %v", targetName(target.host), err)
 		return 0, err
 	}
 	ch <- prometheus.MustNewConstMetric(

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -16,6 +15,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
 	fcgiclient "github.com/tomasen/fcgi_client"
@@ -104,7 +104,7 @@ func (ins *Instance) Gather(sList *types.SampleList) {
 
 	urls, err := expandUrls(ins.Urls)
 	if err != nil {
-		log.Println("E! failed to parse urls:", err)
+		logx.Errorf("failed to parse urls: %v", err)
 		return
 	}
 
@@ -113,7 +113,7 @@ func (ins *Instance) Gather(sList *types.SampleList) {
 		go func(url string) {
 			defer wg.Done()
 			if err := ins.gather(url, sList); err != nil {
-				log.Println("E!", err)
+				logx.Errorf("%v", err)
 			}
 		}(u)
 	}
@@ -122,9 +122,7 @@ func (ins *Instance) Gather(sList *types.SampleList) {
 }
 
 func (ins *Instance) gather(addr string, sList *types.SampleList) error {
-	if ins.DebugMod {
-		log.Println("D! php-fpm... url:", addr)
-	}
+	logx.Debugf("php-fpm... url: %v", addr)
 
 	var resp *http.Response
 	var respErr error
@@ -144,7 +142,7 @@ func (ins *Instance) gather(addr string, sList *types.SampleList) error {
 	defer func(Body io.ReadCloser) {
 		err := Body.Close()
 		if err != nil {
-			log.Println("E! failed to close the body of client:", err)
+			logx.Errorf("failed to close the body of client: %v", err)
 		}
 	}(resp.Body)
 
@@ -229,7 +227,7 @@ func (ins *Instance) initHTTPClient() {
 	if ins.client == nil {
 		client, err := ins.createHTTPClient()
 		if err != nil {
-			log.Printf("failed to create http client: %v", err)
+			logx.Errorf("failed to create http client: %v", err)
 		}
 		ins.client = client
 	}

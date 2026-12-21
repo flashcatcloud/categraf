@@ -2,11 +2,11 @@ package mysql
 
 import (
 	"database/sql"
-	"log"
 	"regexp"
 	"strconv"
 	"strings"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/tagx"
 	"flashcat.cloud/categraf/types"
 )
@@ -17,7 +17,7 @@ func (ins *Instance) gatherEngineInnodbStatus(slist *types.SampleList, db *sql.D
 	}
 	rows, err := db.Query(SQL_ENGINE_INNODB_STATUS)
 	if err != nil {
-		log.Println("E! failed to query engine innodb status:", err)
+		logx.Errorf("failed to query engine innodb status: %v", err)
 		return
 	}
 
@@ -27,7 +27,7 @@ func (ins *Instance) gatherEngineInnodbStatus(slist *types.SampleList, db *sql.D
 	// First row should contain the necessary info. If many rows returned then it's unknown case.
 	if rows.Next() {
 		if err := rows.Scan(&typeCol, &nameCol, &statusCol); err != nil {
-			log.Println("E! failed to scan result, sql:", SQL_ENGINE_INNODB_STATUS, "error:", err)
+			logx.Errorf("failed to scan result, sql: %v error: %v", SQL_ENGINE_INNODB_STATUS, err)
 			return
 		}
 	}

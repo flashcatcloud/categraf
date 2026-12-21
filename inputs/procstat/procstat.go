@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"os/exec"
 	"regexp"
@@ -18,6 +17,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -71,21 +71,21 @@ func (ins *Instance) Init() error {
 
 	if ins.SearchExecSubstring != "" {
 		ins.searchString = ins.SearchExecSubstring
-		log.Println("I! procstat: search_exec_substring:", ins.SearchExecSubstring)
+		logx.Infof("procstat: search_exec_substring: %v", ins.SearchExecSubstring)
 	} else if ins.SearchCmdlineSubstring != "" {
 		ins.searchString = ins.SearchCmdlineSubstring
-		log.Println("I! procstat: search_cmdline_substring:", ins.SearchCmdlineSubstring)
+		logx.Infof("procstat: search_cmdline_substring: %v", ins.SearchCmdlineSubstring)
 	} else if ins.SearchWinService != "" {
 		ins.searchString = ins.SearchWinService
-		log.Println("I! procstat: search_win_service:", ins.SearchWinService)
+		logx.Infof("procstat: search_win_service: %v", ins.SearchWinService)
 	} else if ins.SearchExecRegexp != "" {
 		ins.searchExecRegexp = regexp.MustCompile(ins.SearchExecRegexp)
 		ins.searchString = ins.SearchExecRegexp
-		log.Println("I! procstat: search_exec_regexp:", ins.SearchExecRegexp)
+		logx.Infof("procstat: search_exec_regexp: %v", ins.SearchExecRegexp)
 	} else if ins.SearchCmdLineRegexp != "" {
 		ins.searchCmdLineRegexp = regexp.MustCompile(ins.SearchCmdLineRegexp)
 		ins.searchString = ins.SearchCmdLineRegexp
-		log.Println("I! procstat: search_cmdline_regexp:", ins.SearchCmdLineRegexp)
+		logx.Infof("procstat: search_cmdline_regexp: %v", ins.SearchCmdLineRegexp)
 	} else {
 		return errors.New("the fields should not be all blank: search_exec_substring, search_cmdline_substring, search_win_service")
 	}
@@ -97,9 +97,9 @@ func (ins *Instance) Init() error {
 		extractLabelKey := r.SubexpNames()
 		if len(extractLabelKey) > 0 {
 			ins.labelsFromCmdlineRegexp = r
-			log.Println("I! procstat: gather labels from cmdline using regexp. labels: ", extractLabelKey)
+			logx.Infof("procstat: gather labels from cmdline using regexp. labels: %v", extractLabelKey)
 		} else {
-			log.Println("W! procstat: labels_from_cmdline_reggroup no NamedGroup label includes, ignore this conf: ", ins.LabelsFromCmdlineRegexp)
+			logx.Warnf("procstat: labels_from_cmdline_reggroup no NamedGroup label includes, ignore this conf: %v", ins.LabelsFromCmdlineRegexp)
 		}
 	}
 
@@ -192,12 +192,12 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	} else if ins.SearchWinService != "" {
 		pids, err = ins.winServicePIDs()
 	} else {
-		log.Println("E! Oops... search string not found")
+		logx.Error("Oops... search string not found")
 		return
 	}
 
 	if err != nil {
-		log.Println("E! procstat: failed to lookup pids, search string:", ins.searchString, "error:", err)
+		logx.Errorf("procstat: failed to lookup pids, search string: %v error: %v", ins.searchString, err)
 		slist.PushFront(types.NewSample(inputName, "lookup_count", 0, tags))
 		return
 	}
@@ -237,16 +237,12 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 						info["binary_md5sum"] = sum
 						exeMd5cache[exe] = sum
 					} else {
-						if ins.DebugMod {
-							log.Println("E! failed to get md5sum of exe:", exe, "pid:", p.PID(), err)
-						}
+						logx.Debugf("failed to get md5sum of exe: %v pid: %v %v", exe, p.PID(), err)
 						if sum, err := md5sum(fmt.Sprintf("/proc/%d/exe", pid)); err == nil {
 							info["binary_md5sum"] = sum
 							exeMd5cache[exe] = sum
 						} else {
-							if ins.DebugMod {
-								log.Println("E! failed to get md5sum of /proc/pid/exe:", p.PID(), err)
-							}
+							logx.Debugf("failed to get md5sum of /proc/pid/exe: %v %v", p.PID(), err)
 						}
 					}
 				}
@@ -274,7 +270,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 		case "jvm":
 			ins.gatherJvm(slist, ins.procs, tags)
 		default:
-			log.Println("E! unknown choice in gather_more_metrics:", field)
+			logx.Errorf("unknown choice in gather_more_metrics: %v", field)
 		}
 	}
 }
@@ -545,7 +541,7 @@ func (ins *Instance) gatherJvm(slist *types.SampleList, procs map[PID]Process, t
 	for pid := range procs {
 		jvmStat, err := ins.execJstat(pid)
 		if err != nil {
-			log.Println("E! failed to exec jstat:", err)
+			logx.Errorf("failed to exec jstat: %v", err)
 			continue
 		}
 

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
-	"log"
 	"math"
 	"net"
 	"net/textproto"
@@ -14,6 +13,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/types"
 )
@@ -173,9 +173,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 }
 
 func (ins *Instance) gather(slist *types.SampleList, target string) {
-	if ins.DebugMod {
-		log.Println("D! net_response... target:", target)
-	}
+	logx.Debugf("net_response... target: %v", target)
 
 	labels := map[string]string{"target": target}
 	fields := map[string]interface{}{}
@@ -198,19 +196,19 @@ func (ins *Instance) gather(slist *types.SampleList, target string) {
 	case "tcp":
 		returnTags, fields, err = ins.TCPGather(target)
 		if err != nil {
-			log.Println("E! failed to gather:", target, "error:", err)
+			logx.Errorf("failed to gather: %v error: %v", target, err)
 			return
 		}
 		labels["protocol"] = "tcp"
 	case "udp":
 		returnTags, fields, err = ins.UDPGather(target)
 		if err != nil {
-			log.Println("E! failed to gather:", target, "error:", err)
+			logx.Errorf("failed to gather: %v error: %v", target, err)
 			return
 		}
 		labels["protocol"] = "udp"
 	default:
-		log.Println("E! bad protocol, target:", target)
+		logx.Errorf("bad protocol, target: %v", target)
 	}
 
 	for k, v := range returnTags {
@@ -266,7 +264,7 @@ func (ins *Instance) TCPGather(address string) (map[string]string, map[string]in
 		responseTime = time.Since(start).Seconds()
 		// Handle error
 		if err != nil {
-			log.Printf("E! read tcp failed, address: %s, error: %s", address, err)
+			logx.Errorf("read tcp failed, address: %s, error: %s", address, err)
 			fields["result_code"] = ReadFailed
 		} else {
 			if strings.Contains(data, ins.Expect) {
@@ -329,8 +327,8 @@ func (ins *Instance) UDPGather(address string) (map[string]string, map[string]in
 		for i := 0; i < int(t); i++ {
 			time.Sleep(1 * time.Second)
 			_, err = conn.Write(msg)
-			if err != nil && ins.DebugMod {
-				log.Printf("E! write udp failed, address: %s, error: %s", address, err)
+			if err != nil {
+				logx.Debugf("write udp failed, address: %s, error: %s", address, err)
 			}
 			if err != nil && strings.Contains(err.Error(), "refused") {
 				fields["result_code"] = ConnectionFailed
@@ -349,7 +347,7 @@ func (ins *Instance) UDPGather(address string) (map[string]string, map[string]in
 	responseTime = time.Since(start).Seconds()
 	// Handle error
 	if err != nil {
-		log.Printf("E! read udp failed, address: %s, error: %s", address, err)
+		logx.Errorf("read udp failed, address: %s, error: %s", address, err)
 		fields["result_code"] = ReadFailed
 		fields["response_time"] = -1
 		// Error encoded in result

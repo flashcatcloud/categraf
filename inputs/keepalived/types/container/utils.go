@@ -3,8 +3,8 @@ package container
 import (
 	"bytes"
 	"context"
-	"log/slog"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/client"
 )
@@ -16,14 +16,14 @@ func (k *KeepalivedContainerCollectorHost) dockerExecCmd(cmd []string) (*bytes.B
 		Cmd:          cmd,
 	})
 	if err != nil {
-		slog.Debug("Error creating exec container", "CMD", cmd, "error", err)
+		logx.Debug("Error creating exec container", "CMD", cmd, "error", err)
 
 		return nil, err
 	}
 
 	response, err := k.dockerCli.ExecAttach(context.Background(), rst.ID, client.ExecAttachOptions{})
 	if err != nil {
-		slog.Debug("Error attaching a connection to an exec process", "CMD", cmd, "error", err)
+		logx.Debug("Error attaching a connection to an exec process", "CMD", cmd, "error", err)
 
 		return nil, err
 	}
@@ -33,7 +33,7 @@ func (k *KeepalivedContainerCollectorHost) dockerExecCmd(cmd []string) (*bytes.B
 	var output bytes.Buffer
 	_, err = stdcopy.StdCopy(&output, &output, response.Reader)
 	if err != nil {
-		slog.Debug("Error reading response from docker command",
+		logx.Debug("Error reading response from docker command",
 			"error", err,
 			"CMD", cmd,
 		)

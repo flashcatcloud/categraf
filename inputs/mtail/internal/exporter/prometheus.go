@@ -7,11 +7,11 @@ import (
 	"expvar"
 	"fmt"
 	"io"
-	"log"
 	"strings"
 
 	"flashcat.cloud/categraf/inputs/mtail/internal/metrics"
 	"flashcat.cloud/categraf/inputs/mtail/internal/metrics/datum"
+	"flashcat.cloud/categraf/pkg/logx"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/common/expfmt"
 )
@@ -79,7 +79,7 @@ func (e *Exporter) Collect(c chan<- prometheus.Metric) {
 					vals...)
 			}
 			if err != nil {
-				log.Println(err)
+				logx.Errorf("%v", err)
 				return nil
 			}
 			// By default no timestamp is emitted to Prometheus. Setting a

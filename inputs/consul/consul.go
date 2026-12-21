@@ -1,7 +1,6 @@
 package consul
 
 import (
-	"log"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -10,6 +9,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
 
@@ -150,7 +150,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	for _, fn := range fns {
 		if err := fn(slist); err != nil {
 			up = 0
-			log.Println("E! failed to gather http target:", ins.Address, "error:", err)
+			logx.Errorf("failed to gather http target: %v error: %v", ins.Address, err)
 		}
 	}
 	slist.PushFront(types.NewSample(inputName, "up", up, tag))

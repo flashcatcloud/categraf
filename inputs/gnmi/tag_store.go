@@ -176,7 +176,7 @@ func (s *tagStore) lookupWithSourceKeys(path *pathInfo, metricTags map[string]st
 	drops := make(map[string]bool)
 	for canonical, label := range labels {
 		if label.conflict {
-			s.warnings.warn("W! gNMI %s: tag conflict for label %q; omitting conflicting label (diagnostics limited to once per minute)", s.address, canonical)
+			s.warnings.warn("gNMI %s: tag conflict for label %q; omitting conflicting label (diagnostics limited to once per minute)", s.address, canonical)
 			continue
 		}
 		result[label.name] = label.value

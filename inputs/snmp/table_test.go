@@ -1543,8 +1543,6 @@ func (mockTranslator) SnmpFormatEnum(string, interface{}, bool) (string, error) 
 	return "enum", nil
 }
 
-func (mockTranslator) SetDebugMode(bool) {}
-
 type mockSnmpConnection struct {
 	host  string
 	get   func([]string) (*gosnmp.SnmpPacket, error)

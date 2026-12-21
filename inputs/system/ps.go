@@ -1,7 +1,6 @@
 package system
 
 import (
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +10,8 @@ import (
 	"github.com/shirou/gopsutil/v4/mem"
 	"github.com/shirou/gopsutil/v4/net"
 	"github.com/shirou/gopsutil/v4/sensors"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 type PS interface {
@@ -155,7 +156,7 @@ func (s *SystemPS) DiskUsage(
 		}
 		du, err := s.PSDiskUsage(mountpoint)
 		if err != nil {
-			log.Println("E! failed to get disk usage, mountpoint:", mountpoint, "error:", err)
+			logx.Errorf("failed to get disk usage, mountpoint: %v error: %v", mountpoint, err)
 			dun.DeviceError = 1
 			du = &disk.UsageStat{}
 		}

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -16,6 +15,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
 )
@@ -136,14 +136,14 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	for _, u := range ins.Urls {
 		addr, err := url.Parse(u)
 		if err != nil {
-			log.Println("E! failed to parse the url:", u, "error:", err)
+			logx.Errorf("failed to parse the url: %v error: %v", u, err)
 			continue
 		}
 		wg.Add(1)
 		go func(addr *url.URL) {
 			defer wg.Done()
 			if err := ins.gather(addr, slist); err != nil {
-				log.Println("E!", err)
+				logx.Errorf("%v", err)
 			}
 		}(addr)
 	}
@@ -152,9 +152,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 }
 
 func (ins *Instance) gather(addr *url.URL, slist *types.SampleList) error {
-	if ins.DebugMod {
-		log.Println("D! tengine... url:", addr)
-	}
+	logx.Debugf("tengine... url: %v", addr)
 	var tengineStatus TengineStatus
 
 	resp, err := ins.client.Get(addr.String())

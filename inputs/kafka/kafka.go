@@ -2,14 +2,13 @@ package kafka
 
 import (
 	"fmt"
-	"log"
-	"os"
 	"strings"
 	"time"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/inputs/kafka/exporter"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 	"github.com/IBM/sarama"
 	"github.com/go-kit/log/level"
@@ -228,7 +227,7 @@ func (ins *Instance) Init() error {
 		FamilyPolicy:               ins.FamilyPolicy(),
 	}
 
-	ins.l = level.NewFilter(klog.NewLogfmtLogger(klog.NewSyncWriter(os.Stderr)), levelFilter(ins.LogLevel))
+	ins.l = level.NewFilter(logx.GoKit(logx.Plugin(inputName)), levelFilter(ins.LogLevel))
 
 	e, err := exporter.New(ins.l, options, ins.TopicsFilter, ins.TopicExclude, ins.GroupFilter, ins.GroupExclude)
 	if err != nil {
@@ -246,7 +245,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 
 	err := inputs.Collect(ins.e, slist)
 	if err != nil {
-		log.Println("E! failed to collect metrics:", err)
+		logx.Errorf("failed to collect metrics: %v", err)
 	}
 }
 

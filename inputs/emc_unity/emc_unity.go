@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -14,6 +13,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -97,17 +97,17 @@ func (i *Instance) Init() error {
 func (i *Instance) Gather(sList *types.SampleList) {
 	for _, a := range i.Addresses {
 		if err := i.collectLun(a, sList); err != nil {
-			log.Println("E! error collectLun:", err)
+			logx.Errorf("error collectLun: %v", err)
 			continue
 		}
 
 		if err := i.collectCpu(a, sList); err != nil {
-			log.Println("E! error collectCpu:", err)
+			logx.Errorf("error collectCpu: %v", err)
 			continue
 		}
 
 		if err := i.collectFibreChannel(a, sList); err != nil {
-			log.Println("E! error collectFibreChannel:", err)
+			logx.Errorf("error collectFibreChannel: %v", err)
 			continue
 		}
 	}
@@ -183,7 +183,7 @@ func (i *Instance) collectFibreChannel(a Address, sList *types.SampleList) error
 		case strings.Contains(entry.Content.Path, "rw.+.throughput"):
 			spl := strings.Split(entry.Content.Path, ".")
 			if len(spl) < 2 {
-				log.Println("E! error parse path:", "unexpected path")
+				logx.Error("error parse path: unexpected path")
 				continue
 			}
 
@@ -199,7 +199,7 @@ func (i *Instance) collectFibreChannel(a Address, sList *types.SampleList) error
 		case strings.Contains(entry.Content.Path, "read.throughput"):
 			spl := strings.Split(entry.Content.Path, ".")
 			if len(spl) < 2 {
-				log.Println("E! error parse path:", "unexpected path")
+				logx.Error("error parse path: unexpected path")
 				continue
 			}
 
@@ -215,7 +215,7 @@ func (i *Instance) collectFibreChannel(a Address, sList *types.SampleList) error
 		case strings.Contains(entry.Content.Path, "write.throughput"):
 			spl := strings.Split(entry.Content.Path, ".")
 			if len(spl) < 2 {
-				log.Println("E! error parse path:", "unexpected path")
+				logx.Error("error parse path: unexpected path")
 				continue
 			}
 
@@ -231,7 +231,7 @@ func (i *Instance) collectFibreChannel(a Address, sList *types.SampleList) error
 		case strings.Contains(entry.Content.Path, "+.bandwidth"):
 			spl := strings.Split(entry.Content.Path, ".")
 			if len(spl) < 2 {
-				log.Println("E! error parse path:", "unexpected path")
+				logx.Error("error parse path: unexpected path")
 				continue
 			}
 
@@ -247,7 +247,7 @@ func (i *Instance) collectFibreChannel(a Address, sList *types.SampleList) error
 		case strings.Contains(entry.Content.Path, "read.bandwidth"):
 			spl := strings.Split(entry.Content.Path, ".")
 			if len(spl) < 2 {
-				log.Println("E! error parse path:", "unexpected path")
+				logx.Error("error parse path: unexpected path")
 				continue
 			}
 
@@ -263,7 +263,7 @@ func (i *Instance) collectFibreChannel(a Address, sList *types.SampleList) error
 		case strings.Contains(entry.Content.Path, "write.bandwidth"):
 			spl := strings.Split(entry.Content.Path, ".")
 			if len(spl) < 2 {
-				log.Println("E! error parse path:", "unexpected path")
+				logx.Error("error parse path: unexpected path")
 				continue
 			}
 
@@ -329,7 +329,7 @@ func (i *Instance) collectCpu(a Address, sList *types.SampleList) error {
 		case strings.Contains(entry.Content.Path, "spa.utilization"):
 			spl := strings.Split(entry.Content.Path, ".")
 			if len(spl) < 2 {
-				log.Println("E! error parse path:", "unexpected path")
+				logx.Error("error parse path: unexpected path")
 				continue
 			}
 
@@ -345,7 +345,7 @@ func (i *Instance) collectCpu(a Address, sList *types.SampleList) error {
 		case strings.Contains(entry.Content.Path, "spb.utilization"):
 			spl := strings.Split(entry.Content.Path, ".")
 			if len(spl) < 2 {
-				log.Println("E! error parse path:", "unexpected path")
+				logx.Error("error parse path: unexpected path")
 				continue
 			}
 
@@ -417,7 +417,7 @@ func (i *Instance) collectLun(a Address, sList *types.SampleList) error {
 		case strings.HasSuffix(entry.Content.Path, "rw.+.throughput"):
 			spl := strings.Split(entry.Content.Path, ".")
 			if len(spl) < 2 {
-				log.Println("E! error parse path:", "unexpected path")
+				logx.Error("error parse path: unexpected path")
 				continue
 			}
 
@@ -433,7 +433,7 @@ func (i *Instance) collectLun(a Address, sList *types.SampleList) error {
 		case strings.HasSuffix(entry.Content.Path, "rw.read.throughput"):
 			spl := strings.Split(entry.Content.Path, ".")
 			if len(spl) < 2 {
-				log.Println("E! error parse path:", "unexpected path")
+				logx.Error("error parse path: unexpected path")
 				continue
 			}
 
@@ -449,7 +449,7 @@ func (i *Instance) collectLun(a Address, sList *types.SampleList) error {
 		case strings.HasSuffix(entry.Content.Path, "rw.write.throughput"):
 			spl := strings.Split(entry.Content.Path, ".")
 			if len(spl) < 2 {
-				log.Println("E! error parse path:", "unexpected path")
+				logx.Error("error parse path: unexpected path")
 				continue
 			}
 
@@ -465,7 +465,7 @@ func (i *Instance) collectLun(a Address, sList *types.SampleList) error {
 		case strings.HasSuffix(entry.Content.Path, "rw.+.ioSize"):
 			spl := strings.Split(entry.Content.Path, ".")
 			if len(spl) < 2 {
-				log.Println("E! error parse path:", "unexpected path")
+				logx.Error("error parse path: unexpected path")
 				continue
 			}
 
@@ -481,7 +481,7 @@ func (i *Instance) collectLun(a Address, sList *types.SampleList) error {
 		case strings.HasSuffix(entry.Content.Path, "rw.read.ioSize"):
 			spl := strings.Split(entry.Content.Path, ".")
 			if len(spl) < 2 {
-				log.Println("E! error parse path:", "unexpected path")
+				logx.Error("error parse path: unexpected path")
 				continue
 			}
 
@@ -497,7 +497,7 @@ func (i *Instance) collectLun(a Address, sList *types.SampleList) error {
 		case strings.HasSuffix(entry.Content.Path, "rw.write.ioSize"):
 			spl := strings.Split(entry.Content.Path, ".")
 			if len(spl) < 2 {
-				log.Println("E! error parse path:", "unexpected path")
+				logx.Error("error parse path: unexpected path")
 				continue
 			}
 
@@ -513,7 +513,7 @@ func (i *Instance) collectLun(a Address, sList *types.SampleList) error {
 		case strings.HasSuffix(entry.Content.Path, "sp.+.responseTime"):
 			spl := strings.Split(entry.Content.Path, ".")
 			if len(spl) < 2 {
-				log.Println("E! error parse path:", "unexpected path")
+				logx.Error("error parse path: unexpected path")
 				continue
 			}
 

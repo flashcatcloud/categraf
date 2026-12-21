@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +20,7 @@ import (
 	"github.com/moby/moby/api/types/swarm"
 	"github.com/moby/moby/client"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	tlsx "flashcat.cloud/categraf/pkg/tls"
 	itypes "flashcat.cloud/categraf/types"
 )
@@ -145,7 +145,7 @@ func (ins *Instance) Gather(slist *itypes.SampleList) {
 		c, err := ins.getNewClient()
 		if err != nil {
 			slist.PushSample("docker", "up", 0)
-			log.Println("E! failed to new docker client:", err)
+			logx.Errorf("failed to new docker client: %v", err)
 			return
 		}
 		ins.client = c
@@ -155,7 +155,7 @@ func (ins *Instance) Gather(slist *itypes.SampleList) {
 
 	if err := ins.gatherInfo(slist); err != nil {
 		slist.PushSample("docker", "up", 0)
-		log.Println("E! failed to gather docker info:", err)
+		logx.Errorf("failed to gather docker info: %v", err)
 		return
 	}
 
@@ -186,11 +186,11 @@ func (ins *Instance) Gather(slist *itypes.SampleList) {
 
 	containers, err := ins.client.ContainerList(ctx, opts)
 	if err == context.DeadlineExceeded {
-		log.Println("E! failed to gather container list: timeout")
+		logx.Error("failed to gather container list: timeout")
 		return
 	}
 	if err != nil {
-		log.Println("E! failed to gather container list:", err)
+		logx.Errorf("failed to gather container list: %v", err)
 		return
 	}
 
@@ -247,11 +247,11 @@ func (ins *Instance) gatherContainer(container containerType.Summary, slist *ity
 
 	r, err := ins.client.ContainerStats(ctx, container.ID, false)
 	if err == context.DeadlineExceeded {
-		log.Println("E! failed to get container stats: timeout")
+		logx.Error("failed to get container stats: timeout")
 		return
 	}
 	if err != nil {
-		log.Println("E! failed to get container stats:", err)
+		logx.Errorf("failed to get container stats: %v", err)
 		return
 	}
 
@@ -263,7 +263,7 @@ func (ins *Instance) gatherContainer(container containerType.Summary, slist *ity
 
 	if err = dec.Decode(&v); err != nil {
 		if err != io.EOF {
-			log.Println("E! failed to decode output of container stats:", err)
+			logx.Errorf("failed to decode output of container stats: %v", err)
 		}
 		return
 	}
@@ -277,7 +277,7 @@ func (ins *Instance) gatherContainer(container containerType.Summary, slist *ity
 
 	err = ins.gatherContainerInspect(container, slist, tags, ins.daemonOSType, v)
 	if err != nil {
-		log.Println("E! failed to gather container inspect:", err)
+		logx.Errorf("failed to gather container inspect: %v", err)
 	}
 }
 
@@ -630,11 +630,11 @@ func (ins *Instance) gatherSwarmInfo(slist *itypes.SampleList) {
 
 	services, err := ins.client.ServiceList(ctx, client.ServiceListOptions{})
 	if err == context.DeadlineExceeded {
-		log.Println("E! failed to gather swarm info: timeout")
+		logx.Error("failed to gather swarm info: timeout")
 		return
 	}
 	if err != nil {
-		log.Println("E! failed to gather swarm info:", err)
+		logx.Errorf("failed to gather swarm info: %v", err)
 		return
 	}
 
@@ -644,13 +644,13 @@ func (ins *Instance) gatherSwarmInfo(slist *itypes.SampleList) {
 
 	tasks, err := ins.client.TaskList(ctx, client.TaskListOptions{})
 	if err != nil {
-		log.Println("E! failed to gather swarm info:", err)
+		logx.Errorf("failed to gather swarm info: %v", err)
 		return
 	}
 
 	nodes, err := ins.client.NodeList(ctx, client.NodeListOptions{})
 	if err != nil {
-		log.Println("E! failed to gather swarm info:", err)
+		logx.Errorf("failed to gather swarm info: %v", err)
 		return
 	}
 
@@ -690,7 +690,7 @@ func (ins *Instance) gatherSwarmInfo(slist *itypes.SampleList) {
 			fields["tasks_running"] = running[service.ID]
 			fields["tasks_desired"] = tasksNoShutdown[service.ID]
 		} else {
-			log.Println("E! Unknown replica mode")
+			logx.Error("Unknown replica mode")
 		}
 
 		slist.PushSamples("docker_swarm", fields, tags)

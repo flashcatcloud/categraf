@@ -2,11 +2,11 @@ package inputs
 
 import (
 	"fmt"
-	"log"
 	"strings"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/pkg/cfg"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 const inputFilePrefix = "input."
@@ -58,13 +58,13 @@ type Provider interface {
 }
 
 func NewProvider(c *config.ConfigType, op InputOperation) ([]Provider, error) {
-	log.Println("I! use input provider:", c.Global.Providers)
+	logx.Infof("use input provider: %v", c.Global.Providers)
 	providers := make([]Provider, 0, len(c.Global.Providers))
 	record := make(map[string]struct{})
 	for _, p := range c.Global.Providers {
 		name := strings.ToLower(p)
 		if _, ok := record[name]; ok {
-			log.Println("W! duplicate input provider:", name)
+			logx.Warnf("duplicate input provider: %v", name)
 			continue
 		} else {
 			record[name] = struct{}{}

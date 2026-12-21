@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"sort"
@@ -15,6 +14,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/pkg/cfg"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/pkg/set"
 	"flashcat.cloud/categraf/pkg/tls"
@@ -195,7 +195,7 @@ func (hrp *HTTPProvider) PrepareReconfigure(next *config.ConfigType) (apply func
 			prev.CloseIdleConnections()
 		}
 		if from, to := endpoint(prevURL), endpoint(n.RemoteUrl); from != to {
-			log.Printf("I! http provider: remote endpoint changed from %s to %s", from, to)
+			logx.Infof("http provider: remote endpoint changed from %s to %s", from, to)
 		}
 		select {
 		case hrp.wake <- struct{}{}:
@@ -316,11 +316,11 @@ func (hrp *HTTPProvider) doReq(snapshot *config.ConfigType) (*httpProviderRespon
 }
 
 func (hrp *HTTPProvider) LoadConfig(snapshot *config.ConfigType) (bool, error) {
-	log.Println("I! http provider: fetching remote configuration")
+	logx.Info("http provider: fetching remote configuration")
 
 	confResp, err := hrp.doReq(snapshot)
 	if err != nil {
-		log.Println("W!", err)
+		logx.Warnf("%v", err)
 		return false, err
 	}
 
@@ -328,7 +328,7 @@ func (hrp *HTTPProvider) LoadConfig(snapshot *config.ConfigType) (bool, error) {
 	if confResp.Version == hrp.version || confResp.Version == "" {
 		return false, nil
 	}
-	log.Printf("I! remote version:%s, current version:%s", confResp.Version, hrp.version)
+	logx.Infof("remote version:%s, current version:%s", confResp.Version, hrp.version)
 
 	// delete empty entries
 	for k, v := range confResp.Configs {
@@ -417,7 +417,7 @@ func (hrp *HTTPProvider) StartReloader() {
 func (hrp *HTTPProvider) applyChanges() {
 	replaced := make(map[string]bool)
 	if hrp.add.len() > 0 {
-		log.Println("I! http provider: new or updated input count:", hrp.add.len())
+		logx.Infof("http provider: new or updated input count: %v", hrp.add.len())
 		for inputKey, cm := range hrp.add.snapshot() {
 			_ = hrp.preStop(inputKey)
 			if old, ok := hrp.del.get(inputKey); ok && !hrp.serviceInput(inputKey) && hrp.exclusive(inputKey, old) {
@@ -432,7 +432,7 @@ func (hrp *HTTPProvider) applyChanges() {
 	}
 
 	if hrp.del.len() > 0 {
-		log.Println("I! http provider: deleted input count:", hrp.del.len())
+		logx.Infof("http provider: deleted input count: %v", hrp.del.len())
 		for inputKey, cm := range hrp.del.snapshot() {
 			if hrp.serviceInput(inputKey) || replaced[inputKey] {
 				continue
@@ -490,7 +490,7 @@ func (hrp *HTTPProvider) replaceExclusive(inputKey string, add, old map[string]c
 	failed := hrp.failed[inputKey] == attempt
 	hrp.RUnlock()
 	if failed {
-		log.Printf("W! input %s: remote configuration failed to initialize before, previous configuration keeps running until it changes", name)
+		logx.Warnf("input %s: remote configuration failed to initialize before, previous configuration keeps running until it changes", name)
 		hrp.keepRunning(inputKey, add, old)
 		return
 	}
@@ -524,7 +524,7 @@ func (hrp *HTTPProvider) replaceExclusive(inputKey string, add, old map[string]c
 			outcome = "input stopped, previous configuration could not be restored"
 		}
 	}
-	log.Printf("E! input %s: new configuration not applied (%v), %s", name, err, outcome)
+	logx.Errorf("input %s: new configuration not applied (%v), %s", name, err, outcome)
 	hrp.keepRunning(inputKey, add, old)
 	hrp.Lock()
 	if hrp.failed == nil {
@@ -598,9 +598,7 @@ func (hrp *HTTPProvider) caculateDiff(newConfigs map[string]map[string]*cfg.Conf
 	cache := newInnerCache()
 	for inputKey, configs := range newConfigs {
 		for _, inputConfig := range configs {
-			if config.Config.Load().DebugMode {
-				log.Println("D!: inputKey:", inputKey, "config sum:", inputConfig.CheckSum())
-			}
+			logx.Debugf("inputKey: %v config sum: %v", inputKey, inputConfig.CheckSum())
 			cache.put(inputKey, *inputConfig)
 		}
 	}
@@ -613,22 +611,16 @@ func (hrp *HTTPProvider) caculateDiff(newConfigs map[string]map[string]*cfg.Conf
 			oldConfig := set.NewWithLoad[string, cfg.ConfigWithFormat](oldConfigMap)
 			add, _, del := newConfig.Diff(oldConfig)
 			for sum := range add {
-				if config.Config.Load().DebugMode {
-					log.Println("D!: add config:", inputKey, "config sum:", sum)
-				}
+				logx.Debugf("add config: %v config sum: %v", inputKey, sum)
 				hrp.add.put(inputKey, configMap[sum])
 			}
 			for sum := range del {
-				if config.Config.Load().DebugMode {
-					log.Println("D!: delete config:", inputKey, "config sum:", sum)
-				}
+				logx.Debugf("delete config: %v config sum: %v", inputKey, sum)
 				hrp.del.put(inputKey, oldConfigMap[sum])
 			}
 		} else {
 			for _, inputConfig := range configMap {
-				if config.Config.Load().DebugMode {
-					log.Println("D!: add config:", inputKey, "config sum:", inputConfig.CheckSum())
-				}
+				logx.Debugf("add config: %v config sum: %v", inputKey, inputConfig.CheckSum())
 				hrp.add.put(inputKey, inputConfig)
 			}
 		}
@@ -637,9 +629,7 @@ func (hrp *HTTPProvider) caculateDiff(newConfigs map[string]map[string]*cfg.Conf
 	for inputKey, configMap := range hrp.cache.snapshot() {
 		if _, has := cache.get(inputKey); !has {
 			for _, inputConfig := range configMap {
-				if config.Config.Load().DebugMode {
-					log.Println("D!: delete config:", inputKey, "config sum:", inputConfig.CheckSum())
-				}
+				logx.Debugf("delete config: %v config sum: %v", inputKey, inputConfig.CheckSum())
 				hrp.del.put(inputKey, inputConfig)
 			}
 		}
@@ -658,7 +648,7 @@ func (hrp *HTTPProvider) LoadInputConfig(configs []cfg.ConfigWithFormat, input I
 		nInput := input.Clone()
 		err := cfg.LoadSingleConfig(c, nInput)
 		if err != nil {
-			log.Println("E! failed to decode HTTP input configuration")
+			logx.Error("failed to decode HTTP input configuration")
 			continue
 		}
 		inputs[c.CheckSum()] = nInput

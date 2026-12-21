@@ -2,10 +2,10 @@ package googlecloud
 
 import (
 	"context"
-	"flashcat.cloud/categraf/pkg/googlex"
 	"fmt"
-	"log"
 	"time"
+
+	"flashcat.cloud/categraf/pkg/googlex"
 
 	apiv3 "cloud.google.com/go/monitoring/apiv3"
 	"google.golang.org/api/option"
@@ -13,6 +13,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -72,7 +73,7 @@ func (ins *Instance) Drop() {
 	err := ins.v3client.Close()
 	ins.authPolicy.Close()
 	if err != nil {
-		log.Println("W! close gcp client error:", err)
+		logx.Warnf("close gcp client error: %v", err)
 	}
 }
 
@@ -132,20 +133,20 @@ func (ins *Instance) Init() error {
 func (ins *Instance) Gather(slist *types.SampleList) {
 	if ins == nil ||
 		ins.v3client == nil {
-		log.Println("E! googlecloud client is nil")
+		logx.Error("googlecloud client is nil")
 		return
 	}
 
 	if len(ins.Filter) != 0 {
 		err := ins.readTimeSeriesValue(slist, ins.Filter)
 		if err != nil {
-			log.Println("E! read time series value error:", err)
+			logx.Errorf("read time series value error: %v", err)
 		}
 	} else {
 		if ins.metricCache == nil || !ins.metricCache.isValid() {
 			metrics, err := ins.ListMetrics()
 			if err != nil {
-				log.Println("E! list metrics error:", err)
+				logx.Errorf("list metrics error: %v", err)
 				return
 			}
 			ins.metricCache = &metricCache{

@@ -3,7 +3,6 @@ package amd_rocm_smi
 import (
 	"bytes"
 	"encoding/json"
-	"log"
 	"os"
 	"os/exec"
 	"strconv"
@@ -13,6 +12,7 @@ import (
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/cmdx"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -51,13 +51,11 @@ func (rsmi *ROCmSMI) Name() string {
 // Gather implements the telegraf interface
 func (rsmi *ROCmSMI) Gather(slist *types.SampleList) {
 	if len(rsmi.BinPath) == 0 {
-		if rsmi.DebugMod {
-			log.Printf("W! empty rocm-smi's bin_path, cannot query GPUs statistics")
-		}
+		logx.Debug("empty rocm-smi's bin_path, cannot query GPUs statistics")
 		return
 	}
 	if _, err := os.Stat(rsmi.BinPath); os.IsNotExist(err) {
-		log.Printf("E! rocm-smi binary not found in path %s, cannot query GPUs statistics", rsmi.BinPath)
+		logx.Errorf("rocm-smi binary not found in path %s, cannot query GPUs statistics", rsmi.BinPath)
 		return
 	}
 
@@ -67,7 +65,7 @@ func (rsmi *ROCmSMI) Gather(slist *types.SampleList) {
 	}
 	err := gatherROCmSMI(data, slist)
 	if err != nil {
-		log.Printf("E! Error gathering metrics from rocm-smi: %s", err)
+		logx.Errorf("Error gathering metrics from rocm-smi: %s", err)
 		return
 	}
 }
@@ -121,13 +119,12 @@ func (rsmi *ROCmSMI) pollROCmSMI() []byte {
 	cmd.Stderr = &stderr
 	err, timeout := cmdx.RunTimeout(cmd, time.Duration(rsmi.Timeout))
 	if timeout {
-		log.Printf("run command: %s timeout", cmd)
+		logx.Errorf("run command: %s timeout", cmd)
 		return nil
 	}
 
 	if err != nil {
-		log.Printf("failed to run command: %s | error: %v | stdout: %s | stderr: %s",
-			cmd, err, stdout.String(), stderr.String())
+		logx.Errorf("failed to run command: %s | error: %v | stdout: %s | stderr: %s", cmd, err, stdout.String(), stderr.String())
 		return nil
 	}
 	// ret, _ := internal.StdOutputTimeout(cmd, time.Duration(rsmi.Timeout))

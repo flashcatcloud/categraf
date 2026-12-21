@@ -4,7 +4,6 @@ import (
 	crypto_tls "crypto/tls"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"regexp"
 	"strconv"
@@ -14,13 +13,14 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
 )
 
 const (
 	inputName                 = "zookeeper"
-	commandNotAllowedTmpl     = "E!: %q command isn't allowed at %q, see '4lw.commands.whitelist' ZK config parameter\n"
+	commandNotAllowedTmpl     = "%q command isn't allowed at %q, see '4lw.commands.whitelist' ZK config parameter"
 	instanceNotServingMessage = "This ZooKeeper instance is not currently serving requests"
 	cmdNotExecutedSffx        = "is not executed because it is not in the whitelist."
 )
@@ -149,7 +149,7 @@ func (ins *Instance) gatherOneHost(wg *sync.WaitGroup, slist *types.SampleList, 
 	defer wg.Done()
 	defer func() {
 		if r := recover(); r != nil {
-			log.Println("E! Recovered in zookeeper gatherOneHost ", zkHost, r)
+			logx.Errorf("Recovered in zookeeper gatherOneHost %v %v", zkHost, r)
 		}
 	}()
 
@@ -166,7 +166,7 @@ func (ins *Instance) gatherOneHost(wg *sync.WaitGroup, slist *types.SampleList, 
 	mntrConn, err := ins.ZkConnect(zkHost)
 	if err != nil {
 		slist.PushFront(types.NewSample("", "zk_up", 0, tags))
-		log.Println("E! failed to connect zookeeper:", zkHost, "error:", err)
+		logx.Errorf("failed to connect zookeeper: %v error: %v", zkHost, err)
 		return
 	}
 
@@ -180,7 +180,7 @@ func (ins *Instance) gatherOneHost(wg *sync.WaitGroup, slist *types.SampleList, 
 	ruokConn, err := ins.ZkConnect(zkHost)
 	if err != nil {
 		slist.PushFront(types.NewSample("", "zk_ruok", 0, tags))
-		log.Println("E! failed to connect zookeeper:", zkHost, "error:", err)
+		logx.Errorf("failed to connect zookeeper: %v error: %v", zkHost, err)
 		return
 	}
 
@@ -193,7 +193,7 @@ func (ins *Instance) gatherOneHost(wg *sync.WaitGroup, slist *types.SampleList, 
 	srvrConn, err := ins.ZkConnect(zkHost)
 	if err != nil {
 		slist.PushFront(types.NewSample("", "zk_zxid", 0, tags))
-		log.Println("E! failed to connect zookeeper:", zkHost, "error:", err)
+		logx.Errorf("failed to connect zookeeper: %v error: %v", zkHost, err)
 		return
 	}
 
@@ -213,7 +213,7 @@ func (ins *Instance) gatherMntrResult(conn net.Conn, slist *types.SampleList, gl
 	// 'mntr' command isn't allowed in zk config, log as warning
 	if strings.Contains(lines[0], cmdNotExecutedSffx) {
 		slist.PushFront(types.NewSample("", "zk_up", 0, globalTags))
-		log.Printf(commandNotAllowedTmpl, "mntr", conn.RemoteAddr().String())
+		logx.Errorf(commandNotAllowedTmpl, "mntr", conn.RemoteAddr().String())
 		return
 	}
 
@@ -258,7 +258,7 @@ func (ins *Instance) gatherMntrResult(conn net.Conn, slist *types.SampleList, gl
 			var k string
 
 			if !isDigit(value) {
-				log.Printf("warning: skipping metric %q which holds not-digit value: %q", key, value)
+				logx.Warnf("skipping metric %q which holds not-digit value: %q", key, value)
 				continue
 			}
 			k = metricNameReplacer.Replace(key)
@@ -278,7 +278,7 @@ func (ins *Instance) gatherRuokResult(conn net.Conn, slist *types.SampleList, gl
 		slist.PushFront(types.NewSample("", "zk_ruok", 1, globalTags))
 	} else {
 		if strings.Contains(res, cmdNotExecutedSffx) {
-			log.Printf(commandNotAllowedTmpl, "ruok", conn.RemoteAddr().String())
+			logx.Warnf(commandNotAllowedTmpl, "ruok", conn.RemoteAddr().String())
 		}
 		slist.PushFront(types.NewSample("", "zk_ruok", 0, globalTags))
 	}
@@ -287,7 +287,7 @@ func (ins *Instance) gatherRuokResult(conn net.Conn, slist *types.SampleList, gl
 func (ins *Instance) gatherSrvrResult(conn net.Conn, slist *types.SampleList, globalTags map[string]string) {
 	res := sendZookeeperCmd(conn, "srvr")
 	if strings.Contains(res, cmdNotExecutedSffx) {
-		log.Printf(commandNotAllowedTmpl, "srvr", conn.RemoteAddr().String())
+		logx.Warnf(commandNotAllowedTmpl, "srvr", conn.RemoteAddr().String())
 		slist.PushFront(types.NewSample("", "zk_zxid", 0, globalTags))
 		return
 	}
@@ -300,7 +300,7 @@ func (ins *Instance) gatherSrvrResult(conn net.Conn, slist *types.SampleList, gl
 		zxidStr := strings.TrimSpace(strings.Split(l, ":")[1])
 		zxid, err := strconv.ParseUint(zxidStr, 0, 64)
 		if err != nil {
-			log.Printf("E! failed to parse zxid: %s", err)
+			logx.Errorf("failed to parse zxid: %s", err)
 			return
 		}
 		low4Bytes := zxid & 0xFFFFFFFF
@@ -311,13 +311,13 @@ func (ins *Instance) gatherSrvrResult(conn net.Conn, slist *types.SampleList, gl
 func sendZookeeperCmd(conn net.Conn, cmd string) string {
 	_, err := conn.Write([]byte(cmd))
 	if err != nil {
-		log.Printf("E! failed to exec Zookeeper command: %s response from '%s': %s", cmd, conn.RemoteAddr().String(), err)
+		logx.Errorf("failed to exec Zookeeper command: %s response from '%s': %s", cmd, conn.RemoteAddr().String(), err)
 		return ""
 	}
 
 	res, err := io.ReadAll(conn)
 	if err != nil {
-		log.Printf("E! failed read Zookeeper command: '%s' response from '%s': %s", cmd, conn.RemoteAddr().String(), err)
+		logx.Errorf("failed read Zookeeper command: '%s' response from '%s': %s", cmd, conn.RemoteAddr().String(), err)
 		return ""
 	}
 	return string(res)

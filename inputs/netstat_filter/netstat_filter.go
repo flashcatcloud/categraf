@@ -2,12 +2,12 @@ package netstat
 
 import (
 	"fmt"
-	"log"
 	"syscall"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/inputs/system"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -65,7 +65,7 @@ func (ins *Instance) Init() error {
 func (ins *Instance) Gather(slist *types.SampleList) {
 	netconns, err := ins.ps.NetConnections()
 	if err != nil {
-		log.Println("E! failed to get net connections:", err)
+		logx.Errorf("failed to get net connections: %v", err)
 		return
 	}
 
@@ -119,7 +119,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	} else {
 		if !executed {
 			// 执行只需要在启动后执行一次的代码
-			log.Println("E! init Key not matched, TCP_ Send_ Queue, TCP_ Recv_Queue，  The queue value is 0,key:", key)
+			logx.Errorf("init Key not matched, TCP_ Send_ Queue, TCP_ Recv_Queue，  The queue value is 0,key: %v", key)
 			executed = true
 		}
 	}

@@ -2,13 +2,13 @@ package jolokia_agent
 
 import (
 	"fmt"
-	"log"
 	"sync"
 	"time"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/inputs/jolokia"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
 )
@@ -82,7 +82,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 		for _, url := range ins.URLs {
 			client, err := ins.createClient(url)
 			if err != nil {
-				log.Println("E! failed to create client:", err)
+				logx.Errorf("failed to create client: %v", err)
 				continue
 			}
 			ins.clients = append(ins.clients, client)
@@ -98,7 +98,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 
 			err := ins.gatherer.Gather(client, slist)
 			if err != nil {
-				log.Println("E!", fmt.Errorf("unable to gather metrics for %s: %v", client.URL, err))
+				logx.Errorf("%v", fmt.Errorf("unable to gather metrics for %s: %v", client.URL, err))
 			}
 		}(client)
 	}

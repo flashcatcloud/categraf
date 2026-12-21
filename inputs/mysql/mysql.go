@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
@@ -12,6 +11,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
 )
@@ -217,7 +217,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	db, err := ins.openDB()
 	if err != nil {
 		slist.PushSample(inputName, "up", 0, tags)
-		log.Println("E! failed to open mysql:", err)
+		logx.Errorf("failed to open mysql: %v", err)
 		return
 	}
 
@@ -229,7 +229,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 
 	if err = db.Ping(); err != nil {
 		slist.PushSample(inputName, "up", 0, tags)
-		log.Println("E! failed to ping mysql:", err)
+		logx.Errorf("failed to ping mysql: %v", err)
 		return
 	}
 

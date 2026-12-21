@@ -19,13 +19,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"path"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 const (
@@ -170,24 +171,24 @@ func (r *Retriever) Run(ctx context.Context) error {
 		for {
 			select {
 			case <-ctx.Done():
-				log.Println("context cancelled, exiting cluster info update loop, err: ", ctx.Err())
+				logx.Debugf("context cancelled, exiting cluster info update loop, err: %v", ctx.Err())
 				return
 			case <-r.sync:
-				log.Println("providing consumers with updated cluster info label")
+				logx.Debug("providing consumers with updated cluster info label")
 				res, err := r.fetchAndDecodeClusterInfo()
 				if err != nil {
-					log.Println("failed to retrieve cluster info from ES, err: ", err)
+					logx.Warnf("failed to retrieve cluster info from ES, err: %v", err)
 					r.updateMetrics(nil)
 					continue
 				}
 				r.updateMetrics(res)
 				for name, consumerCh := range r.consumerChannels {
-					log.Println("sending update, consumer: ", name, "res: ", fmt.Sprintf("%+v", res))
+					logx.Debugf("sending update, consumer: %v res: %+v", name, res)
 					// 使用 recover 防止向已关闭 channel 发送导致 panic
 					func() {
 						defer func() {
 							if err := recover(); err != nil {
-								log.Printf("panic caught while sending to consumer %s: %v, removing consumer", name, err)
+								logx.Warnf("panic caught while sending to consumer %s: %v, removing consumer", name, err)
 								// 可选：在这里从 r.consumerChannels 中移除该消费者，避免后续继续尝试发送
 								// delete(r.consumerChannels, name)
 							}
@@ -197,7 +198,7 @@ func (r *Retriever) Run(ctx context.Context) error {
 							// successfully sent
 						default:
 							// channel is full, skip this iteration
-							log.Println("consumer channel full, skipping: ", name)
+							logx.Warnf("consumer channel full, skipping: %v", name)
 						}
 					}()
 				}
@@ -211,13 +212,13 @@ func (r *Retriever) Run(ctx context.Context) error {
 		}
 	}(ctx)
 	// trigger initial cluster info call
-	log.Println("triggering initial cluster info call")
+	logx.Debug("triggering initial cluster info call")
 	r.sync <- struct{}{}
 
 	// start a ticker routine
 	go func(ctx context.Context) {
 		if r.interval <= 0 {
-			log.Println("no periodic cluster info label update requested")
+			logx.Debug("no periodic cluster info label update requested")
 			return
 		}
 		ticker := time.NewTicker(r.interval)
@@ -225,10 +226,10 @@ func (r *Retriever) Run(ctx context.Context) error {
 		for {
 			select {
 			case <-ctx.Done():
-				log.Println("context cancelled, exiting cluster info trigger loop, err: ", ctx.Err())
+				logx.Debugf("context cancelled, exiting cluster info trigger loop, err: %v", ctx.Err())
 				return
 			case <-ticker.C:
-				log.Println("triggering periodic update")
+				logx.Debug("triggering periodic update")
 				r.sync <- struct{}{}
 			}
 		}
@@ -238,7 +239,7 @@ func (r *Retriever) Run(ctx context.Context) error {
 	select {
 	case <-startupComplete:
 		// first sync has been successful
-		log.Println("initial clusterinfo sync succeeded")
+		logx.Debug("initial clusterinfo sync succeeded")
 		return nil
 	case <-time.After(initialTimeout):
 		// initial call timed out
@@ -256,14 +257,14 @@ func (r *Retriever) fetchAndDecodeClusterInfo() (*Response, error) {
 
 	res, err := r.client.Get(u.String())
 	if err != nil {
-		log.Println("failed to get cluster info, err: ", err)
+		logx.Warnf("failed to get cluster info, err: %v", err)
 		return nil, err
 	}
 
 	defer func() {
 		err = res.Body.Close()
 		if err != nil {
-			log.Println("failed to close http.Client, err: ", err)
+			logx.Warnf("failed to close http.Client, err: %v", err)
 		}
 	}()
 

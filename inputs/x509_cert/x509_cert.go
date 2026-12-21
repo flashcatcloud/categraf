@@ -9,7 +9,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
 	"net/smtp"
@@ -27,6 +26,7 @@ import (
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/globpath"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/pkg/proxy"
 	commontls "flashcat.cloud/categraf/pkg/tls"
@@ -171,7 +171,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	}
 
 	if err := ins.sourcesToURLs(); err != nil {
-		log.Printf("E! failed to update sources: %v", err)
+		logx.Errorf("failed to update sources: %v", err)
 		return
 	}
 
@@ -180,7 +180,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	for _, location := range collectedUrls {
 		certs, ocspresp, err := ins.getCert(location, time.Duration(ins.Timeout))
 		if err != nil {
-			log.Printf("E! cannot get SSL cert %q: %v", location, err)
+			logx.Errorf("cannot get SSL cert %q: %v", location, err)
 			continue
 		}
 
@@ -282,18 +282,16 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 func (ins *Instance) processCertificate(cert *x509.Certificate, opts x509.VerifyOptions) error {
 	chains, err := cert.Verify(opts)
 	if err != nil {
-		if ins.DebugMod {
-			log.Printf("W! Invalid certificate %v: %v", cert.SerialNumber.Text(16), err)
-			log.Printf("W! cert DNS names:    %v", cert.DNSNames)
-			log.Printf("W! cert IP addresses: %v", cert.IPAddresses)
-			log.Printf("W! cert subject:      %v", cert.Subject)
-			log.Printf("W! cert issuer:       %v", cert.Issuer)
-			log.Printf("W! opts.DNSName:      %v", opts.DNSName)
-			log.Printf("W! verify options:    %v", opts)
-			log.Printf("W! verify error:      %v", err)
-			log.Printf("W! tlsCfg.ServerName: %v", ins.tlsCfg.ServerName)
-			log.Printf("W! ServerName:        %v", ins.ServerName)
-		}
+		logx.Debugf("Invalid certificate %v: %v", cert.SerialNumber.Text(16), err)
+		logx.Debugf("cert DNS names: %v", cert.DNSNames)
+		logx.Debugf("cert IP addresses: %v", cert.IPAddresses)
+		logx.Debugf("cert subject: %v", cert.Subject)
+		logx.Debugf("cert issuer: %v", cert.Issuer)
+		logx.Debugf("opts.DNSName: %v", opts.DNSName)
+		logx.Debugf("verify options: %v", opts)
+		logx.Debugf("verify error: %v", err)
+		logx.Debugf("tlsCfg.ServerName: %v", ins.tlsCfg.ServerName)
+		logx.Debugf("ServerName: %v", ins.ServerName)
 	}
 
 	// Check if the certificate is a root-certificate.
@@ -603,7 +601,7 @@ func (ins *Instance) collectCertURLs() []*url.URL {
 	for _, path := range ins.globPaths {
 		files := path.Match()
 		if len(files) == 0 {
-			log.Println("W! could not find file:", path.GetRoots())
+			logx.Warnf("could not find file: %v", path.GetRoots())
 			continue
 		}
 		for _, file := range files {

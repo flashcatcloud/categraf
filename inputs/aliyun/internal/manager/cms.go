@@ -3,12 +3,12 @@ package manager
 import (
 	"context"
 	"encoding/json"
-	"flashcat.cloud/categraf/pkg/netx"
 	"fmt"
-	"log"
 	"strconv"
 	"strings"
 	"time"
+
+	"flashcat.cloud/categraf/pkg/netx"
 
 	cms20190101 "github.com/alibabacloud-go/cms-20190101/v8/client"
 	cms2021101 "github.com/alibabacloud-go/cms-export-20211101/v2/client"
@@ -17,6 +17,7 @@ import (
 
 	"flashcat.cloud/categraf/inputs/aliyun/internal/types"
 	"flashcat.cloud/categraf/pkg/limiter"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/stringx"
 )
 
@@ -111,19 +112,16 @@ func (m *Manager) dataPointConverter(metricName, ns, datapoints string) ([]types
 }
 
 func (m *Manager) requestDebugLog(req *cms20190101.DescribeMetricListRequest, resp *cms20190101.DescribeMetricListResponse, page int, cost time.Duration) {
-	if m.debugMode {
-		var reqid, token string
-		if resp.Body != nil {
-			if resp.Body.RequestId != nil {
-				reqid = *resp.Body.RequestId
-			}
-			if resp.Body.NextToken != nil {
-				token = *resp.Body.NextToken
-			}
+	var reqid, token string
+	if resp.Body != nil {
+		if resp.Body.RequestId != nil {
+			reqid = *resp.Body.RequestId
 		}
-		log.Printf("cms.DescribeMetricList request took %s, namespace:%s, metric name:%s, page:%d, request id:%s, next token:%s",
-			cost, *req.Namespace, *req.MetricName, page, reqid, token)
+		if resp.Body.NextToken != nil {
+			token = *resp.Body.NextToken
+		}
 	}
+	logx.Debugf("cms.DescribeMetricList request took %s, namespace:%s, metric name:%s, page:%d, request id:%s, next token:%s", cost, *req.Namespace, *req.MetricName, page, reqid, token)
 }
 
 func (m *Manager) GetMetric(ctx context.Context, req *cms20190101.DescribeMetricListRequest, lmtr *limiter.RateLimiter) (int, []types.Point, error) {
@@ -149,7 +147,7 @@ func (m *Manager) GetMetric(ctx context.Context, req *cms20190101.DescribeMetric
 		resp, err = m.cms.DescribeMetricList(req)
 		m.requestDebugLog(req, resp, count, time.Since(now))
 		if err != nil {
-			log.Println(err)
+			logx.Errorf("%v", err)
 			continue
 		}
 		points, err := m.dataPointConverter(*req.MetricName, *req.Namespace, *resp.Body.Datapoints)

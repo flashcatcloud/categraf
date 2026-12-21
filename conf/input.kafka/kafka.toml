@@ -13,7 +13,7 @@
 # cluster is a preferred tag with the cluster name. If none is provided, the first of kafka_uris will be used
 labels = { cluster="kafka-cluster-01" }
 
-# log level only for kafka exporter
+# log level only for kafka exporter, the stricter of this and [log] level applies
 log_level = "error"
 
 # Address (host:port) of Kafka server.

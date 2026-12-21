@@ -2,13 +2,14 @@ package snmp_zabbix
 
 import (
 	"fmt"
-	"log"
 	"os"
 	"regexp"
 	"strings"
 
 	"github.com/Knetic/govaluate"
 	"gopkg.in/yaml.v3"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // Zabbix 现代YAML模板结构（6.0+版本）
@@ -862,7 +863,7 @@ func (t *ZabbixTemplate) evaluateFormula(formula string, results map[string]bool
 	expression, err := govaluate.NewEvaluableExpression(expressionStr)
 	if err != nil {
 		// 如果公式本身有语法错误，记录日志并返回 false
-		log.Printf("E! failed to parse formula '%s': %v", formula, err)
+		logx.Errorf("failed to parse formula '%s': %v", formula, err)
 		return false
 	}
 
@@ -877,7 +878,7 @@ func (t *ZabbixTemplate) evaluateFormula(formula string, results map[string]bool
 	result, err := expression.Evaluate(parameters)
 	if err != nil {
 		// 如果执行过程中出错（例如缺少变量），记录日志并返回 false
-		log.Printf("E! failed to evaluate formula '%s' with params %v: %v", formula, parameters, err)
+		logx.Errorf("failed to evaluate formula '%s' with params %v: %v", formula, parameters, err)
 		return false
 	}
 
@@ -885,7 +886,7 @@ func (t *ZabbixTemplate) evaluateFormula(formula string, results map[string]bool
 	//    govaluate 的结果是 interface{} 类型，需要进行类型断言
 	resultBool, ok := result.(bool)
 	if !ok {
-		log.Printf("E! formula '%s' did not return a boolean value", formula)
+		logx.Errorf("formula '%s' did not return a boolean value", formula)
 		return false
 	}
 

@@ -52,7 +52,7 @@ func TestChunkifyQueryLimits(t *testing.T) {
 					MetricLookback:     3,
 				},
 				URL:              &url.URL{Host: "vcenter.test"},
-				hwMarks:          NewTSCache(time.Hour, false),
+				hwMarks:          NewTSCache(time.Hour),
 				metricNameLookup: make(map[int32]string),
 			}
 			resource := tc.resource

@@ -5,7 +5,6 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -19,12 +18,14 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	cwClient "github.com/aws/aws-sdk-go-v2/service/cloudwatch"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
+	"github.com/aws/smithy-go/logging"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	internalaws "flashcat.cloud/categraf/pkg/aws"
 	"flashcat.cloud/categraf/pkg/filter"
 	"flashcat.cloud/categraf/pkg/limiter"
+	"flashcat.cloud/categraf/pkg/logx"
 	internalProxy "flashcat.cloud/categraf/pkg/proxy"
 	"flashcat.cloud/categraf/pkg/stringx"
 	internalTypes "flashcat.cloud/categraf/types"
@@ -171,7 +172,7 @@ func (cw *CloudWatch) GetInstances() []inputs.Instance {
 func (ins *Instance) Gather(slist *internalTypes.SampleList) {
 	filteredMetrics, err := getFilteredMetrics(ins)
 	if err != nil {
-		log.Println("E! filter metrics error,", err)
+		logx.Errorf("filter metrics error, %v", err)
 		return
 	}
 
@@ -180,7 +181,7 @@ func (ins *Instance) Gather(slist *internalTypes.SampleList) {
 	// Get all of the possible queries so we can send groups of 100.
 	queries := ins.getDataQueries(filteredMetrics)
 	if len(queries) == 0 {
-		log.Printf("E! data queries length is 0, namespaces:%+v", ins.Namespaces)
+		logx.Errorf("data queries length is 0, namespaces:%+v", ins.Namespaces)
 		return
 	}
 
@@ -209,7 +210,7 @@ func (ins *Instance) Gather(slist *internalTypes.SampleList) {
 				defer wg.Done()
 				result, err := ins.gatherMetrics(ins.getDataInputs(inm))
 				if err != nil {
-					log.Printf("E! gather namespace:%s error:%s", n, err)
+					logx.Errorf("gather namespace:%s error:%s", n, err)
 					return
 				}
 
@@ -224,7 +225,7 @@ func (ins *Instance) Gather(slist *internalTypes.SampleList) {
 
 	err = ins.aggregateMetrics(slist, results)
 	if err != nil {
-		log.Println("E! aggregate metrics error,", err)
+		logx.Errorf("aggregate metrics error, %v", err)
 	}
 }
 
@@ -239,31 +240,35 @@ func (ins *Instance) initializeCloudWatch() error {
 		return err
 	}
 	ins.client = cwClient.NewFromConfig(cfg, func(options *cwClient.Options) {
-		// Disable logging
+		// SDK logs are written at debug level, warnings at warn level.
 		options.ClientLogMode = 0
-		if ins.DebugMod {
-			for _, mode := range ins.DebugMode {
-				switch mode {
-				case "LogRequest":
-					options.ClientLogMode |= aws.LogRequest
-				case "LogRequestWithBody":
-					options.ClientLogMode |= aws.LogRequestWithBody
-				case "LogRequestEventMessage":
-					options.ClientLogMode |= aws.LogRequestEventMessage
-				case "LogRetries":
-					options.ClientLogMode |= aws.LogRetries
-				case "LogResponse":
-					options.ClientLogMode |= aws.LogResponse
-				case "LogResponseWithBody":
-					options.ClientLogMode |= aws.LogResponseWithBody
-				case "LogResponseEventMessage":
-					options.ClientLogMode |= aws.LogResponseEventMessage
-				case "LogSigning":
-					options.ClientLogMode |= aws.LogSigning
-				case "LogDeprecatedUsage":
-					options.ClientLogMode |= aws.LogDeprecatedUsage
-				}
-
+		options.Logger = logging.LoggerFunc(func(c logging.Classification, format string, v ...interface{}) {
+			if c == logging.Warn {
+				logx.Warnf(format, v...)
+			} else {
+				logx.Debugf(format, v...)
+			}
+		})
+		for _, mode := range ins.DebugMode {
+			switch mode {
+			case "LogRequest":
+				options.ClientLogMode |= aws.LogRequest
+			case "LogRequestWithBody":
+				options.ClientLogMode |= aws.LogRequestWithBody
+			case "LogRequestEventMessage":
+				options.ClientLogMode |= aws.LogRequestEventMessage
+			case "LogRetries":
+				options.ClientLogMode |= aws.LogRetries
+			case "LogResponse":
+				options.ClientLogMode |= aws.LogResponse
+			case "LogResponseWithBody":
+				options.ClientLogMode |= aws.LogResponseWithBody
+			case "LogResponseEventMessage":
+				options.ClientLogMode |= aws.LogResponseEventMessage
+			case "LogSigning":
+				options.ClientLogMode |= aws.LogSigning
+			case "LogDeprecatedUsage":
+				options.ClientLogMode |= aws.LogDeprecatedUsage
 			}
 		}
 		options.Retryer = retry.NewStandard(func(options *retry.StandardOptions) {
@@ -296,9 +301,7 @@ type filteredMetric struct {
 // getFilteredMetrics returns metrics specified in the config file or metrics listed from Cloudwatch.
 func getFilteredMetrics(c *Instance) ([]filteredMetric, error) {
 	if c.metricCache != nil && c.metricCache.isValid() {
-		if c.DebugMod {
-			log.Printf("D! use filtered metrics cache for namespace %+v", c.Namespaces)
-		}
+		logx.Debugf("use filtered metrics cache for namespace %+v", c.Namespaces)
 		return c.metricCache.metrics, nil
 	}
 
@@ -393,7 +396,7 @@ func (ins *Instance) fetchNamespaceMetrics() []types.Metric {
 		for {
 			resp, err := ins.client.ListMetrics(context.Background(), params)
 			if err != nil {
-				log.Printf("E! failed to list metrics with namespace %s: %v", namespace, err)
+				logx.Errorf("failed to list metrics with namespace %s: %v", namespace, err)
 				// skip problem namespace on error and continue to next namespace
 				break
 			}
@@ -499,9 +502,7 @@ func (ins *Instance) getDataQueries(filteredMetrics []filteredMetric) map[string
 	}
 
 	if len(dataQueries) == 0 {
-		if ins.DebugMod {
-			log.Printf("D! no metrics found to collect for namespace:%+v", ins.Namespaces)
-		}
+		logx.Debugf("no metrics found to collect for namespace:%+v", ins.Namespaces)
 		return nil
 	}
 

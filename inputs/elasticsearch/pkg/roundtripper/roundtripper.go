@@ -18,12 +18,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	internalaws "flashcat.cloud/categraf/pkg/aws"
-	"flashcat.cloud/categraf/pkg/netx"
 	"io"
-	"log"
 	"net/http"
 	"time"
+
+	internalaws "flashcat.cloud/categraf/pkg/aws"
+	"flashcat.cloud/categraf/pkg/logx"
+	"flashcat.cloud/categraf/pkg/netx"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
@@ -52,7 +53,7 @@ func NewAWSSigningTransport(transport http.RoundTripper, region string, roleArn 
 	}
 	cfg, err := config.LoadDefaultConfig(context.Background(), opts...)
 	if err != nil {
-		log.Println("failed to load aws default config , err: ", err)
+		logx.Errorf("failed to load aws default config , err: %v", err)
 		return nil, err
 	}
 
@@ -65,7 +66,7 @@ func NewAWSSigningTransport(transport http.RoundTripper, region string, roleArn 
 	// are valid before returning the transport.
 	_, err = cfg.Credentials.Retrieve(context.Background())
 	if err != nil {
-		log.Println("failed to retrive aws credentials, err: ", err)
+		logx.Errorf("failed to retrive aws credentials, err: %v", err)
 		return nil, err
 	}
 
@@ -80,20 +81,20 @@ func (a *AWSSigningTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	signer := v4.NewSigner()
 	payloadHash, newReader, err := hashPayload(req.Body)
 	if err != nil {
-		log.Println("failed to hash request body, err: ", err)
+		logx.Errorf("failed to hash request body, err: %v", err)
 		return nil, err
 	}
 	req.Body = newReader
 
 	creds, err := a.creds.Retrieve(context.Background())
 	if err != nil {
-		log.Println("failed to retrieve aws credentials, err: ", err)
+		logx.Errorf("failed to retrieve aws credentials, err: %v", err)
 		return nil, err
 	}
 
 	err = signer.SignHTTP(context.Background(), creds, req, payloadHash, service, a.region, time.Now())
 	if err != nil {
-		log.Println("failed to sign request body, err: ", err)
+		logx.Errorf("failed to sign request body, err: %v", err)
 		return nil, err
 	}
 	return a.t.RoundTrip(req)

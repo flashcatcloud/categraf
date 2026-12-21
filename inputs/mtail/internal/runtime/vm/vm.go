@@ -10,7 +10,6 @@ import (
 	"context"
 	"expvar"
 	"fmt"
-	"log"
 	"math"
 	"regexp"
 	"strconv"
@@ -23,6 +22,7 @@ import (
 	"flashcat.cloud/categraf/inputs/mtail/internal/metrics"
 	"flashcat.cloud/categraf/inputs/mtail/internal/metrics/datum"
 	"flashcat.cloud/categraf/inputs/mtail/internal/runtime/code"
+	"flashcat.cloud/categraf/pkg/logx"
 	"github.com/golang/groupcache/lru"
 	"github.com/pkg/errors"
 	"github.com/prometheus/client_golang/prometheus"
@@ -103,9 +103,9 @@ func (v *VM) errorf(format string, args ...interface{}) {
 		v.t.pc-1, i.Opcode, i.Operand, v.name, i.SourceLine+1)
 	v.runtimeError += fmt.Sprintf("Full input text from %q was %q", v.input.Filename, v.input.Line)
 	if v.logRuntimeErrors {
-		log.Println(v.name + ": Runtime error: " + v.runtimeError)
+		logx.Debug(v.name + ": Runtime error: " + v.runtimeError)
 
-		log.Printf("Set logging verbosity higher (-v1 or more) to see full VM state dump.")
+		logx.Debug("Set logging verbosity higher (-v1 or more) to see full VM state dump.")
 	}
 	// if glog.V(1) {
 	// 	glog.Infof("VM stack:\n%s", debug.Stack())
@@ -121,7 +121,7 @@ func (v *VM) errorf(format string, args ...interface{}) {
 	// 	glog.Infof(v.DumpByteCode())
 	// }
 	if v.trace != nil {
-		log.Printf("Execution Trace: %v", v.trace)
+		logx.Debugf("Execution Trace: %v", v.trace)
 	}
 	v.runtimeErrorMu.Unlock()
 	v.terminate = true
@@ -337,7 +337,7 @@ func (v *VM) execute(t *thread, i code.Instr) {
 	defer func() {
 		if r := recover(); r != nil {
 			if v.HardCrash {
-				fmt.Printf("panic in thread %#v at instr %q: %s\n", t, i, r)
+				logx.Errorf("panic in thread %#v at instr %q: %s", t, i, r)
 				panic(r)
 			}
 			v.errorf("panic in thread %#v at instr %q: %s", t, i, r)
@@ -1033,7 +1033,7 @@ func (v *VM) DumpByteCode() string {
 		fmt.Fprintf(w, "\t%d\t%s\t%v\t%d\t\n", n, i.Opcode, i.Operand, i.SourceLine+1)
 	}
 	if err := w.Flush(); err != nil {
-		log.Printf("flush error: %s", err)
+		logx.Warnf("flush error: %s", err)
 	}
 	return b.String()
 }
@@ -1055,5 +1055,5 @@ func (v *VM) Run(lines <-chan *logline.LogLine, wg *sync.WaitGroup) {
 	for line := range lines {
 		v.ProcessLogLine(ctx, line)
 	}
-	log.Printf("VM %q finished", v.name)
+	logx.Infof("VM %q finished", v.name)
 }

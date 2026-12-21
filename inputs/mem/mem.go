@@ -1,12 +1,12 @@
 package mem
 
 import (
-	"log"
 	"runtime"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/inputs/system"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -41,7 +41,7 @@ func (s *MemStats) Name() string {
 func (s *MemStats) Gather(slist *types.SampleList) {
 	vm, err := s.ps.VMStat()
 	if err != nil {
-		log.Println("E! failed to get vmstat:", err)
+		logx.Errorf("failed to get vmstat: %v", err)
 		return
 	}
 

@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"sync"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/netx"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -93,7 +94,7 @@ func New(opts *Opts) (*Exporter, error) {
 	}
 
 	if opts.Logger == nil {
-		opts.Logger = logrus.New()
+		opts.Logger = logx.Logrus(logx.Plugin("mongodb"), logrus.InfoLevel)
 	}
 
 	exp := &Exporter{

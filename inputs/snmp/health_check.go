@@ -2,10 +2,10 @@ package snmp
 
 import (
 	"fmt"
-	"log"
 	"time"
 
 	coreconfig "flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -30,21 +30,21 @@ func (ins *Instance) prepareAgentForGather(slist *types.SampleList, i int, agent
 	}
 
 	if !rt.recoveryDue(now) {
-		log.Printf("Skipping unhealthy agent %s during collection", agent)
+		logx.Debugf("Skipping unhealthy agent %s during collection", agent)
 		down := float64(0)
 		ins.up(slist, i, topTags, &down)
 		return false, nil
 	}
 
 	if !rt.beginRecovery(now) {
-		log.Printf("Skipping unhealthy agent %s during recovery probe", agent)
+		logx.Debugf("Skipping unhealthy agent %s during recovery probe", agent)
 		down := float64(0)
 		ins.up(slist, i, topTags, &down)
 		return false, nil
 	}
 
 	if err := ins.recoveryProbe(agent, rt); err != nil {
-		log.Printf("Recovery probe: agent %s failed: %s", agent, err)
+		logx.Warnf("Recovery probe: agent %s failed: %s", agent, err)
 		ins.pushRecoveryProbeStats(slist, rt, agent, "failure")
 		rt.finishRecovery(false, time.Duration(ins.RecoveryInterval))
 		down := float64(0)
@@ -57,7 +57,7 @@ func (ins *Instance) prepareAgentForGather(slist *types.SampleList, i int, agent
 	if old := rt.detachConnection(); old != nil {
 		_ = old.Close()
 	}
-	log.Printf("Agent %s recovered and marked healthy", agent)
+	logx.Infof("Agent %s recovered and marked healthy", agent)
 	up := float64(1)
 	return true, &up
 }

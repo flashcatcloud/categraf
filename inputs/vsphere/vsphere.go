@@ -2,7 +2,6 @@ package vsphere
 
 import (
 	"context"
-	"log"
 	"sync"
 	"time"
 
@@ -10,6 +9,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
 )
@@ -176,13 +176,13 @@ func (ins *Instance) Init() error {
 	// Create endpoints, one for each vCenter we're monitoring
 	u, err := soap.ParseURL(ins.Vcenter)
 	if err != nil {
-		log.Println("E! soap.ParseURL", err)
+		logx.Errorf("soap.ParseURL %v", err)
 		cancel()
 		return err
 	}
 	ep, err := NewEndpoint(ctx, ins, u)
 	if err != nil {
-		log.Println("E! NewEndpoint", err)
+		logx.Errorf("NewEndpoint %v", err)
 		cancel()
 		return err
 	}
@@ -205,16 +205,14 @@ func (v *Instance) Drop() {
 }
 
 func (v *Instance) drop() {
-	log.Printf("I! Stopping plugin")
+	logx.Info("Stopping plugin")
 	v.cancel()
 
 	// Wait for all endpoints to finish. A Gather still running is
 	// cancelled through ins.ctx and cannot open a new session. We do,
 	// however, need to wait for any discovery to complete by trying to
 	// grab the "busy" mutex.
-	if v.DebugMod {
-		log.Printf("D! Waiting for endpoint %q to finish", v.endpoints.URL.Host)
-	}
+	logx.Debugf("Waiting for endpoint %q to finish", v.endpoints.URL.Host)
 	func() {
 		v.endpoints.busy.Lock() // Wait until discovery is finished
 		defer v.endpoints.busy.Unlock()
@@ -232,7 +230,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	}
 	if err != nil {
 		// acc.AddError(err)
-		log.Println("E! fail to gather: ", err)
+		logx.Errorf("fail to gather: %v", err)
 	}
 
 }

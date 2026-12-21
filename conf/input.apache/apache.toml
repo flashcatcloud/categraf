@@ -8,4 +8,5 @@
 # insecure = false
 # custom_headers = {}
 # level: debug,info,warn,error
+# the stricter of this and [log] level in config.toml applies
 # log_level = "info"

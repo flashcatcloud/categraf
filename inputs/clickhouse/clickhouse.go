@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -17,6 +16,7 @@ import (
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/conv"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/stringx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
@@ -136,14 +136,14 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	for _, server := range ins.Servers {
 		u, err := url.Parse(server)
 		if err != nil {
-			log.Println("E! failed to parse server url, error: ", err)
+			logx.Errorf("failed to parse server url, error: %v", err)
 			return
 		}
 		switch {
 		case ins.AutoDiscovery:
 			var conns []connect
 			if err := ins.execQuery(u, "SELECT cluster, shard_num, host_name FROM system.clusters "+ins.clusterIncludeExcludeFilter(), &conns); err != nil {
-				log.Println("E! failed to exec clickhouse query:", "SELECT cluster, shard_num, host_name FROM system.clusters "+ins.clusterIncludeExcludeFilter())
+				logx.Errorf("failed to exec clickhouse query: %v", "SELECT cluster, shard_num, host_name FROM system.clusters "+ins.clusterIncludeExcludeFilter())
 				continue
 			}
 			for _, c := range conns {
@@ -178,20 +178,20 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 
 		for _, metricFunc := range metricsFuncs {
 			if err := metricFunc(slist, &connects[i]); err != nil {
-				log.Println("E! failed to exec  metrics Funcs error:", err)
+				logx.Errorf("failed to exec  metrics Funcs error: %v", err)
 			}
 		}
 
 		for metric := range commonMetrics {
 			if err := ins.commonMetrics(slist, &connects[i], metric); err != nil {
-				log.Println("E! failed to exec query commonMetrics error:", err)
+				logx.Errorf("failed to exec query commonMetrics error: %v", err)
 			}
 		}
-		log.Printf("I! metrics count: %d", len(ins.Metrics))
+		logx.Infof("metrics count: %d", len(ins.Metrics))
 		waitMetrics := new(sync.WaitGroup)
 
 		if len(connects) == 0 {
-			log.Println("W! No available connections for custom metrics")
+			logx.Warn("No available connections for custom metrics")
 			return
 		}
 
@@ -578,7 +578,7 @@ func (ins *Instance) execCustomQuery(conn *connect, waitMetrics *sync.WaitGroup,
 	if err := json.NewDecoder(resp.Body).Decode(&response); err != nil {
 		return err
 	}
-	log.Println("content:", len(response.Data))
+	logx.Debugf("content: %v", len(response.Data))
 	for _, item := range response.Data {
 		localTags := tags
 		for _, label := range metricConf.LabelFields {
@@ -588,7 +588,7 @@ func (ins *Instance) execCustomQuery(conn *connect, waitMetrics *sync.WaitGroup,
 		for _, column := range metricConf.MetricFields {
 			value, err := conv.ToFloat64(gjson.Get(string(item), column).String())
 			if err != nil {
-				log.Println("E! failed to convert field:", column, "value:", value, "error:", err)
+				logx.Errorf("failed to convert field: %v value: %v error: %v", column, value, err)
 				return err
 			}
 

@@ -18,7 +18,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -26,6 +25,8 @@ import (
 
 	"github.com/imdario/mergo"
 	"github.com/prometheus/client_golang/prometheus"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 func init() {
@@ -222,12 +223,12 @@ func (c *ClusterSettingsCollector) Update(ctx context.Context, ch chan<- prometh
 	// Watermark bytes or ratio metrics
 	watermarkFlood, err := parseWatermarkValue(merged.Cluster.Routing.Allocation.Disk.Watermark.FloodStage)
 	if err != nil {
-		log.Println("failed to parse flood stage watermark, err: ", err)
+		logx.Warnf("failed to parse flood stage watermark, err: %v", err)
 	} else {
 		if strings.HasSuffix(watermarkFlood, "b") {
 			floodStageBytes, err := getValueInBytes(watermarkFlood)
 			if err != nil {
-				log.Println("failed to parse flood_stage bytes , err: ", err)
+				logx.Warnf("failed to parse flood_stage bytes , err: %v", err)
 			} else {
 				ch <- prometheus.MustNewConstMetric(
 					clusterSettingsDesc["floodStageBytes"],
@@ -238,7 +239,7 @@ func (c *ClusterSettingsCollector) Update(ctx context.Context, ch chan<- prometh
 		} else {
 			floodStageRatio, err := getValueAsRatio(watermarkFlood)
 			if err != nil {
-				log.Println("failed to parse flood_stage ratio, err: ", err)
+				logx.Warnf("failed to parse flood_stage ratio, err: %v", err)
 			} else {
 				ch <- prometheus.MustNewConstMetric(
 					clusterSettingsDesc["floodStageRatio"],
@@ -251,12 +252,12 @@ func (c *ClusterSettingsCollector) Update(ctx context.Context, ch chan<- prometh
 
 	watermarkHigh, err := parseWatermarkValue(merged.Cluster.Routing.Allocation.Disk.Watermark.High)
 	if err != nil {
-		log.Println("failed to parse high watermark, err: ", err)
+		logx.Warnf("failed to parse high watermark, err: %v", err)
 	} else {
 		if strings.HasSuffix(watermarkHigh, "b") {
 			highBytes, err := getValueInBytes(watermarkHigh)
 			if err != nil {
-				log.Println("failed to parse high bytes, err: ", err)
+				logx.Warnf("failed to parse high bytes, err: %v", err)
 			} else {
 				ch <- prometheus.MustNewConstMetric(
 					clusterSettingsDesc["highBytes"],
@@ -267,7 +268,7 @@ func (c *ClusterSettingsCollector) Update(ctx context.Context, ch chan<- prometh
 		} else {
 			highRatio, err := getValueAsRatio(watermarkHigh)
 			if err != nil {
-				log.Println("failed to parse high ratio, err: ", err)
+				logx.Warnf("failed to parse high ratio, err: %v", err)
 			} else {
 				ch <- prometheus.MustNewConstMetric(
 					clusterSettingsDesc["highRatio"],
@@ -280,12 +281,12 @@ func (c *ClusterSettingsCollector) Update(ctx context.Context, ch chan<- prometh
 
 	watermarkLow, err := parseWatermarkValue(merged.Cluster.Routing.Allocation.Disk.Watermark.Low)
 	if err != nil {
-		log.Println("failed to parse low watermark, err: ", err)
+		logx.Warnf("failed to parse low watermark, err: %v", err)
 	} else {
 		if strings.HasSuffix(watermarkLow, "b") {
 			lowBytes, err := getValueInBytes(watermarkLow)
 			if err != nil {
-				log.Println("failed to parse low bytes, err: ", err)
+				logx.Warnf("failed to parse low bytes, err: %v", err)
 			} else {
 				ch <- prometheus.MustNewConstMetric(
 					clusterSettingsDesc["lowBytes"],
@@ -296,7 +297,7 @@ func (c *ClusterSettingsCollector) Update(ctx context.Context, ch chan<- prometh
 		} else {
 			lowRatio, err := getValueAsRatio(watermarkLow)
 			if err != nil {
-				log.Println("failed to parse low ratio, err: ", err)
+				logx.Warnf("failed to parse low ratio, err: %v", err)
 			} else {
 				ch <- prometheus.MustNewConstMetric(
 					clusterSettingsDesc["lowRatio"],

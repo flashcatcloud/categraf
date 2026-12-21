@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"strconv"
 	"strings"
 	"sync"
@@ -12,6 +11,8 @@ import (
 	"unicode"
 
 	"github.com/gosnmp/gosnmp"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 const (
@@ -168,7 +169,7 @@ func (d *DiscoveryEngine) ExecuteDiscovery(ctx context.Context, agent string, ru
 
 	// 应用过滤器
 	filtered := d.applyDiscoveryFilter(discoveries, rule.Filter)
-	log.Printf("I! filtered discovery results: %d items", len(filtered))
+	logx.Infof("filtered discovery results: %d items", len(filtered))
 	ttl := parseZabbixDelay(rule.Delay)
 	if ttl == 0 {
 		ttl = time.Hour // 默认缓存1小时
@@ -264,7 +265,7 @@ func (d *DiscoveryEngine) performZabbixDependentDiscovery(ctx context.Context, c
 		go func() {
 			pdus, err := d.walkOID(client, pair.OID)
 			if err != nil {
-				log.Printf("W!: %v", err)
+				logx.Warnf("%v", err)
 			}
 			resultChan <- walkResult{pdus: pdus, err: err}
 		}()
@@ -275,7 +276,7 @@ func (d *DiscoveryEngine) performZabbixDependentDiscovery(ctx context.Context, c
 			return nil, fmt.Errorf("SNMP walk for OID %s was canceled or timed out: %w", pair.OID, ctx.Err())
 		case res := <-resultChan:
 			if res.err != nil {
-				log.Printf("Warning: SNMP walk failed for OID %s: %v", pair.OID, res.err)
+				logx.Warnf("SNMP walk failed for OID %s: %v", pair.OID, res.err)
 				continue
 			}
 			results = res.pdus

@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"log"
 	"net"
 	"net/url"
 	"regexp"
@@ -17,6 +16,7 @@ import (
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/conv"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -122,7 +122,7 @@ func (ins *Instance) Init() error {
 
 	connConfig, err := parseConnectionConfig(ins.Address, ins.FamilyPolicy())
 	if err != nil {
-		log.Println("E! can't parse address :", err)
+		logx.Errorf("can't parse address : %v", err)
 		return err
 	}
 
@@ -146,18 +146,18 @@ func (ins *Instance) Drop() {
 func (ins *Instance) Gather(slist *types.SampleList) {
 	addr, err := ins.SanitizedAddress()
 	if err != nil {
-		log.Println("E! can't sanitize address :", err)
+		logx.Errorf("can't sanitize address : %v", err)
 	}
 	tags := map[string]string{"server": addr}
 	if ins.db, err = sql.Open("pgx/v5", ins.connConfig); err != nil {
 		slist.PushSample(inputName, "up", 0, tags)
-		log.Println("E! can't open db :", err)
+		logx.Errorf("can't open db : %v", err)
 		return
 	}
 	defer ins.db.Close()
 	if err := ins.db.Ping(); err != nil {
 		slist.PushSample(inputName, "up", 0, tags)
-		log.Println("E! failed to ping postgresql:", addr, err)
+		logx.Errorf("failed to ping postgresql: %v %v", addr, err)
 		return
 	}
 	slist.PushSample(inputName, "up", 1, tags)
@@ -189,7 +189,7 @@ func (ins *Instance) gatherMetrics(slist *types.SampleList) {
 
 		rows, err := ins.db.Query(query)
 		if err != nil {
-			log.Println("E! failed to execute Query :", err)
+			logx.Errorf("failed to execute Query : %v", err)
 			return
 		}
 
@@ -197,19 +197,19 @@ func (ins *Instance) gatherMetrics(slist *types.SampleList) {
 
 		// grab the column information from the result
 		if columns, err = rows.Columns(); err != nil {
-			log.Println("E! failed to grab column info:", err)
+			logx.Errorf("failed to grab column info: %v", err)
 			return
 		}
 
 		for rows.Next() {
 			err = ins.accRow(rows, slist, "", columns, columns, nil)
 			if err != nil {
-				log.Println("E! failed to get row data:", err)
+				logx.Errorf("failed to get row data: %v", err)
 				return
 			}
 		}
 		if err := rows.Err(); err != nil {
-			log.Println("E! failed to iterate pg_stat_database rows:", err)
+			logx.Errorf("failed to iterate pg_stat_database rows: %v", err)
 		}
 	}
 
@@ -218,7 +218,7 @@ func (ins *Instance) gatherMetrics(slist *types.SampleList) {
 		var version int
 		err = ins.db.QueryRow("SELECT current_setting('server_version_num')::int").Scan(&version)
 		if err != nil {
-			log.Println("E! failed to query current version:", err)
+			logx.Errorf("failed to query current version: %v", err)
 			return
 		}
 		ins.Version = version
@@ -229,7 +229,7 @@ func (ins *Instance) gatherMetrics(slist *types.SampleList) {
 			query = `SELECT * FROM pg_stat_bgwriter`
 			bgWriterRow, err := ins.db.Query(query)
 			if err != nil {
-				log.Println("E! failed to execute Query:", err)
+				logx.Errorf("failed to execute Query: %v", err)
 				return
 			}
 
@@ -237,19 +237,19 @@ func (ins *Instance) gatherMetrics(slist *types.SampleList) {
 
 			// grab the column information from the result
 			if columns, err = bgWriterRow.Columns(); err != nil {
-				log.Println("E! failed to grab column info:", err)
+				logx.Errorf("failed to grab column info: %v", err)
 				return
 			}
 
 			for bgWriterRow.Next() {
 				err = ins.accRow(bgWriterRow, slist, "", columns, columns, nil)
 				if err != nil {
-					log.Println("E! failed to get row data:", err)
+					logx.Errorf("failed to get row data: %v", err)
 					return
 				}
 			}
 			if err := bgWriterRow.Err(); err != nil {
-				log.Println("E! failed to iterate pg_stat_bgwriter rows:", err)
+				logx.Errorf("failed to iterate pg_stat_bgwriter rows: %v", err)
 			}
 		} else {
 			// PG 17+ split pg_stat_bgwriter into pg_stat_bgwriter and pg_stat_checkpointer
@@ -258,25 +258,25 @@ func (ins *Instance) gatherMetrics(slist *types.SampleList) {
 			query = `SELECT * FROM pg_stat_bgwriter`
 			bgWriterRow, err := ins.db.Query(query)
 			if err != nil {
-				log.Println("E! failed to execute Query pg_stat_bgwriter:", err)
+				logx.Errorf("failed to execute Query pg_stat_bgwriter: %v", err)
 				return
 			}
 			defer bgWriterRow.Close()
 
 			if columns, err = bgWriterRow.Columns(); err != nil {
-				log.Println("E! failed to grab column info for pg_stat_bgwriter:", err)
+				logx.Errorf("failed to grab column info for pg_stat_bgwriter: %v", err)
 				return
 			}
 
 			for bgWriterRow.Next() {
 				err = ins.accRow(bgWriterRow, slist, "", columns, columns, nil)
 				if err != nil {
-					log.Println("E! failed to get row data from pg_stat_bgwriter:", err)
+					logx.Errorf("failed to get row data from pg_stat_bgwriter: %v", err)
 					return
 				}
 			}
 			if err := bgWriterRow.Err(); err != nil {
-				log.Println("E! failed to iterate pg_stat_bgwriter rows:", err)
+				logx.Errorf("failed to iterate pg_stat_bgwriter rows: %v", err)
 			}
 
 			// 2. Query pg_stat_checkpointer (moved columns, aliased to old names for compatibility)
@@ -298,25 +298,25 @@ func (ins *Instance) gatherMetrics(slist *types.SampleList) {
 
 			checkpointerRow, err := ins.db.Query(query)
 			if err != nil {
-				log.Println("E! failed to execute Query pg_stat_checkpointer:", err)
+				logx.Errorf("failed to execute Query pg_stat_checkpointer: %v", err)
 				return
 			}
 			defer checkpointerRow.Close()
 
 			if columns, err = checkpointerRow.Columns(); err != nil {
-				log.Println("E! failed to grab column info for pg_stat_checkpointer:", err)
+				logx.Errorf("failed to grab column info for pg_stat_checkpointer: %v", err)
 				return
 			}
 
 			for checkpointerRow.Next() {
 				err = ins.accRow(checkpointerRow, slist, "", columns, columns, nil)
 				if err != nil {
-					log.Println("E! failed to get row data from pg_stat_checkpointer:", err)
+					logx.Errorf("failed to get row data from pg_stat_checkpointer: %v", err)
 					return
 				}
 			}
 			if err := checkpointerRow.Err(); err != nil {
-				log.Println("E! failed to iterate pg_stat_checkpointer rows:", err)
+				logx.Errorf("failed to iterate pg_stat_checkpointer rows: %v", err)
 			}
 		}
 	}
@@ -393,14 +393,14 @@ func (ins *Instance) getStatementMetrics(slist *types.SampleList, version int) {
 
 	statements, err := ins.db.Query(query + limit)
 	if err != nil {
-		log.Println("E! failed to query stat statements:", err.Error())
+		logx.Errorf("failed to query stat statements: %v", err.Error())
 		return
 	}
 	defer statements.Close()
 
 	columns, err := statements.Columns()
 	if err != nil {
-		log.Println("E! failed to grab column info:", err.Error())
+		logx.Errorf("failed to grab column info: %v", err.Error())
 		return
 	}
 
@@ -409,12 +409,12 @@ func (ins *Instance) getStatementMetrics(slist *types.SampleList, version int) {
 	for statements.Next() {
 		err := ins.accRow(statements, slist, "statements", columns, valueColumns, labelColumns)
 		if err != nil {
-			log.Println("E! failed to get row data:", err.Error())
+			logx.Errorf("failed to get row data: %v", err.Error())
 			return
 		}
 	}
 	if err := statements.Err(); err != nil {
-		log.Println("E! failed to iterate pg_stat_statements rows:", err)
+		logx.Errorf("failed to iterate pg_stat_statements rows: %v", err)
 	}
 }
 
@@ -428,12 +428,12 @@ func (ins *Instance) scrapeMetric(waitMetrics *sync.WaitGroup, slist *types.Samp
 	rows, err := ins.db.QueryContext(ctx, metricConf.Request)
 
 	if ctx.Err() == context.DeadlineExceeded {
-		log.Println("E! postgresql query timeout, request:", metricConf.Request)
+		logx.Errorf("postgresql query timeout, request: %v", metricConf.Request)
 		return
 	}
 
 	if err != nil {
-		log.Println("E! failed to query:", err)
+		logx.Errorf("failed to query: %v", err)
 		return
 	}
 
@@ -441,7 +441,7 @@ func (ins *Instance) scrapeMetric(waitMetrics *sync.WaitGroup, slist *types.Samp
 
 	cols, err := rows.Columns()
 	if err != nil {
-		log.Println("E! failed to get columns:", err)
+		logx.Errorf("failed to get columns: %v", err)
 		return
 	}
 
@@ -454,7 +454,7 @@ func (ins *Instance) scrapeMetric(waitMetrics *sync.WaitGroup, slist *types.Samp
 
 		// Scan the result into the column pointers...
 		if err := rows.Scan(columnPointers...); err != nil {
-			log.Println("E! failed to scan:", err)
+			logx.Errorf("failed to scan: %v", err)
 			return
 		}
 
@@ -468,18 +468,18 @@ func (ins *Instance) scrapeMetric(waitMetrics *sync.WaitGroup, slist *types.Samp
 
 		count := 0
 		if err = ins.parseRow(m, metricConf, slist, tags); err != nil {
-			log.Println("E! failed to parse row:", err)
+			logx.Errorf("failed to parse row: %v", err)
 			continue
 		} else {
 			count++
 		}
 
 		if !metricConf.IgnoreZeroResult && count == 0 {
-			log.Println("E! no metrics found while parsing")
+			logx.Error("no metrics found while parsing")
 		}
 	}
 	if err := rows.Err(); err != nil {
-		log.Println("E! failed to iterate custom query rows:", err)
+		logx.Errorf("failed to iterate custom query rows: %v", err)
 	}
 }
 
@@ -499,7 +499,7 @@ func (ins *Instance) parseRow(row map[string]string, metricConf MetricConfig, sl
 	for _, column := range metricConf.MetricFields {
 		value, err := conv.ToFloat64(row[column])
 		if err != nil {
-			log.Println("E! failed to convert field:", column, "value:", value, "error:", err)
+			logx.Errorf("failed to convert field: %v value: %v error: %v", column, value, err)
 			return err
 		}
 
@@ -554,19 +554,19 @@ func (ins *Instance) accRow(row scanner, slist *types.SampleList, prefix string,
 		// extract the database name from the column map
 		if dbNameStr, ok := (*columnMap["datname"]).(string); ok {
 			if _, err := dbname.WriteString(dbNameStr); err != nil {
-				log.Println("E! failed to WriteString:", dbNameStr, err)
+				logx.Errorf("failed to WriteString: %v %v", dbNameStr, err)
 				return err
 			}
 		} else {
 			// PG 12 adds tracking of global objects to pg_stat_database
 			if _, err := dbname.WriteString("postgres_global"); err != nil {
-				log.Println("E! failed to WriteString: postgres_global", err)
+				logx.Errorf("failed to WriteString: postgres_global %v", err)
 				return err
 			}
 		}
 	} else {
 		if _, err := dbname.WriteString("postgres"); err != nil {
-			log.Println("E! failed to WriteString: postgres", err)
+			logx.Errorf("failed to WriteString: postgres %v", err)
 			return err
 		}
 	}
@@ -574,7 +574,7 @@ func (ins *Instance) accRow(row scanner, slist *types.SampleList, prefix string,
 	var tagAddress string
 	tagAddress, err = ins.SanitizedAddress()
 	if err != nil {
-		log.Println("E! failed to SanitizedAddress", err)
+		logx.Errorf("failed to SanitizedAddress %v", err)
 		return err
 	}
 

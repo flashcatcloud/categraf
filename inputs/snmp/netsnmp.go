@@ -5,24 +5,20 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"os/exec"
 	"strings"
 	"sync"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // struct that implements the translator interface. This calls existing
 // code to exec netsnmp's snmptranslate program
-type netsnmpTranslator struct {
-	DebugMode bool
-}
+type netsnmpTranslator struct{}
 
 func NewNetsnmpTranslator() *netsnmpTranslator {
 	return &netsnmpTranslator{}
-}
-
-func (n *netsnmpTranslator) SetDebugMode(debug bool) {
-	n.DebugMode = debug
 }
 
 type snmpTableCache struct {
@@ -39,12 +35,12 @@ var execCommand = exec.Command
 // execCmd executes the specified command, returning the STDOUT content.
 // If command exits with error status, the output is captured into the returned error.
 func (n *netsnmpTranslator) execCmd(arg0 string, args ...string) ([]byte, error) {
-	if n.DebugMode {
+	if logx.Enabled(slog.LevelDebug) {
 		quoted := make([]string, 0, len(args))
 		for _, arg := range args {
 			quoted = append(quoted, fmt.Sprintf("%q", arg))
 		}
-		log.Printf("D! [inputs.snmp] executing %q %s", arg0, strings.Join(quoted, " "))
+		logx.Debugf("[inputs.snmp] executing %q %s", arg0, strings.Join(quoted, " "))
 	}
 
 	out, err := execCommand(arg0, args...).Output()

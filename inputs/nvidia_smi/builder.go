@@ -2,9 +2,9 @@ package nvidia_smi
 
 import (
 	"fmt"
-	"log"
 	"strings"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/stringx"
 )
 
@@ -55,7 +55,7 @@ func (s *GPUStats) buildQFieldToRFieldMap() ([]qField, map[qField]rField, error)
 	if len(qFieldsSeparated) == 1 && qFieldsSeparated[0] == qFieldsAuto {
 		parsed, err := parseAutoQFields(s.NvidiaSmiCommand)
 		if err != nil {
-			log.Println("W! failed to auto-determine query field names, falling back to the built-in list. error:", err)
+			logx.Warnf("failed to auto-determine query field names, falling back to the built-in list. error: %v", err)
 			return getKeys(fallbackQFieldToRFieldMap), fallbackQFieldToRFieldMap, nil
 		}
 
@@ -67,7 +67,7 @@ func (s *GPUStats) buildQFieldToRFieldMap() ([]qField, map[qField]rField, error)
 	var rFields []rField
 
 	if err != nil {
-		log.Println("W! failed to run an initial scrape, using the built-in list for field mapping")
+		logx.Warn("failed to run an initial scrape, using the built-in list for field mapping")
 
 		rFields, err = getFallbackValues(qFields)
 		if err != nil {

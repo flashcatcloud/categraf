@@ -3,11 +3,12 @@ package snmp
 import (
 	"encoding/binary"
 	"fmt"
-	"log"
 	"math"
 	"net"
 	"strconv"
 	"strings"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // ConvertValue applies a conversion while preserving legacy float and int fallbacks.
@@ -19,7 +20,7 @@ func ConvertValue(conversion string, value interface{}) (interface{}, error) {
 
 	var decimals int
 	if _, scanErr := fmt.Sscanf(conversion, "float(%d)", &decimals); scanErr == nil || conversion == "float" {
-		log.Printf("E! failed to extract float: %v", err)
+		logx.Errorf("failed to extract float: %v", err)
 		return float64(0), nil
 	}
 	if conversion == "int" {

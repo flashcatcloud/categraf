@@ -2,10 +2,7 @@ package mtail
 
 import (
 	"context"
-	"fmt"
-	"log"
 	"net/url"
-	"os"
 	"sync"
 	"time"
 
@@ -17,6 +14,7 @@ import (
 	"flashcat.cloud/categraf/inputs/mtail/internal/metrics"
 	"flashcat.cloud/categraf/inputs/mtail/internal/mtail"
 	"flashcat.cloud/categraf/inputs/mtail/internal/waker"
+	"flashcat.cloud/categraf/pkg/logx"
 	util "flashcat.cloud/categraf/pkg/metrics"
 	"flashcat.cloud/categraf/types"
 )
@@ -96,7 +94,7 @@ func (ins *Instance) Init() error {
 	}
 	loc, err := time.LoadLocation(ins.OverrideTimeZone)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Couldn't parse timezone %q: %s", ins.OverrideTimeZone, err)
+		logx.Errorf("Couldn't parse timezone %q: %s", ins.OverrideTimeZone, err)
 		return err
 	}
 
@@ -139,7 +137,7 @@ func (ins *Instance) Init() error {
 
 	m, err := mtail.New(ins.ctx, store, opts...)
 	if err != nil {
-		log.Println(err)
+		logx.Errorf("%v", err)
 		ins.cancel()
 		return err
 	}
@@ -167,7 +165,7 @@ func (ins *Instance) Drop() {
 		select {
 		case <-done:
 		case <-time.After(dropTimeout):
-			log.Printf("W! mtail: log sources still open %s after stop", dropTimeout)
+			logx.Warnf("mtail: log sources still open %s after stop", dropTimeout)
 		}
 	})
 }
@@ -243,7 +241,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	reg := ins.m.GetRegistry()
 	mfs, done, err := prometheus.ToTransactionalGatherer(reg).Gather()
 	if err != nil {
-		log.Println(err)
+		logx.Errorf("%v", err)
 		return
 	}
 	defer done()

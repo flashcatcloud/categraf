@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
 	"os"
 	"path/filepath"
 	"sync"
@@ -13,6 +12,7 @@ import (
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/globpath"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 	"github.com/karrick/godirwalk"
 )
@@ -247,7 +247,7 @@ func (ins *Instance) count(slist *types.SampleList, basedir string, glob globpat
 		}
 		match, err := ins.filter(file)
 		if err != nil {
-			log.Println("E! filter file fail:", err)
+			logx.Errorf("filter file fail: %v", err)
 			return nil
 		}
 		if match {
@@ -309,14 +309,14 @@ func (ins *Instance) count(slist *types.SampleList, basedir string, glob globpat
 		FollowSymbolicLinks:  ins.FollowSymlinks,
 		ErrorCallback: func(osPathname string, err error) godirwalk.ErrorAction {
 			if errors.Is(err, fs.ErrPermission) {
-				log.Println("E! no permission to walk dir:", err)
+				logx.Errorf("no permission to walk dir: %v", err)
 				return godirwalk.SkipNode
 			}
 			return godirwalk.Halt
 		},
 	})
 	if err != nil {
-		log.Println("E! count dir error:", err)
+		logx.Errorf("count dir error: %v", err)
 	}
 }
 

@@ -3,12 +3,13 @@
 package ethtool
 
 import (
-	"log"
 	"os"
 	"path/filepath"
 	"sync"
 
 	"github.com/vishvananda/netns"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 type Command interface {
@@ -42,7 +43,7 @@ func (c *CommandEthtool) Init() error {
 		handle: initialNamespace,
 	}
 	if err := namespaceGoroutine.Start(); err != nil {
-		log.Println("E! Failed to start goroutine for the initial namespace: ", err)
+		logx.Errorf("Failed to start goroutine for the initial namespace: %v", err)
 		return err
 	}
 	c.mu.Lock()
@@ -81,7 +82,7 @@ func (c *CommandEthtool) Interfaces(includeNamespaces bool) ([]NamespacedInterfa
 
 	initialNamespace, err := netns.Get()
 	if err != nil {
-		log.Println("E! Could not get initial namespace: ", err)
+		logx.Errorf("Could not get initial namespace: %v", err)
 		return nil, err
 	}
 	defer initialNamespace.Close()
@@ -103,7 +104,7 @@ func (c *CommandEthtool) Interfaces(includeNamespaces bool) ([]NamespacedInterfa
 	if includeNamespaces {
 		namespaces, err := os.ReadDir(namespaceDirectory)
 		if err != nil {
-			log.Println("W! Could not find namespace directory: ", err)
+			logx.Warnf("Could not find namespace directory: %v", err)
 		}
 
 		// We'll always have at least the initial namespace, so add one to ensure
@@ -115,7 +116,7 @@ func (c *CommandEthtool) Interfaces(includeNamespaces bool) ([]NamespacedInterfa
 
 			handle, err := netns.GetFromPath(filepath.Join(namespaceDirectory, name))
 			if err != nil {
-				log.Printf("W! Could not get handle for namespace [%q]: [%s]", name, err.Error())
+				logx.Warnf("Could not get handle for namespace [%q]: [%s]", name, err.Error())
 				continue
 			}
 			handles[name] = handle
@@ -145,7 +146,7 @@ func (c *CommandEthtool) Interfaces(includeNamespaces bool) ([]NamespacedInterfa
 				handle: handles[namespace],
 			}
 			if err := c.namespaceGoroutines[namespace].Start(); err != nil {
-				log.Printf("E! Failed to start goroutine for namespace [%q]: [%s]", namespace, err.Error())
+				logx.Errorf("Failed to start goroutine for namespace [%q]: [%s]", namespace, err.Error())
 				delete(c.namespaceGoroutines, namespace)
 				continue
 			}
@@ -154,7 +155,7 @@ func (c *CommandEthtool) Interfaces(includeNamespaces bool) ([]NamespacedInterfa
 
 		interfaces, err := c.namespaceGoroutines[namespace].Interfaces()
 		if err != nil {
-			log.Printf("W! Could not get interfaces from namespace [%q]: [%s]", namespace, err.Error())
+			logx.Warnf("Could not get interfaces from namespace [%q]: [%s]", namespace, err.Error())
 			continue
 		}
 		allInterfaces = append(allInterfaces, interfaces...)

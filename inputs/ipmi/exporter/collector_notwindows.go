@@ -17,13 +17,13 @@
 package exporter
 
 import (
-	"log"
 	"path"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
 	"flashcat.cloud/categraf/inputs/ipmi/exporter/freeipmi"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 const (
@@ -80,14 +80,12 @@ func markCollectorUp(ch chan<- prometheus.Metric, name string, up int) {
 }
 
 // Collect implements Prometheus.Collector.
-func Collect(ch chan<- prometheus.Metric, host, binPath string, config IPMIConfig, debugMod bool) {
+func Collect(ch chan<- prometheus.Metric, host, binPath string, config IPMIConfig) {
 	start := time.Now()
 	defer func() {
 		duration := time.Since(start).Seconds()
 
-		if debugMod {
-			log.Println("D!", "Scrape duration", "target", targetName(host), "duration", duration)
-		}
+		logx.Debugf("Scrape duration target %v duration %v", targetName(host), duration)
 		ch <- prometheus.MustNewConstMetric(
 			durationDesc,
 			prometheus.GaugeValue,
@@ -100,17 +98,15 @@ func Collect(ch chan<- prometheus.Metric, host, binPath string, config IPMIConfi
 		config: config,
 	}
 
-	for _, collector := range config.GetCollectors(debugMod) {
+	for _, collector := range config.GetCollectors() {
 		var up int
-		if debugMod {
-			log.Println("D!", "Running collector", "target", target.host, "collector", collector.Name())
-		}
+		logx.Debugf("Running collector target %v collector %v", target.host, collector.Name())
 
 		fqcmd := path.Join(binPath, collector.Cmd())
 		args := collector.Args()
 		cfg := config.GetFreeipmiConfig()
 
-		result := freeipmi.Execute(fqcmd, args, cfg, target.host, debugMod)
+		result := freeipmi.Execute(fqcmd, args, cfg, target.host)
 
 		up, _ = collector.Collect(result, ch, target)
 		markCollectorUp(ch, string(collector.Name()), up)

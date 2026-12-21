@@ -6,7 +6,6 @@ package dmesg
 import (
 	"bytes"
 	"errors"
-	"log"
 	"os"
 	"strconv"
 	"strings"
@@ -14,6 +13,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 	"golang.org/x/sys/unix"
 )
@@ -70,21 +70,21 @@ func (ins *Instance) Init() error {
 
 	f, err := os.OpenFile("/dev/kmsg", syscall.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		log.Println("Error opening /dev/kmsg:", err)
+		logx.Errorf("Error opening /dev/kmsg: %v", err)
 		return err
 	}
 
 	ins.startupMinTsUsec, err = setupStartupPosition(f, ins.StartupLookback, monotonicUsec)
 	if err != nil {
 		f.Close()
-		log.Println("Error setting /dev/kmsg read position:", err)
+		logx.Errorf("Error setting /dev/kmsg read position: %v", err)
 		return err
 	}
 
 	ins.conn, err = f.SyscallConn()
 	if err != nil {
 		f.Close()
-		log.Println("Error getting raw connection:", err)
+		logx.Errorf("Error getting raw connection: %v", err)
 		return err
 	}
 
@@ -170,7 +170,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	}
 
 	if err != nil {
-		log.Println("Error reading from /dev/kmsg:", err)
+		logx.Errorf("Error reading from /dev/kmsg: %v", err)
 		slist.PushFront(types.NewSample(inputName, "up", 0, nil))
 		return
 	}

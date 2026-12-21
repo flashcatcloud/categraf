@@ -18,12 +18,12 @@ package exporter
 
 import (
 	"fmt"
-	"log"
 	"strconv"
 
 	"github.com/prometheus/client_golang/prometheus"
 
 	"flashcat.cloud/categraf/inputs/ipmi/exporter/freeipmi"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 const (
@@ -40,7 +40,6 @@ var (
 )
 
 type SMLANModeCollector struct {
-	debugMod bool
 }
 
 func (c SMLANModeCollector) Name() CollectorName {
@@ -58,11 +57,11 @@ func (c SMLANModeCollector) Args() []string {
 func (c SMLANModeCollector) Collect(result freeipmi.Result, ch chan<- prometheus.Metric, target ipmiTarget) (int, error) {
 	octets, err := freeipmi.GetRawOctets(result)
 	if err != nil {
-		log.Println("E!", "Failed to collect LAN mode data", "target", targetName(target.host), "error", err)
+		logx.Errorf("Failed to collect LAN mode data target %v error %v", targetName(target.host), err)
 		return 0, err
 	}
 	if len(octets) != 3 {
-		log.Println("E!", "Unexpected number of octets", "target", targetName(target.host), "octets", octets)
+		logx.Errorf("Unexpected number of octets target %v octets %v", targetName(target.host), octets)
 		return 0, fmt.Errorf("unexpected number of octets in raw response: %d", len(octets))
 	}
 
@@ -71,7 +70,7 @@ func (c SMLANModeCollector) Collect(result freeipmi.Result, ch chan<- prometheus
 		value, _ := strconv.Atoi(octets[2])
 		ch <- prometheus.MustNewConstMetric(lanModeDesc, prometheus.GaugeValue, float64(value))
 	default:
-		log.Println("E!", "Unexpected lan mode status (ipmi-raw)", "target", targetName(target.host), "sgatus", octets[2])
+		logx.Errorf("Unexpected lan mode status (ipmi-raw) target %v sgatus %v", targetName(target.host), octets[2])
 		return 0, fmt.Errorf("unexpected lan mode status: %s", octets[2])
 	}
 

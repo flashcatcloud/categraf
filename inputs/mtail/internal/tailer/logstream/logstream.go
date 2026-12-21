@@ -13,13 +13,13 @@ import (
 	"errors"
 	"expvar"
 	"fmt"
-	"log"
 	"net/url"
 	"os"
 	"sync"
 
 	"flashcat.cloud/categraf/inputs/mtail/internal/logline"
 	"flashcat.cloud/categraf/inputs/mtail/internal/waker"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 var (
@@ -69,7 +69,7 @@ func New(ctx context.Context, wg *sync.WaitGroup, waker waker.Waker, pathname st
 	if err != nil {
 		return nil, err
 	}
-	log.Printf("Parsed url as %v", u)
+	logx.Debugf("Parsed url as %v", u)
 
 	path := pathname
 	switch u.Scheme {

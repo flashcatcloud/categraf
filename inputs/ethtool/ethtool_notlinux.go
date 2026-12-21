@@ -3,10 +3,9 @@
 package ethtool
 
 import (
-	"log"
-
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -62,7 +61,7 @@ type Instance struct {
 }
 
 func (ins *Instance) Init() error {
-	log.Println("E! Current platform is not supported")
+	logx.Error("Current platform is not supported")
 	return nil
 }
 

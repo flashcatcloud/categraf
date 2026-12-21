@@ -2,11 +2,11 @@ package mysql
 
 import (
 	"database/sql"
-	"log"
 	"regexp"
 	"strconv"
 	"strings"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/tagx"
 	"flashcat.cloud/categraf/types"
 )
@@ -17,7 +17,7 @@ func (ins *Instance) gatherGlobalVariables(slist *types.SampleList, db *sql.DB, 
 	}
 	rows, err := db.Query(SQL_GLOBAL_VARIABLES)
 	if err != nil {
-		log.Println("E! failed to query global variables:", err)
+		logx.Errorf("failed to query global variables: %v", err)
 		return
 	}
 

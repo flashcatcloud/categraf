@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -14,6 +13,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 	"github.com/tidwall/gjson"
 )
@@ -141,7 +141,7 @@ func join(in ...string) string {
 func (i *Instance) Gather(sList *types.SampleList) {
 	for _, a := range i.Addresses {
 		if err := i.gatherRedfishUp(a, sList); err != nil {
-			log.Println("E! error gatherRedfishAccess", err)
+			logx.Errorf("error gatherRedfishAccess %v", err)
 			continue
 		}
 
@@ -150,7 +150,7 @@ func (i *Instance) Gather(sList *types.SampleList) {
 
 			js, err := a.getData(setUrl.String())
 			if err != nil {
-				log.Println("E! error getData", err)
+				logx.Errorf("error getData %v", err)
 				continue
 			}
 
@@ -209,7 +209,7 @@ func (i *Instance) Gather(sList *types.SampleList) {
 		}
 
 		if err := i.gatherDisks(a, &i.Disks, sList, ""); err != nil {
-			log.Println("E! get disks data error", err)
+			logx.Errorf("get disks data error %v", err)
 			continue
 		}
 	}

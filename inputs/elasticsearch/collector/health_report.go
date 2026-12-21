@@ -16,7 +16,6 @@ package collector
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"net/url"
 
@@ -161,7 +160,6 @@ func init() {
 }
 
 type HealthReport struct {
-	logger *slog.Logger
 	client *http.Client
 	url    *url.URL
 }

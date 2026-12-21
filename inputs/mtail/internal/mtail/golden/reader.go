@@ -6,7 +6,6 @@ package golden
 import (
 	"bufio"
 	"io"
-	"log"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -15,6 +14,7 @@ import (
 
 	"flashcat.cloud/categraf/inputs/mtail/internal/metrics"
 	"flashcat.cloud/categraf/inputs/mtail/internal/metrics/datum"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 var varRe = regexp.MustCompile(`^(counter|gauge|timer|text|histogram) ([^ ]+)(?: {([^}]+)})?(?: (\S+))?(?: (.+))?`)
@@ -83,7 +83,7 @@ func ReadTestData(file io.Reader, programfile string) metrics.MetricSlice {
 				if err == nil {
 					timestamp = time.Unix(j/1000000000, j%1000000000)
 				} else {
-					log.Println(err)
+					logx.Debugf("%v", err)
 				}
 			}
 		}
@@ -92,7 +92,7 @@ func ReadTestData(file io.Reader, programfile string) metrics.MetricSlice {
 		m := store.FindMetricOrNil(match[2], prog)
 		if m != nil {
 			if m.Type != typ {
-				log.Printf("The type of the fetched metric is not %s: %s", typ, m)
+				logx.Debugf("The type of the fetched metric is not %s: %s", typ, m)
 				continue
 			}
 		} else {
@@ -100,7 +100,7 @@ func ReadTestData(file io.Reader, programfile string) metrics.MetricSlice {
 			if kind == metrics.Counter && len(keys) == 0 {
 				d, err := m.GetDatum()
 				if err != nil {
-					log.Fatal(err)
+					logx.Fatalf("%v", err)
 				}
 				// Initialize to zero at the zero time.
 				switch typ {
@@ -111,14 +111,14 @@ func ReadTestData(file io.Reader, programfile string) metrics.MetricSlice {
 				}
 			}
 			if err := store.Add(m); err != nil {
-				log.Printf("Failed to add metric %v to store: %s", m, err)
+				logx.Errorf("Failed to add metric %v to store: %s", m, err)
 			}
 		}
 
 		if match[4] != "" {
 			d, err := m.GetDatum(vals...)
 			if err != nil {
-				log.Printf("Failed to get datum: %s", err)
+				logx.Debugf("Failed to get datum: %s", err)
 				continue
 			}
 

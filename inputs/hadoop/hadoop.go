@@ -3,12 +3,13 @@ package hadoop
 import (
 	"errors"
 	"fmt"
-	"github.com/emirpasic/gods/lists/singlylinkedlist"
-	"log"
 	"sync"
+
+	"github.com/emirpasic/gods/lists/singlylinkedlist"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -119,13 +120,13 @@ func (ins *Hadoop) Gather(slist *types.SampleList) {
 
 		data, getDataErr := component.GetData(component.ComposeMetricUrl())
 		if getDataErr != nil {
-			log.Printf("E! Failed to get data from %s: %v", component.Name, getDataErr)
+			logx.Errorf("Failed to get data from %s: %v", component.Name, getDataErr)
 			return
 		}
 
 		res, fetchDataErr := component.FetchData(data)
 		if fetchDataErr != nil {
-			log.Printf("E! Failed to fetch data from %s: %v", component.Name, fetchDataErr)
+			logx.Errorf("Failed to fetch data from %s: %v", component.Name, fetchDataErr)
 			return
 		}
 

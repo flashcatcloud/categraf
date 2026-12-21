@@ -2,12 +2,12 @@ package mongodb
 
 import (
 	"fmt"
-	"log"
 	"time"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/inputs/mongodb/exporter"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 	"github.com/sirupsen/logrus"
 )
@@ -93,8 +93,7 @@ func (ins *Instance) Init() error {
 		return err
 	}
 
-	l := logrus.New()
-	l.SetLevel(level)
+	l := logx.Logrus(logx.Plugin(inputName), level)
 
 	e, err := exporter.New(&exporter.Opts{
 		URI:                           string(ins.MongodbURI),
@@ -132,6 +131,6 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 
 	err := inputs.Collect(ins.e, slist)
 	if err != nil {
-		log.Println("E! failed to collect metrics:", err)
+		logx.Errorf("failed to collect metrics: %v", err)
 	}
 }

@@ -2,7 +2,6 @@ package ntp
 
 import (
 	"fmt"
-	"log"
 	"net"
 	"net/netip"
 	"strings"
@@ -10,6 +9,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/types"
 	"github.com/beevik/ntp"
@@ -119,7 +119,7 @@ func (n *NTPStat) Gather(slist *types.SampleList) {
 		})
 
 		if err != nil {
-			log.Println("E! failed to connect ntp server:", n.server, "error:", err)
+			logx.Errorf("failed to connect ntp server: %v error: %v", n.server, err)
 			n.server = ""
 			continue
 		}

@@ -17,11 +17,10 @@
 package exporter
 
 import (
-	"log"
-
 	"github.com/prometheus/client_golang/prometheus"
 
 	"flashcat.cloud/categraf/inputs/ipmi/exporter/freeipmi"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 const (
@@ -38,7 +37,6 @@ var (
 )
 
 type BMCCollector struct {
-	debugMod bool
 }
 
 func (c BMCCollector) Name() CollectorName {
@@ -56,18 +54,18 @@ func (c BMCCollector) Args() []string {
 func (c BMCCollector) Collect(result freeipmi.Result, ch chan<- prometheus.Metric, target ipmiTarget) (int, error) {
 	firmwareRevision, err := freeipmi.GetBMCInfoFirmwareRevision(result)
 	if err != nil {
-		log.Println("E!", "Failed to collect BMC data", "target", targetName(target.host), "error", err)
+		logx.Errorf("Failed to collect BMC data target %v error %v", targetName(target.host), err)
 		return 0, err
 	}
 	manufacturerID, err := freeipmi.GetBMCInfoManufacturerID(result)
 	if err != nil {
-		log.Println("E!", "Failed to collect BMC data", "target", targetName(target.host), "error", err)
+		logx.Errorf("Failed to collect BMC data target %v error %v", targetName(target.host), err)
 		return 0, err
 	}
 	systemFirmwareVersion, err := freeipmi.GetBMCInfoSystemFirmwareVersion(result)
 	if err != nil {
 		// This one is not always available.
-		log.Println("E!", "Failed to parse bmc-info data", "target", targetName(target.host), "error", err)
+		logx.Errorf("Failed to parse bmc-info data target %v error %v", targetName(target.host), err)
 		systemFirmwareVersion = "N/A"
 	}
 	ch <- prometheus.MustNewConstMetric(

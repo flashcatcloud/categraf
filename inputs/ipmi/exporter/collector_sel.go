@@ -17,11 +17,10 @@
 package exporter
 
 import (
-	"log"
-
 	"github.com/prometheus/client_golang/prometheus"
 
 	"flashcat.cloud/categraf/inputs/ipmi/exporter/freeipmi"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 const (
@@ -45,7 +44,6 @@ var (
 )
 
 type SELCollector struct {
-	debugMod bool
 }
 
 func (c SELCollector) Name() CollectorName {
@@ -63,12 +61,12 @@ func (c SELCollector) Args() []string {
 func (c SELCollector) Collect(result freeipmi.Result, ch chan<- prometheus.Metric, target ipmiTarget) (int, error) {
 	entriesCount, err := freeipmi.GetSELInfoEntriesCount(result)
 	if err != nil {
-		log.Println("E!", "Failed to collect SEL data", "target", targetName(target.host), "error", err)
+		logx.Errorf("Failed to collect SEL data target %v error %v", targetName(target.host), err)
 		return 0, err
 	}
 	freeSpace, err := freeipmi.GetSELInfoFreeSpace(result)
 	if err != nil {
-		log.Println("E!", "Failed to collect SEL data", "target", targetName(target.host), "error", err)
+		logx.Errorf("Failed to collect SEL data target %v error %v", targetName(target.host), err)
 		return 0, err
 	}
 	ch <- prometheus.MustNewConstMetric(

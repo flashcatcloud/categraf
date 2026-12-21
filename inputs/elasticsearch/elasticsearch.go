@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -25,6 +24,7 @@ import (
 	"flashcat.cloud/categraf/inputs/elasticsearch/pkg/clusterinfo"
 	"flashcat.cloud/categraf/inputs/elasticsearch/pkg/roundtripper"
 	"flashcat.cloud/categraf/pkg/filter"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
 
@@ -176,7 +176,7 @@ func (ins *Instance) Init() error {
 		return err
 	}
 	if ins.ExportIndexAliases {
-		log.Println("export_index_aliases is deprecated, use export_indices_aliases instead")
+		logx.Warn("export_index_aliases is deprecated, use export_indices_aliases instead")
 		ins.ExportIndicesAliases = true
 	}
 
@@ -193,7 +193,7 @@ func (ins *Instance) Init() error {
 func (ins *Instance) Gather(slist *types.SampleList) {
 	// version metric
 	if err := inputs.Collect(NewCollector(inputName), slist); err != nil {
-		log.Println("E! failed to collect version metric:", err)
+		logx.Errorf("failed to collect version metric: %v", err)
 	}
 	if ins.ClusterStats || len(ins.IndicesInclude) > 0 {
 		var wgC sync.WaitGroup
@@ -209,7 +209,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 				// Gather node ID
 				if info.nodeID, err = collector.GetNodeID(ins.Client, ins.UserName, ins.Password, s); err != nil {
 					slist.PushSample("elasticsearch", "up", 0, map[string]string{"address": s})
-					log.Println("E! failed to gather node id:", err)
+					logx.Errorf("failed to gather node id: %v", err)
 					return
 				}
 
@@ -217,13 +217,13 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 				// whether this node is the Master
 				if info.masterID, err = collector.GetCatMaster(ins.Client, ins.UserName, ins.Password, s); err != nil {
 					slist.PushSample("elasticsearch", "up", 0, map[string]string{"address": s})
-					log.Println("E! failed to get cat master:", err)
+					logx.Errorf("failed to get cat master: %v", err)
 					return
 				}
 
 				if info.clusterName, err = collector.GetClusterName(ins.Client, ins.UserName, ins.Password, s); err != nil {
 					slist.PushSample("elasticsearch", "up", 0, map[string]string{"address": s})
-					log.Println("E! failed to get cluster name:", err)
+					logx.Errorf("failed to get cluster name: %v", err)
 					return
 				}
 
@@ -248,7 +248,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 			defer wg.Done()
 			EsUrl, err := url.Parse(s)
 			if err != nil {
-				log.Println("failed to parse es_uri, err: ", err)
+				logx.Errorf("failed to parse es_uri, err: %v", err)
 				return
 			}
 			if ins.UserName != "" && ins.Password != "" {
@@ -265,11 +265,11 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 				collector.EnableExportClusterSettings(ins.ExportClusterSettings),
 			)
 			if err != nil {
-				log.Println("E! failed to create Elasticsearch collector, err: ", err)
+				logx.Errorf("failed to create Elasticsearch collector, err: %v", err)
 				return
 			}
 			if err := inputs.Collect(exporter, slist); err != nil {
-				log.Println("E! failed to collect metrics:", err)
+				logx.Errorf("failed to collect metrics: %v", err)
 			}
 
 			if ins.NumMostRecentIndices != 0 {
@@ -285,11 +285,11 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 				uu.RawQuery = "format=json&s=index:desc&h=index"
 				indices_bts, err := ins.queryURL(&uu)
 				if err != nil {
-					log.Println("E! failed to query all indices:", err)
+					logx.Errorf("failed to query all indices: %v", err)
 				}
 				var indices []IndicesInfo
 				if err := json.Unmarshal(indices_bts, &indices); err != nil {
-					log.Println("E! json unmarshal to query all indices:", err)
+					logx.Errorf("json unmarshal to query all indices: %v", err)
 				}
 
 				var indexList []string
@@ -304,7 +304,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 
 			// Always gather node stats
 			if err := inputs.Collect(collector.NewNodes(ins.Client, EsUrl, ins.AllNodes, ins.Node, ins.Local, ins.NodeStats), slist); err != nil {
-				log.Println("E! failed to collect nodes metrics:", err)
+				logx.Errorf("failed to collect nodes metrics: %v", err)
 			}
 
 			clusterInfoRetriever := clusterinfo.New(ins.Client, EsUrl, time.Duration(ins.ClusterInfoInterval))
@@ -312,47 +312,47 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 			if ins.ClusterHealth {
 				if ins.ClusterHealthLevel == "indices" {
 					if err := inputs.Collect(collector.NewClusterHealthIndices(ins.Client, EsUrl), slist); err != nil {
-						log.Println("E! failed to collect cluster health indices metrics:", err)
+						logx.Errorf("failed to collect cluster health indices metrics: %v", err)
 					}
 				} else {
 					if err := inputs.Collect(collector.NewClusterHealth(ins.Client, EsUrl), slist); err != nil {
-						log.Println("E! failed to collect cluster health metrics:", err)
+						logx.Errorf("failed to collect cluster health metrics: %v", err)
 					}
 				}
 			}
 
 			if ins.ClusterStats && (ins.serverInfo[s].isMaster() || !ins.Local) {
 				if err := inputs.Collect(collector.NewClusterStats(ins.Client, EsUrl), slist); err != nil {
-					log.Println("E! failed to collect cluster stats metrics:", err)
+					logx.Errorf("failed to collect cluster stats metrics: %v", err)
 				}
 			}
 
 			if (ins.ExportIndices || ins.ExportShards) && (ins.serverInfo[s].isMaster() || !ins.Local) {
 				sC := collector.NewShards(ins.Client, EsUrl)
 				if err := inputs.Collect(sC, slist); err != nil {
-					log.Println("E! failed to collect shards metrics:", err)
+					logx.Errorf("failed to collect shards metrics: %v", err)
 				}
 				iC := collector.NewIndices(ins.Client, EsUrl, ins.ExportShards, ins.ExportIndicesAliases, ins.NewIndicesInclude, ins.MaxIndicesIncludeCount)
 				if err := inputs.Collect(iC, slist); err != nil {
-					log.Println("E! failed to collect indices metrics:", err)
+					logx.Errorf("failed to collect indices metrics: %v", err)
 				}
 				if registerErr := clusterInfoRetriever.RegisterConsumer(iC); registerErr != nil {
-					log.Println("failed to register indices collector in cluster info")
+					logx.Warn("failed to register indices collector in cluster info")
 				}
 				if registerErr := clusterInfoRetriever.RegisterConsumer(sC); registerErr != nil {
-					log.Println("failed to register shards collector in cluster info")
+					logx.Warn("failed to register shards collector in cluster info")
 				}
 			}
 
 			if ins.ExportIndicesSettings {
 				if err := inputs.Collect(collector.NewIndicesSettings(ins.Client, EsUrl, ins.NewIndicesInclude, ins.MaxIndicesIncludeCount), slist); err != nil {
-					log.Println("E! failed to collect indices settings metrics:", err)
+					logx.Errorf("failed to collect indices settings metrics: %v", err)
 				}
 			}
 
 			if ins.ExportIndicesMappings {
 				if err := inputs.Collect(collector.NewIndicesMappings(ins.Client, EsUrl, ins.NewIndicesInclude, ins.MaxIndicesIncludeCount), slist); err != nil {
-					log.Println("E! failed to collect indices mappings metrics:", err)
+					logx.Errorf("failed to collect indices mappings metrics: %v", err)
 				}
 			}
 
@@ -360,21 +360,17 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 				// start the cluster info retriever, which runs until the input is dropped
 				switch runErr := clusterInfoRetriever.Run(ins.ctx); {
 				case runErr == nil:
-					if ins.DebugMod {
-						log.Println("started cluster info retriever, interval: ", ins.ClusterInfoInterval)
-					}
+					logx.Debugf("started cluster info retriever, interval: %v", ins.ClusterInfoInterval)
 				case errors.Is(runErr, clusterinfo.ErrInitialCallTimeout):
-					if ins.DebugMod {
-						log.Println("initial cluster info call timed out")
-					}
+					logx.Debug("initial cluster info call timed out")
 				default:
-					log.Println("failed to run cluster info retriever, err: ", err)
+					logx.Errorf("failed to run cluster info retriever, err: %v", err)
 					return
 				}
 
 				// register cluster info retriever as prometheus collector
 				if err := inputs.Collect(clusterInfoRetriever, slist); err != nil {
-					log.Println("E! failed to collect cluster info metrics:", err)
+					logx.Errorf("failed to collect cluster info metrics: %v", err)
 				}
 				ins.serverInfoMutex.Lock()
 				ins.hasRunBefore = true
@@ -439,7 +435,7 @@ func (ins *Instance) queryURL(u *url.URL) ([]byte, error) {
 	defer func() {
 		err := res.Body.Close()
 		if err != nil {
-			log.Println("E! failed to close response body:", err)
+			logx.Errorf("failed to close response body: %v", err)
 		}
 	}()
 
@@ -493,35 +489,16 @@ func (ins *Instance) classifyDynamicIndexes(indicesInfo []IndicesInfo) []string 
 		}
 	}
 
-	if ins.DebugMod {
-		for pattern, indexes := range groups {
-			fmt.Printf("[%s] (%d  index total \n)", pattern, len(indexes))
-			if len(indexes) > 5 {
-				fmt.Printf(" result: %v ... \n", indexes[:5])
-			} else {
-				fmt.Printf("result:  %v \n", indexes)
-			}
-		}
-	}
-
 	var new_indices []string
 
 	//Retrieve the first n indexes
 	for pattern, indexes := range groups {
-		if ins.DebugMod {
-			fmt.Printf("[%s] (%d index total) \n", pattern, len(indexes))
+		total := len(indexes)
+		if total > ins.NumMostRecentIndices {
+			indexes = indexes[:ins.NumMostRecentIndices]
 		}
-		if len(indexes) > ins.NumMostRecentIndices {
-			if ins.DebugMod {
-				fmt.Printf(" result: %v \n", indexes[:ins.NumMostRecentIndices])
-			}
-			new_indices = append(new_indices, indexes[:ins.NumMostRecentIndices]...)
-		} else {
-			if ins.DebugMod {
-				fmt.Printf("result: %v \n", indexes)
-			}
-			new_indices = append(new_indices, indexes[:]...)
-		}
+		logx.Debugf("[%s] (%d index total) result: %v", pattern, total, indexes)
+		new_indices = append(new_indices, indexes...)
 	}
 
 	return new_indices

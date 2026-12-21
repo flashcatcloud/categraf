@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -15,6 +14,7 @@ import (
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/httpx"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -63,7 +63,7 @@ type Instance struct {
 
 func (ins *Instance) Init() error {
 	if len(ins.URL) != 0 {
-		log.Println("W! url is deprecated, please use targets")
+		logx.Warn("url is deprecated, please use targets")
 	}
 	if len(ins.Targets) == 0 && len(ins.URL) == 0 {
 		return types.ErrInstancesEmpty
@@ -97,13 +97,13 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	if len(ins.URL) != 0 {
 		topics, err := ins.GetTopicInfo()
 		if err != nil {
-			log.Println("E! Failed to obtain the topic list error:", err)
+			logx.Errorf("Failed to obtain the topic list error: %v", err)
 		} else {
 			for _, topic := range topics {
 				v, err := ins.getQueuesInfo(topic)
 				if err != nil {
 					v = 0
-					log.Println("E! Failed to obtain topic depth value error:", err)
+					logx.Errorf("Failed to obtain topic depth value error: %v", err)
 				}
 				fields := map[string]interface{}{
 					"depth": v,
@@ -123,31 +123,31 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 func (ins *Instance) gatherEndpoint(e string, slist *types.SampleList) {
 	u, err := buildURL(e)
 	if err != nil {
-		log.Println("E! error buildURL", err)
+		logx.Errorf("error buildURL %v", err)
 		return
 	}
 	r, err := ins.client.Get(u.String())
 	if err != nil {
-		log.Println("E! error while polling", u.String(), err)
+		logx.Errorf("error while polling %v %v", u.String(), err)
 		return
 	}
 	defer r.Body.Close()
 
 	if r.StatusCode != http.StatusOK {
-		log.Println(u.String(), "E! error while polling", r.Status)
+		logx.Errorf("%v error while polling %v", u.String(), r.Status)
 		return
 	}
 
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		log.Println("E! error reading body", err)
+		logx.Errorf("error reading body %v", err)
 		return
 	}
 
 	data := &NSQStatsData{}
 	err = json.Unmarshal(body, data)
 	if err != nil {
-		log.Println("E! error parsing response", err)
+		logx.Errorf("error parsing response %v", err)
 		return
 
 	}
@@ -156,7 +156,7 @@ func (ins *Instance) gatherEndpoint(e string, slist *types.SampleList) {
 		wrapper := &NSQStats{}
 		err = json.Unmarshal(body, wrapper)
 		if err != nil {
-			log.Println("E! error parsing response", err)
+			logx.Errorf("error parsing response %v", err)
 			return
 
 		}

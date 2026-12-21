@@ -2,11 +2,11 @@ package inputs
 
 import (
 	"fmt"
-	"log"
 	"strings"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/pkg/cfg"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/netx"
 )
 
@@ -149,7 +149,7 @@ func prepareInputFamily(name string, input Input, n config.NetworkFamily, verbos
 	}
 	check("plugin", pluginPolicy)
 	if verbose && pluginPolicy.Effective() {
-		log.Printf("I! input: %s ip_family %s", name, pluginPolicy)
+		logx.Infof("input: %s ip_family %s", name, pluginPolicy)
 	}
 
 	for i, ins := range MayGetInstances(input) {
@@ -165,7 +165,7 @@ func prepareInputFamily(name string, input Input, n config.NetworkFamily, verbos
 		if p.Source() == netx.SourceInstance {
 			check(fmt.Sprintf("instances[%d]", i), p)
 			if verbose && p.Effective() {
-				log.Printf("I! input: %s instances[%d] ip_family %s", name, i, p)
+				logx.Infof("input: %s instances[%d] ip_family %s", name, i, p)
 			}
 		}
 	}
@@ -179,8 +179,7 @@ func prepareInputFamily(name string, input Input, n config.NetworkFamily, verbos
 			inputKey, capability.Mode, capability.Missing, strings.Join(rejected, ", "), hint)
 	}
 	if verbose && len(warned) != 0 {
-		log.Printf("W! input: %s does not support ip_family (mode: %s, missing: %s), keeping the original behavior: %s",
-			name, capability.Mode, capability.Missing, strings.Join(warned, ", "))
+		logx.Warnf("input: %s does not support ip_family (mode: %s, missing: %s), keeping the original behavior: %s", name, capability.Mode, capability.Missing, strings.Join(warned, ", "))
 	}
 	return nil
 }

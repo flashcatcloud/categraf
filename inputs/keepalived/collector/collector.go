@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os/exec"
 	"strconv"
 	"sync"
 	"time"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"github.com/cenkalti/backoff/v4"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -109,7 +109,7 @@ func (k *KeepalivedCollector) newConstMetric(
 		lableValues...,
 	)
 	if err != nil {
-		slog.Error("Failed to create new const metric",
+		logx.Error("Failed to create new const metric",
 			"name", name,
 			"valueType", valueType,
 			"value", value,
@@ -132,7 +132,7 @@ func (k *KeepalivedCollector) Collect(ch chan<- prometheus.Metric) {
 	var keepalivedStats *KeepalivedStats
 
 	if err := k.collector.Refresh(); err != nil {
-		slog.Error("Failed to send refresh signals to keepalived", "error", err)
+		logx.Error("Failed to send refresh signals to keepalived", "error", err)
 		keepalivedUp = 0
 	}
 
@@ -146,13 +146,13 @@ func (k *KeepalivedCollector) Collect(ch chan<- prometheus.Metric) {
 			var err error
 			keepalivedStats, err = k.getKeepalivedStats()
 			if err != nil {
-				slog.Debug("Failed to get keepalived stats",
+				logx.Debug("Failed to get keepalived stats",
 					"error", err,
 				)
 			}
 			return err
 		}, b); err != nil {
-			slog.Error("No data found to be exported", "error", err)
+			logx.Error("No data found to be exported", "error", err)
 
 			keepalivedUp = 0
 		}
@@ -373,7 +373,7 @@ func (k *KeepalivedCollector) Collect(ch chan<- prometheus.Metric) {
 
 	for _, script := range keepalivedStats.Scripts {
 		if scriptStatus, ok := script.getIntStatus(); !ok {
-			slog.Warn("Unknown script status",
+			logx.Warn("Unknown script status",
 				"status", script.Status,
 				"name", script.Name,
 			)
@@ -383,7 +383,7 @@ func (k *KeepalivedCollector) Collect(ch chan<- prometheus.Metric) {
 
 		if k.collector.HasVRRPScriptStateSupport() {
 			if scriptState, ok := script.getIntState(); !ok {
-				slog.Warn("Unknown script state",
+				logx.Warn("Unknown script state",
 					"state", script.State,
 					"name", script.Name,
 				)
@@ -433,7 +433,7 @@ func (k *KeepalivedCollector) getKeepalivedStats() (*KeepalivedStats, error) {
 	}
 
 	if len(vrrpData) != len(vrrpStats) {
-		slog.Debug("keepalived.data and keepalived.stats datas are not synced",
+		logx.Debug("keepalived.data and keepalived.stats datas are not synced",
 			"dataCount", len(vrrpData),
 			"statsCount", len(vrrpStats),
 		)
@@ -448,7 +448,7 @@ func (k *KeepalivedCollector) getKeepalivedStats() (*KeepalivedStats, error) {
 				Stats: *vStat,
 			})
 		} else {
-			slog.Error("keepalived.stats does not contain stats for instance",
+			logx.Error("keepalived.stats does not contain stats for instance",
 				"instance", instance,
 			)
 
@@ -468,7 +468,7 @@ func (k *KeepalivedCollector) checkScript(vip string) bool {
 	cmd.Stderr = &stderr
 
 	if err := cmd.Run(); err != nil {
-		slog.Error("Check script failed",
+		logx.Error("Check script failed",
 			"VIP", vip,
 			"stdout", stdout.String(),
 			"stderr", stderr.String(),

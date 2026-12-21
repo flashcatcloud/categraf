@@ -2,15 +2,16 @@ package collector
 
 import (
 	"fmt"
-	"log/slog"
 	"strconv"
 	"strings"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 func (v *VRRPData) setState(state string) error {
 	var ok bool
 	if v.State, ok = vrrpDataStringToIntState(state); !ok {
-		slog.Error("Unknown state found",
+		logx.Error("Unknown state found",
 			"state", state,
 			"iname", v.IName,
 		)
@@ -24,7 +25,7 @@ func (v *VRRPData) setState(state string) error {
 func (v *VRRPData) setWantState(wantState string) error {
 	var ok bool
 	if v.WantState, ok = vrrpDataStringToIntState(wantState); !ok {
-		slog.Error("Unknown wantstate found",
+		logx.Error("Unknown wantstate found",
 			"wantstate", wantState,
 			"iname", v.IName,
 		)
@@ -38,7 +39,7 @@ func (v *VRRPData) setWantState(wantState string) error {
 func (v *VRRPData) setGArpDelay(delay string) error {
 	var err error
 	if v.GArpDelay, err = strconv.Atoi(delay); err != nil {
-		slog.Error("Failed to parse GArpDelay to int delay",
+		logx.Error("Failed to parse GArpDelay to int delay",
 			"delay", delay,
 			"iname", v.IName,
 		)
@@ -52,7 +53,7 @@ func (v *VRRPData) setGArpDelay(delay string) error {
 func (v *VRRPData) setVRID(vrid string) error {
 	var err error
 	if v.VRID, err = strconv.Atoi(vrid); err != nil {
-		slog.Error("Failed to parse vrid to int",
+		logx.Error("Failed to parse vrid to int",
 			"vrid", vrid,
 			"iname", v.IName,
 		)

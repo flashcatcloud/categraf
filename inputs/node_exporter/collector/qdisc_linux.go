@@ -19,12 +19,13 @@ package collector
 import (
 	"encoding/json"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 
 	"github.com/ema/qdisc"
 	"github.com/prometheus/client_golang/prometheus"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 type qdiscStatCollector struct {
@@ -54,7 +55,7 @@ func init() {
 func NewQdiscStatCollector() (Collector, error) {
 	if *oldCollectorQdiskDeviceInclude != "" {
 		if *collectorQdiscDeviceInclude == "" {
-			log.Println("W! --collector.qdisk.device-include is DEPRECATED and will be removed in 2.0.0, use --collector.qdisc.device-include")
+			logx.Warn("--collector.qdisk.device-include is DEPRECATED and will be removed in 2.0.0, use --collector.qdisc.device-include")
 			*collectorQdiscDeviceInclude = *oldCollectorQdiskDeviceInclude
 		} else {
 			return nil, fmt.Errorf("--collector.qdisk.device-include and --collector.qdisc.device-include are mutually exclusive")
@@ -63,7 +64,7 @@ func NewQdiscStatCollector() (Collector, error) {
 
 	if *oldCollectorQdiskDeviceExclude != "" {
 		if *collectorQdiscDeviceExclude == "" {
-			log.Println("W! --collector.qdisk.device-exclude is DEPRECATED and will be removed in 2.0.0, use --collector.qdisc.device-exclude")
+			logx.Warn("--collector.qdisk.device-exclude is DEPRECATED and will be removed in 2.0.0, use --collector.qdisc.device-exclude")
 
 			*collectorQdiscDeviceExclude = *oldCollectorQdiskDeviceExclude
 		} else {

@@ -2,16 +2,17 @@ package nats
 
 import (
 	"encoding/json"
-	"flashcat.cloud/categraf/config"
-	"flashcat.cloud/categraf/inputs"
-	"flashcat.cloud/categraf/types"
-	gnatsd "github.com/nats-io/nats-server/v2/server"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"path"
 	"time"
+
+	"flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
+	"flashcat.cloud/categraf/types"
+	gnatsd "github.com/nats-io/nats-server/v2/server"
 )
 
 const inputName = "nats"
@@ -68,33 +69,31 @@ func (ins *Instance) Init() error {
 }
 
 func (ins *Instance) Gather(slist *types.SampleList) {
-	if ins.DebugMod {
-		log.Println("D! nats... server:", ins.Server)
-	}
+	logx.Debugf("nats... server: %v", ins.Server)
 	address, err := url.Parse(ins.Server)
 	if err != nil {
-		log.Println("E! error parseURL", err)
+		logx.Errorf("error parseURL %v", err)
 		return
 	}
 	address.Path = path.Join(address.Path, "varz")
 
 	resp, err := ins.client.Get(address.String())
 	if err != nil {
-		log.Println("E! error while polling", address.String(), err)
+		logx.Errorf("error while polling %v %v", address.String(), err)
 		return
 	}
 	defer resp.Body.Close()
 
 	bytes, err := io.ReadAll(resp.Body)
 	if err != nil {
-		log.Println("E! error reading body", err)
+		logx.Errorf("error reading body %v", err)
 		return
 	}
 
 	stats := new(gnatsd.Varz)
 	err = json.Unmarshal(bytes, &stats)
 	if err != nil {
-		log.Println("E! error parsing response", err)
+		logx.Errorf("error parsing response %v", err)
 		return
 	}
 

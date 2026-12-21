@@ -17,13 +17,13 @@ package collector
 import (
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/netx"
 )
 
@@ -66,8 +66,6 @@ func registerCollector(collector string, isDefaultEnabled bool, factory func() (
 type NodeCollector struct {
 	Collectors map[string]Collector
 	filters    []string
-
-	DebugMode bool
 }
 
 // DisableDefaultCollectors sets the collector state to false for all collectors which
@@ -105,7 +103,7 @@ func (nc *NodeCollector) Init(filters ...string) {
 		} else if len(paras) == 2 {
 			params[paras[0]] = paras[1]
 		} else {
-			log.Println(c, "invalid format")
+			logx.Warnf("%v invalid format", c)
 		}
 		if strings.HasPrefix(c, "collector.") {
 			c = strings.TrimPrefix(c, "collector.")
@@ -123,7 +121,7 @@ func (nc *NodeCollector) Init(filters ...string) {
 
 // NewNodeCollector creates a new NodeCollector. Collectors opening network
 // connections capture policy while they are created.
-func NewNodeCollector(debugMode bool, policy netx.FamilyPolicy, filters ...string) (*NodeCollector, error) {
+func NewNodeCollector(policy netx.FamilyPolicy, filters ...string) (*NodeCollector, error) {
 	familyPolicy.Store(&policy)
 	defer familyPolicy.Store(nil)
 	nc := &NodeCollector{}
@@ -148,7 +146,6 @@ func NewNodeCollector(debugMode bool, policy netx.FamilyPolicy, filters ...strin
 		collectors[key] = collector
 	}
 	nc.Collectors = collectors
-	nc.DebugMode = debugMode
 	return nc, nil
 }
 
@@ -195,15 +192,13 @@ func (n *NodeCollector) execute(name string, c Collector, ch chan<- prometheus.M
 
 	if err != nil {
 		if IsNoDataError(err) {
-			log.Println("E! collector returned no data:", name, "duration_seconds", duration.Seconds(), "err", err)
+			logx.Errorf("collector returned no data: %v duration_seconds %v err %v", name, duration.Seconds(), err)
 		} else {
-			log.Println("E! collector failed", "name", name, "duration_seconds", duration.Seconds(), "err", err)
+			logx.Error("collector failed", "name", name, "duration_seconds", duration.Seconds(), "error", err)
 		}
 		success = 0
 	} else {
-		if n.DebugMode {
-			log.Println("I!", "collector succeeded", "name", name, "duration_seconds", duration.Seconds())
-		}
+		logx.Debug("collector succeeded", "name", name, "duration_seconds", duration.Seconds())
 		success = 1
 	}
 	ch <- prometheus.MustNewConstMetric(scrapeDurationDesc, prometheus.GaugeValue, duration.Seconds(), name)

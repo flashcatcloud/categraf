@@ -2,11 +2,12 @@ package gnmi
 
 import (
 	"context"
-	"flashcat.cloud/categraf/types"
-	"log"
 	"math/rand"
 	"sync"
 	"time"
+
+	"flashcat.cloud/categraf/pkg/logx"
+	"flashcat.cloud/categraf/types"
 )
 
 type icmpSettings struct {
@@ -83,7 +84,7 @@ func (m *icmpMonitor) run(ctx context.Context) {
 					result, err := m.probe.Probe(ctx, target.host, target.settings.options)
 					m.store(key, result, err, m.now())
 					if err != nil && ctx.Err() == nil {
-						log.Printf("W! gNMI ICMP probe could not complete for %s (check DNS, socket permissions and reachability)", target.host)
+						logx.Warnf("gNMI ICMP probe could not complete for %s (check DNS, socket permissions and reachability)", target.host)
 					}
 					select {
 					case done <- key:

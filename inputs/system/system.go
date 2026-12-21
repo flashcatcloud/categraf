@@ -1,12 +1,12 @@
 package system
 
 import (
-	"log"
 	"os"
 	"strings"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/host"
@@ -37,13 +37,13 @@ func (s *SystemStats) Name() string {
 func (s *SystemStats) Gather(slist *types.SampleList) {
 	loadavg, err := load.Avg()
 	if err != nil && !strings.Contains(err.Error(), "not implemented") {
-		log.Println("E! failed to gather system load:", err)
+		logx.Errorf("failed to gather system load: %v", err)
 		return
 	}
 
 	numCPUs, err := cpu.Counts(true)
 	if err != nil {
-		log.Println("E! failed to gather cpu number:", err)
+		logx.Errorf("failed to gather cpu number: %v", err)
 		return
 	}
 
@@ -59,7 +59,7 @@ func (s *SystemStats) Gather(slist *types.SampleList) {
 
 	uptime, err := host.Uptime()
 	if err != nil {
-		log.Println("E! failed to get host uptime:", err)
+		logx.Errorf("failed to get host uptime: %v", err)
 	} else {
 		fields["uptime"] = uptime
 	}
@@ -69,15 +69,15 @@ func (s *SystemStats) Gather(slist *types.SampleList) {
 		if err == nil {
 			fields["n_users"] = len(users)
 		} else if os.IsNotExist(err) {
-			log.Println("W! reading os users:", err)
+			logx.Warnf("reading os users: %v", err)
 		} else if os.IsPermission(err) {
-			log.Println("W! reading os users:", err)
+			logx.Warnf("reading os users: %v", err)
 		}
 	}
 
 	hostInfo, err := host.Info()
 	if err != nil {
-		log.Println("E! failed to gather host info:", err)
+		logx.Errorf("failed to gather host info: %v", err)
 	} else {
 		slist.PushSample(inputName, "info", 1, map[string]string{
 			"kernel_version": hostInfo.KernelVersion,

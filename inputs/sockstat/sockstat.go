@@ -2,7 +2,6 @@ package sockstat
 
 import (
 	"errors"
-	"log"
 	"os"
 	"strings"
 
@@ -10,6 +9,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -59,21 +59,19 @@ type NetSockstatProtocol struct {
 func (ss *SockStat) Gather(slist *types.SampleList) {
 	ns, err := ParseNetSockstat()
 	if err != nil {
-		log.Println("E! failed to get net sockstat: ", err)
+		logx.Errorf("failed to get net sockstat: %v", err)
 		return
 	}
 	ss.parse(ns, slist)
 
 	ns6, err := ParseNetSockstat6()
 	if err != nil {
-		if ss.DebugMod {
-			log.Println("D! failed to get net sockstat6: ", err)
-			return
+		if errors.Is(err, os.ErrNotExist) {
+			logx.Debugf("failed to get net sockstat6: %v", err)
+		} else {
+			logx.Errorf("failed to get net sockstat6: %v", err)
 		}
-		if !errors.Is(err, os.ErrNotExist) {
-			log.Println("E! failed to get net sockstat6: ", err)
-			return
-		}
+		return
 	}
 	ss.parse(ns6, slist)
 }

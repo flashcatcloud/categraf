@@ -2,7 +2,6 @@ package whois
 
 import (
 	"fmt"
-	"log"
 	"net"
 	"sync"
 	"time"
@@ -13,6 +12,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -157,7 +157,7 @@ func (ins *Instance) queryDomain(domain string, slist *types.SampleList) {
 		if retry > 0 {
 			sleepTime := time.Duration(retry) * 3 * time.Second
 			time.Sleep(sleepTime)
-			log.Println("W! Retrying", retry+1, "of", maxRetries, "for domain", domain)
+			logx.Warnf("Retrying %v of %v for domain %v", retry+1, maxRetries, domain)
 		}
 
 		result, err = ins.client.Whois(domain, ins.Server)
@@ -165,18 +165,18 @@ func (ins *Instance) queryDomain(domain string, slist *types.SampleList) {
 			break
 		}
 
-		log.Println("W! query", domain, "attempt", retry+1, "failed:", err)
+		logx.Warnf("query %v attempt %v failed: %v", domain, retry+1, err)
 	}
 
 	if err != nil {
-		log.Println("E! query", ins.Domain, "domain information failed:", err)
+		logx.Errorf("query %v domain information failed: %v", ins.Domain, err)
 		return
 	}
 
 	// 使用 whois-parser 解析结果
 	parsedResult, err := whoisparser.Parse(result)
 	if err != nil {
-		log.Println("E! parse", ins.Domain, "domain whois result failure:", err)
+		logx.Errorf("parse %v domain whois result failure: %v", ins.Domain, err)
 		return
 	}
 
@@ -187,12 +187,12 @@ func (ins *Instance) queryDomain(domain string, slist *types.SampleList) {
 		if parsedResult.Domain.CreatedDate != "" {
 			CreatedDate, err = ParseTimeToUTCTimestamp(parsedResult.Domain.CreatedDate)
 			if err != nil {
-				log.Println("E! parsing creation time:", parsedResult.Domain.CreatedDate, "time string failure:", err)
+				logx.Errorf("parsing creation time: %v time string failure: %v", parsedResult.Domain.CreatedDate, err)
 				return
 			}
 			fields["domain_createddate"] = CreatedDate
 		} else {
-			log.Println("E! creation time is null")
+			logx.Error("creation time is null")
 			return
 		}
 
@@ -200,22 +200,22 @@ func (ins *Instance) queryDomain(domain string, slist *types.SampleList) {
 		if parsedResult.Domain.UpdatedDate != "" {
 			UpdatedDate, err = ParseTimeToUTCTimestamp(parsedResult.Domain.UpdatedDate)
 			if err != nil {
-				log.Println("E! parsing update time:", parsedResult.Domain.UpdatedDate, "time string failure:", err)
+				logx.Errorf("parsing update time: %v time string failure: %v", parsedResult.Domain.UpdatedDate, err)
 			}
 			fields["domain_updateddate"] = UpdatedDate
 		} else {
-			log.Println("W! update time is null")
+			logx.Warn("update time is null")
 		}
 
 		if parsedResult.Domain.ExpirationDate != "" {
 			ExpirationDate, err = ParseTimeToUTCTimestamp(parsedResult.Domain.ExpirationDate)
 			if err != nil {
-				log.Println("E! parsing expiration time:", parsedResult.Domain.ExpirationDate, "time string failure:", err)
+				logx.Errorf("parsing expiration time: %v time string failure: %v", parsedResult.Domain.ExpirationDate, err)
 				return
 			}
 			fields["domain_expirationdate"] = ExpirationDate
 		} else {
-			log.Println("E! expiration time is null")
+			logx.Error("expiration time is null")
 			return
 		}
 
@@ -233,7 +233,7 @@ func (ins *Instance) queryDomain(domain string, slist *types.SampleList) {
 		slist.PushSamples(inputName, fields, tags)
 
 	} else {
-		log.Println("E! creation、update、expiration time is all null")
+		logx.Error("creation、update、expiration time is all null")
 		return
 	}
 

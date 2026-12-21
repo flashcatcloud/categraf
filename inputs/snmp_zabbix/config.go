@@ -30,7 +30,6 @@ type Config struct {
 	EnableDiscovery bool
 
 	UnconnectedUDPSocket bool
-	DebugMode            bool
 
 	config.InternalConfig
 
@@ -73,7 +72,6 @@ func NewConfig(s *Instance) (*Config, error) {
 		EnableDiscovery: s.EnableDiscovery,
 
 		UnconnectedUDPSocket: s.UnconnectedUDPSocket,
-		DebugMode:            s.DebugMod,
 
 		healthCheckInterval: s.HealthcheckInterval,
 		healthCheckTimeout:  s.HealthcheckTimeout,

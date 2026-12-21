@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -18,6 +18,7 @@ import (
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/httpx"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -260,9 +261,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 }
 
 func (ins *Instance) gather(slist *types.SampleList, target string) {
-	if ins.DebugMod {
-		log.Println("D! http_response... target:", target)
-	}
+	logx.Debugf("http_response... target: %v", target)
 
 	labels := map[string]string{"target": target}
 	fields := map[string]interface{}{}
@@ -294,7 +293,7 @@ func (ins *Instance) gather(slist *types.SampleList, target string) {
 
 	returnTags, fields, err = ins.httpGather(target)
 	if err != nil {
-		log.Println("E! failed to gather http target:", target, "error:", err)
+		logx.Errorf("failed to gather http target: %v error: %v", target, err)
 	}
 
 	for k, v := range returnTags {
@@ -331,12 +330,10 @@ func (ins *Instance) httpGather(target string) (map[string]string, map[string]in
 	}
 	ins.SetHeaders(request)
 
-	if ins.DebugMod {
-		log.Printf("D! >>> %s %s", request.Method, target)
-		log.Printf("D! >>> Request Headers: %v", request.Header)
-		if ins.Body != "" {
-			log.Printf("D! >>> Request Body: %s", ins.Body)
-		}
+	logx.Debugf(">>> %s %s", request.Method, target)
+	logx.Debugf(">>> Request Headers: %v", request.Header)
+	if ins.Body != "" {
+		logx.Debugf(">>> Request Body: %s", ins.Body)
 	}
 
 	timing := &requestTiming{}
@@ -345,14 +342,9 @@ func (ins *Instance) httpGather(target string) (map[string]string, map[string]in
 	// Start Timer
 	start := time.Now()
 	timing.reqStart = start
-	if ins.DebugMod {
-		if cli, ok := ins.client.(*http.Client); ok {
-			if transport, ok := cli.Transport.(*http.Transport); ok {
-				if transport.MaxIdleConnsPerHost <= 2 {
-					log.Printf("D! MaxIdleConnsPerHost is only %d for %s",
-						transport.MaxIdleConnsPerHost, target)
-				}
-			}
+	if cli, ok := ins.client.(*http.Client); ok {
+		if transport, ok := cli.Transport.(*http.Transport); ok && transport.MaxIdleConnsPerHost <= 2 {
+			logx.Debugf("MaxIdleConnsPerHost is only %d for %s", transport.MaxIdleConnsPerHost, target)
 		}
 	}
 
@@ -371,7 +363,7 @@ func (ins *Instance) httpGather(target string) (map[string]string, map[string]in
 	// If an error in returned, it means we are dealing with a network error, as
 	// HTTP error codes do not generate errors in the net/http library
 	if err != nil {
-		log.Println("E! network error while polling:", target, "error:", err)
+		logx.Errorf("network error while polling: %v error: %v", target, err)
 
 		// metric: result_code
 		fields["result_code"] = ConnectionFailed
@@ -407,11 +399,8 @@ func (ins *Instance) httpGather(target string) (map[string]string, map[string]in
 		tags["remote_addr"] = timing.remoteAddr
 	}
 
-	if ins.DebugMod {
-		if duration > 200*time.Millisecond {
-			log.Printf("D! SLOW: %s took %v, connection_reused=%v",
-				target, duration, timing.connReused)
-		}
+	if duration > 200*time.Millisecond {
+		logx.Debugf("SLOW: %s took %v, connection_reused=%v", target, duration, timing.connReused)
 	}
 
 	// check tls cert
@@ -426,38 +415,38 @@ func (ins *Instance) httpGather(target string) (map[string]string, map[string]in
 	fields["response_code"] = resp.StatusCode
 
 	var bs []byte
-	if ins.DebugMod || len(ins.ExpectResponseSubstring) > 0 || ins.regularExpression != nil {
+	// The body is read for the debug log only when it is written.
+	debug := logx.Enabled(slog.LevelDebug)
+	if debug || len(ins.ExpectResponseSubstring) > 0 || ins.regularExpression != nil {
 		var err error
 		bs, err = io.ReadAll(resp.Body)
 		if err != nil {
-			log.Println("E! failed to read response body:", err)
+			logx.Errorf("failed to read response body: %v", err)
 			return tags, fields, nil
 		}
 	} else {
 		// drain body to allow connection reuse
 		if _, err := io.Copy(io.Discard, resp.Body); err != nil {
-			log.Println("E! failed to drain response body:", err)
+			logx.Errorf("failed to drain response body: %v", err)
 			return tags, fields, nil
 		}
 	}
 
-	if ins.DebugMod {
-		log.Printf("D! <<< %s", resp.Status)
-		log.Printf("D! <<< Response Headers: %v", resp.Header)
-		if len(bs) > 0 {
-			log.Printf("D! <<< Response Body (%d bytes): %s", len(bs), responseBodySnippet(resp, bs))
-		}
+	logx.Debugf("<<< %s", resp.Status)
+	logx.Debugf("<<< Response Headers: %v", resp.Header)
+	if debug && len(bs) > 0 {
+		logx.Debugf("<<< Response Body (%d bytes): %s", len(bs), responseBodySnippet(resp, bs))
 	}
 
 	if len(ins.ExpectResponseSubstring) > 0 && !strings.Contains(string(bs), ins.ExpectResponseSubstring) ||
 		ins.regularExpression != nil && !ins.regularExpression.Match(bs) {
-		log.Println("E! body mismatch, response body:", responseBodySnippet(resp, bs))
+		logx.Errorf("body mismatch, response body: %v", responseBodySnippet(resp, bs))
 		fields["result_code"] = BodyMismatch
 	}
 
 	if ins.ExpectResponseStatusCode != nil && *ins.ExpectResponseStatusCode != resp.StatusCode ||
 		len(ins.ExpectResponseStatusCodes) > 0 && !strings.Contains(ins.ExpectResponseStatusCodes, fmt.Sprintf("%d", resp.StatusCode)) {
-		log.Println("E! status code mismatch, response stats code:", resp.StatusCode)
+		logx.Errorf("status code mismatch, response stats code: %v", resp.StatusCode)
 		fields["result_code"] = CodeMismatch
 	}
 

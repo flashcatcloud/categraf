@@ -18,7 +18,6 @@ package collector
 
 import (
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -29,6 +28,8 @@ import (
 	dto "github.com/prometheus/client_model/go"
 	"github.com/prometheus/common/expfmt"
 	"github.com/prometheus/common/model"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 var (
@@ -77,7 +78,7 @@ func convertMetricFamily(metricFamily *dto.MetricFamily, ch chan<- prometheus.Me
 
 	for _, metric := range metricFamily.Metric {
 		if metric.TimestampMs != nil {
-			log.Println("W! ignoring unsupported custom timestamp on textfile collector metric", metric)
+			logx.Warnf("ignoring unsupported custom timestamp on textfile collector metric %v", metric)
 		}
 
 		labels := metric.GetLabel()
@@ -208,7 +209,7 @@ func (c *textFileCollector) Update(ch chan<- prometheus.Metric) error {
 		files, err := os.ReadDir(path)
 		if err != nil && path != "" {
 			errored = true
-			log.Println("E! failed to read textfile collector directory", path, err)
+			logx.Errorf("failed to read textfile collector directory %v %v", path, err)
 		}
 
 		for _, f := range files {
@@ -226,7 +227,7 @@ func (c *textFileCollector) Update(ch chan<- prometheus.Metric) error {
 
 			if err != nil {
 				errored = true
-				log.Println("E! failed to collect textfile data", "file", f.Name(), "err", err)
+				logx.Errorf("failed to collect textfile data file %v err %v", f.Name(), err)
 				continue
 			}
 

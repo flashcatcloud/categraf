@@ -2,9 +2,10 @@ package modbus
 
 import (
 	"fmt"
-	"log/slog"
 	"math"
 	"sort"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 type request struct {
@@ -178,7 +179,7 @@ func optimizeGroupWithinLimits(g request, params groupingParams) ([]request, err
 		// Check if we need to interrupt the current chunk and require a new one
 		holeSize := g.fields[i].address - (g.fields[i-1].address + g.fields[i-1].length)
 		if g.fields[i].address < g.fields[i-1].address+g.fields[i-1].length {
-			slog.Warn("Request overlaps with next request",
+			logx.Warn("Request overlaps with next request",
 				"prev_address", g.fields[i-1].address,
 				"prev_length", g.fields[i-1].length,
 				"next_address", g.fields[i].address,
@@ -283,7 +284,7 @@ func groupFieldsToRequests(fields []field, params groupingParams) ([]request, er
 			groups[0].length += groups[0].address
 			groups[0].address = 0
 		} else {
-			slog.Warn("cannot enforce_read_from_zero because it would exceed max batch size", "address", groups[0].address, "length", groups[0].length, "maxBatchSize", params.maxBatchSize)
+			logx.Warn("cannot enforce_read_from_zero because it would exceed max batch size", "address", groups[0].address, "length", groups[0].length, "maxBatchSize", params.maxBatchSize)
 		}
 	}
 

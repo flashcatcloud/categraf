@@ -20,14 +20,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/coreos/go-systemd/v22/dbus"
-	"github.com/prometheus/client_golang/prometheus"
-	"log"
 	"math"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/coreos/go-systemd/v22/dbus"
+	"github.com/prometheus/client_golang/prometheus"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 const (
@@ -138,7 +140,7 @@ func NewSystemdCollector() (Collector, error) {
 
 	if *oldSystemdUnitExclude != "" {
 		if !systemdUnitExcludeSet {
-			log.Println("W! --collector.systemd.unit-blacklist is DEPRECATED and will be removed in 2.0.0, use --collector.systemd.unit-exclude")
+			logx.Warn("--collector.systemd.unit-blacklist is DEPRECATED and will be removed in 2.0.0, use --collector.systemd.unit-exclude")
 			*systemdUnitExclude = *oldSystemdUnitExclude
 		} else {
 			return nil, errors.New("--collector.systemd.unit-blacklist and --collector.systemd.unit-exclude are mutually exclusive")
@@ -146,7 +148,7 @@ func NewSystemdCollector() (Collector, error) {
 	}
 	if *oldSystemdUnitInclude != "" {
 		if !systemdUnitIncludeSet {
-			log.Println("W! --collector.systemd.unit-whitelist is DEPRECATED and will be removed in 2.0.0, use --collector.systemd.unit-include")
+			logx.Warn("--collector.systemd.unit-whitelist is DEPRECATED and will be removed in 2.0.0, use --collector.systemd.unit-include")
 			*systemdUnitInclude = *oldSystemdUnitInclude
 		} else {
 			return nil, errors.New("--collector.systemd.unit-whitelist and --collector.systemd.unit-include are mutually exclusive")

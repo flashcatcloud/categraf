@@ -19,7 +19,6 @@ package systemd
 import (
 	"context"
 	"fmt"
-	"log"
 	"math"
 	"regexp"
 	"strconv"
@@ -29,6 +28,7 @@ import (
 
 	"github.com/coreos/go-systemd/v22/dbus"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -68,28 +68,24 @@ func (s *Systemd) Gather(slist *types.SampleList) {
 
 	systemdVersion, systemdVersionFull := s.getSystemdVersion()
 	if systemdVersion < minSystemdVersionSystemState {
-		log.Println("msg", "Detected systemd version is lower than minimum, some systemd state and timer metrics will not be available", "current", systemdVersion, "minimum", minSystemdVersionSystemState)
+		logx.Debug("Detected systemd version is lower than minimum, some systemd state and timer metrics will not be available", "current", systemdVersion, "minimum", minSystemdVersionSystemState)
 	}
 	slist.PushSample(inputName, "version", systemdVersion, map[string]string{"version": systemdVersionFull})
 
 	allUnits, err := s.getAllUnits()
 	if err != nil {
-		log.Println("E! couldn't get units: %w", err)
+		logx.Errorf("couldn't get units: %v", err)
 		return
 	}
 
 	begin = time.Now()
 	summary := summarizeUnits(allUnits)
 	s.collectSummaryMetrics(slist, summary)
-	if s.DebugMod {
-		log.Println("D!", "collectSummaryMetrics took", "duration_seconds", time.Since(begin).Seconds())
-	}
+	logx.Debugf("collectSummaryMetrics took duration_seconds %v", time.Since(begin).Seconds())
 
 	begin = time.Now()
 	units := filterUnits(allUnits, s.unitIncludePattern, s.unitExcludePattern)
-	if s.DebugMod {
-		log.Println("D!", "filterUnits took", "duration_seconds", time.Since(begin).Seconds())
-	}
+	logx.Debugf("filterUnits took duration_seconds %v", time.Since(begin).Seconds())
 
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -140,7 +136,7 @@ func (s *Systemd) Gather(slist *types.SampleList) {
 		err = s.collectSystemState(slist)
 	}
 	if err != nil {
-		log.Println("E! collect systemd state:", err)
+		logx.Errorf("collect systemd state: %v", err)
 	}
 }
 
@@ -150,14 +146,14 @@ func (s *Systemd) collectUnitStatusMetrics(slist *types.SampleList, units []unit
 		if strings.HasSuffix(unit.Name, ".service") {
 			serviceTypeProperty, err := s.conn.GetUnitTypePropertyContext(context.TODO(), unit.Name, "Service", "Type")
 			if err != nil {
-				log.Println("E!", "couldn't get unit type", "unit", unit.Name, "err", err)
+				logx.Errorf("couldn't get unit type unit %v err %v", unit.Name, err)
 			} else {
 				serviceType = serviceTypeProperty.Value.Value().(string)
 			}
 		} else if strings.HasSuffix(unit.Name, ".mount") {
 			serviceTypeProperty, err := s.conn.GetUnitTypePropertyContext(context.TODO(), unit.Name, "Mount", "Type")
 			if err != nil {
-				log.Println("E!", "couldn't get unit type", "unit", unit.Name, "err", err)
+				logx.Errorf("couldn't get unit type unit %v err %v", unit.Name, err)
 			} else {
 				serviceType = serviceTypeProperty.Value.Value().(string)
 			}
@@ -174,7 +170,7 @@ func (s *Systemd) collectUnitStatusMetrics(slist *types.SampleList, units []unit
 			// NRestarts wasn't added until systemd 235.
 			restartsCount, err := s.conn.GetUnitTypePropertyContext(context.TODO(), unit.Name, "Service", "NRestarts")
 			if err != nil {
-				log.Println("E!", "couldn't get unit NRestarts", "unit", unit.Name, "err", err)
+				logx.Errorf("couldn't get unit NRestarts unit %v err %v", unit.Name, err)
 			} else {
 				slist.PushSample(inputName, "service_restart_total", restartsCount.Value.Value().(uint32),
 					map[string]string{"name": unit.Name})
@@ -192,7 +188,7 @@ func (s *Systemd) collectSockets(slist *types.SampleList, units []unit) {
 
 		acceptedConnectionCount, err := s.conn.GetUnitTypePropertyContext(context.TODO(), unit.Name, "Socket", "NAccepted")
 		if err != nil {
-			log.Println("W!", "couldn't get unit NAccepted", "unit", unit.Name, "err", err)
+			logx.Warnf("couldn't get unit NAccepted unit %v err %v", unit.Name, err)
 			continue
 		}
 		tag["name"] = unit.Name
@@ -201,7 +197,7 @@ func (s *Systemd) collectSockets(slist *types.SampleList, units []unit) {
 
 		currentConnectionCount, err := s.conn.GetUnitTypePropertyContext(context.TODO(), unit.Name, "Socket", "NConnections")
 		if err != nil {
-			log.Println("W!", "couldn't get unit NConnections", "unit", unit.Name, "err", err)
+			logx.Warnf("couldn't get unit NConnections unit %v err %v", unit.Name, err)
 			continue
 		}
 		slist.PushSample(inputName, "socket_current_connections",
@@ -210,7 +206,7 @@ func (s *Systemd) collectSockets(slist *types.SampleList, units []unit) {
 		// NRefused wasn't added until systemd 239.
 		refusedConnectionCount, err := s.conn.GetUnitTypePropertyContext(context.TODO(), unit.Name, "Socket", "NRefused")
 		if err != nil {
-			log.Printf("couldn't get unit '%s' NRefused: %s", unit.Name, err)
+			logx.Debugf("couldn't get unit '%s' NRefused: %s", unit.Name, err)
 		} else {
 			slist.PushSample(inputName, "socket_refused_connections_total",
 				refusedConnectionCount.Value.Value().(uint32), tag)
@@ -228,7 +224,7 @@ func (s *Systemd) collectUnitStartTimeMetrics(slist *types.SampleList, units []u
 		} else {
 			timestampValue, err := s.conn.GetUnitPropertyContext(context.TODO(), unit.Name, "ActiveEnterTimestamp")
 			if err != nil {
-				log.Println("W!", "couldn't get unit StartTimeUsec", "unit", unit.Name, "err", err)
+				logx.Warnf("couldn't get unit StartTimeUsec unit %v err %v", unit.Name, err)
 				continue
 			}
 			startTimeUsec = timestampValue.Value.Value().(uint64)
@@ -249,7 +245,7 @@ func (s *Systemd) collectUnitTasksMetrics(slist *types.SampleList, units []unit)
 		if strings.HasSuffix(unit.Name, ".service") {
 			tasksCurrentCount, err := s.conn.GetUnitTypePropertyContext(context.TODO(), unit.Name, "Service", "TasksCurrent")
 			if err != nil {
-				log.Println("E!", "couldn't get unit TasksCurrent", "unit", unit.Name, "err", err)
+				logx.Errorf("couldn't get unit TasksCurrent unit %v err %v", unit.Name, err)
 			} else {
 				val = tasksCurrentCount.Value.Value().(uint64)
 				// Don't set if tasksCurrent if dbus reports MaxUint64.
@@ -259,7 +255,7 @@ func (s *Systemd) collectUnitTasksMetrics(slist *types.SampleList, units []unit)
 			}
 			tasksMaxCount, err := s.conn.GetUnitTypePropertyContext(context.TODO(), unit.Name, "Service", "TasksMax")
 			if err != nil {
-				log.Println("E!", "couldn't get unit TasksMax", "unit", unit.Name, "err", err)
+				logx.Errorf("couldn't get unit TasksMax unit %v err %v", unit.Name, err)
 			} else {
 				val = tasksMaxCount.Value.Value().(uint64)
 				// Don't set if tasksMax if dbus reports MaxUint64.
@@ -281,7 +277,7 @@ func (s *Systemd) collectTimers(slist *types.SampleList, units []unit) {
 
 		lastTriggerValue, err := s.conn.GetUnitTypePropertyContext(context.TODO(), unit.Name, "Timer", "LastTriggerUSec")
 		if err != nil {
-			log.Println("W!", "couldn't get unit LastTriggerUSec", "unit", unit.Name, "err", err)
+			logx.Warnf("couldn't get unit LastTriggerUSec unit %v err %v", unit.Name, err)
 			continue
 		}
 

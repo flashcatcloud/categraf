@@ -2,7 +2,6 @@ package supervisor
 
 import (
 	"fmt"
-	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -12,6 +11,7 @@ import (
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/filter"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -107,7 +107,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	var rawProcessData []processInfo
 	err := ins.rpcClient.Call("supervisor.getAllProcessInfo", nil, &rawProcessData)
 	if err != nil {
-		log.Println("failed to get processes info: %w", err)
+		logx.Errorf("failed to get processes info: %v", err)
 		return
 	}
 
@@ -115,14 +115,14 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	var status supervisorInfo
 	err = ins.rpcClient.Call("supervisor.getState", nil, &status)
 	if err != nil {
-		log.Println("failed to get processes info: %w", err)
+		logx.Errorf("failed to get processes info: %v", err)
 		return
 	}
 
 	// API call to get identification string
 	err = ins.rpcClient.Call("supervisor.getIdentification", nil, &status.Ident)
 	if err != nil {
-		log.Println("failed to get instance identification: %w", err)
+		logx.Errorf("failed to get instance identification: %v", err)
 		return
 	}
 
@@ -130,7 +130,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	for _, process := range rawProcessData {
 		processTags, processFields, err := ins.parseProcessData(process, status)
 		if err != nil {
-			log.Println("E! failed to parse process data: ", err)
+			logx.Errorf("failed to parse process data: %v", err)
 			continue
 		}
 		slist.PushSamples("supervisor_processes", processFields, processTags)
@@ -139,7 +139,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	// Adding instance info fields to accumulator
 	instanceTags, instanceFields, err := ins.parseInstanceData(status)
 	if err != nil {
-		log.Println("failed to parse instance data: %w", err)
+		logx.Errorf("failed to parse instance data: %v", err)
 		return
 	}
 	slist.PushSamples("supervisor_instance", instanceFields, instanceTags)

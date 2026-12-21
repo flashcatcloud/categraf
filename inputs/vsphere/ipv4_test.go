@@ -2,12 +2,6 @@ package vsphere
 
 import (
 	"context"
-	"flashcat.cloud/categraf/pkg/netx"
-	"github.com/vmware/govmomi"
-	"github.com/vmware/govmomi/session"
-	"github.com/vmware/govmomi/vim25"
-	"github.com/vmware/govmomi/vim25/soap"
-	vimtypes "github.com/vmware/govmomi/vim25/types"
 	"io"
 	"net"
 	"net/http"
@@ -17,6 +11,13 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"flashcat.cloud/categraf/pkg/netx"
+	"github.com/vmware/govmomi"
+	"github.com/vmware/govmomi/session"
+	"github.com/vmware/govmomi/vim25"
+	"github.com/vmware/govmomi/vim25/soap"
+	vimtypes "github.com/vmware/govmomi/vim25/types"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"

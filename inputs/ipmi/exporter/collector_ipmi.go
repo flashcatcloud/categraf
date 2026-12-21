@@ -17,14 +17,13 @@
 package exporter
 
 import (
-	"fmt"
-	"log"
 	"math"
 	"strconv"
 
 	"github.com/prometheus/client_golang/prometheus"
 
 	"flashcat.cloud/categraf/inputs/ipmi/exporter/freeipmi"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 const (
@@ -125,7 +124,6 @@ var (
 )
 
 type IPMICollector struct {
-	debugMod bool
 }
 
 func (c IPMICollector) Name() CollectorName {
@@ -153,7 +151,7 @@ func (c IPMICollector) Collect(result freeipmi.Result, ch chan<- prometheus.Metr
 	targetHost := targetName(target.host)
 	results, err := freeipmi.GetSensorData(result, excludeIds)
 	if err != nil {
-		log.Println("E!", "Failed to collect sensor data", "target", targetHost, "error", err)
+		logx.Errorf("Failed to collect sensor data target %v error %v", targetHost, err)
 		return 0, err
 	}
 	for _, data := range results {
@@ -169,13 +167,11 @@ func (c IPMICollector) Collect(result freeipmi.Result, ch chan<- prometheus.Metr
 		case "N/A":
 			state = math.NaN()
 		default:
-			log.Println("W!", "Unknown sensor state", "target", targetHost, "state", data.State)
+			logx.Warnf("Unknown sensor state target %v state %v", targetHost, data.State)
 			state = math.NaN()
 		}
 
-		if c.debugMod {
-			log.Println("D!", "Got values", "target", targetHost, "data", fmt.Sprintf("%+v", data))
-		}
+		logx.Debugf("Got values target %v data %+v", targetHost, data)
 
 		switch data.Unit {
 		case "RPM":

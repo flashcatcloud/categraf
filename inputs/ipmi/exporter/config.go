@@ -67,29 +67,29 @@ func (c ConfiguredCollector) Collect(output freeipmi.Result, ch chan<- prometheu
 	return c.collector.Collect(output, ch, target)
 }
 
-func (c CollectorName) GetInstance(debugMod bool) (Collector, error) {
+func (c CollectorName) GetInstance() (Collector, error) {
 	// This is where a new Collector would have to be "registered"
 	switch c {
 	case IPMICollectorName:
-		return IPMICollector{debugMod: debugMod}, nil
+		return IPMICollector{}, nil
 	case BMCCollectorName:
-		return BMCCollector{debugMod: debugMod}, nil
+		return BMCCollector{}, nil
 	case BMCWatchdogCollectorName:
-		return BMCWatchdogCollector{debugMod: debugMod}, nil
+		return BMCWatchdogCollector{}, nil
 	case SELCollectorName:
-		return SELCollector{debugMod: debugMod}, nil
+		return SELCollector{}, nil
 	case DCMICollectorName:
-		return DCMICollector{debugMod: debugMod}, nil
+		return DCMICollector{}, nil
 	case ChassisCollectorName:
-		return ChassisCollector{debugMod: debugMod}, nil
+		return ChassisCollector{}, nil
 	case SMLANModeCollectorName:
-		return SMLANModeCollector{debugMod: debugMod}, nil
+		return SMLANModeCollector{}, nil
 	}
 	return nil, fmt.Errorf("invalid Collector: %s", string(c))
 }
 
-func (c CollectorName) IsValid(debugMod bool) error {
-	_, err := c.GetInstance(debugMod)
+func (c CollectorName) IsValid() error {
+	_, err := c.GetInstance()
 	return err
 }
 
@@ -141,11 +141,11 @@ func checkOverflow(m map[string]interface{}, ctx string) error {
 	return nil
 }
 
-func (c IPMIConfig) GetCollectors(debugMod bool) []Collector {
+func (c IPMIConfig) GetCollectors() []Collector {
 	result := []Collector{}
 	for _, co := range c.Collectors {
 		// At this point validity has already been checked
-		i, _ := co.GetInstance(debugMod)
+		i, _ := co.GetInstance()
 		cc := ConfiguredCollector{
 			collector:    i,
 			command:      c.CollectorCmd[i.Name()],

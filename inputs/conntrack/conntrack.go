@@ -4,7 +4,6 @@
 package conntrack
 
 import (
-	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -12,6 +11,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -86,20 +86,20 @@ func (c *Conntrack) Gather(slist *types.SampleList) {
 
 			contents, err := os.ReadFile(fName)
 			if err != nil {
-				log.Println("E! failed to read file:", fName, "error:", err)
+				logx.Errorf("failed to read file: %v error: %v", fName, err)
 				continue
 			}
 
 			v := strings.TrimSpace(string(contents))
 			fields[metricKey], err = strconv.ParseFloat(v, 64)
 			if err != nil {
-				log.Println("E! failed to parse metric, expected number but found:", v, "error:", err)
+				logx.Errorf("failed to parse metric, expected number but found: %v error: %v", v, err)
 			}
 		}
 	}
 
 	if len(fields) == 0 && !c.Quiet {
-		log.Println("E! Conntrack input failed to collect metrics. Is the conntrack kernel module loaded?")
+		logx.Error("Conntrack input failed to collect metrics. Is the conntrack kernel module loaded?")
 	}
 
 	slist.PushSamples("conntrack", fields)

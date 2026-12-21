@@ -4,18 +4,19 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"flashcat.cloud/categraf/pkg/netx"
 	"net"
 	"time"
 
+	"flashcat.cloud/categraf/pkg/netx"
+
 	"fmt"
-	"log"
 	"strings"
 	"sync"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/filter"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 
 	mssql "github.com/denisenkom/go-mssqldb"
@@ -115,7 +116,7 @@ func (s *Instance) Init() error {
 	}
 
 	if err := s.initQueries(); err != nil {
-		log.Println("E! initQueries err:", err)
+		logx.Errorf("initQueries err: %v", err)
 		return err
 	}
 
@@ -130,7 +131,7 @@ func (s *Instance) Init() error {
 			var err error
 			pool, err = openPool(serv, s.FamilyPolicy())
 			if err != nil {
-				log.Println("E! open mssql error:", err)
+				logx.Errorf("open mssql error: %v", err)
 				continue
 			}
 		default:
@@ -145,7 +146,7 @@ func (s *Instance) Init() error {
 func (s *Instance) initQueries() error {
 	s.queries = make(MapQuery)
 	queries := s.queries
-	log.Println("Config: database_type: ", s.DatabaseType, " query_version: ", s.QueryVersion)
+	logx.Infof("Config: database_type: %v  query_version: %v", s.DatabaseType, s.QueryVersion)
 
 	// To prevent query definition conflicts
 	// Constant definitions for type "SQLServer" start with sqlServer
@@ -203,7 +204,7 @@ func (s *Instance) initQueries() error {
 	for query := range queries {
 		querylist = append(querylist, query)
 	}
-	log.Println("Config: Effective Queries: ", querylist)
+	logx.Infof("Config: Effective Queries: %v", querylist)
 
 	return nil
 }
@@ -256,7 +257,7 @@ func (s *Instance) Gather(slist *types.SampleList) {
 				queryError := s.gatherServer(pool, query, slist, connectionString)
 
 				if queryError != nil {
-					log.Println("E! queryError is ", queryError)
+					logx.Errorf("queryError is %v", queryError)
 				}
 				if s.HealthMetric {
 					mutex.Lock()

@@ -10,7 +10,6 @@ import (
 	"expvar"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"os"
 	"sort"
@@ -21,6 +20,7 @@ import (
 	"github.com/pkg/errors"
 
 	"flashcat.cloud/categraf/inputs/mtail/internal/metrics"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // Commandline Flags.
@@ -213,20 +213,20 @@ func (e *Exporter) PushMetrics() {
 		// glog.V(2).Infof("pushing to %s", target.addr)
 		conn, err := net.DialTimeout(target.net, target.addr, writeDeadline)
 		if err != nil {
-			log.Printf("pusher dial error: %s", err)
+			logx.Errorf("pusher dial error: %s", err)
 			continue
 		}
 		err = conn.SetDeadline(time.Now().Add(writeDeadline))
 		if err != nil {
-			log.Printf("Couldn't set deadline on connection: %s", err)
+			logx.Warnf("Couldn't set deadline on connection: %s", err)
 		}
 		err = e.writeSocketMetrics(conn, target.f, target.total, target.success)
 		if err != nil {
-			log.Printf("pusher write error: %s", err)
+			logx.Errorf("pusher write error: %s", err)
 		}
 		err = conn.Close()
 		if err != nil {
-			log.Printf("connection close failed: %s", err)
+			logx.Warnf("connection close failed: %s", err)
 		}
 	}
 }
@@ -234,7 +234,7 @@ func (e *Exporter) PushMetrics() {
 // StartMetricPush pushes metrics to the configured services each interval.
 func (e *Exporter) StartMetricPush() {
 	if e.exportDisabled {
-		log.Printf("Export loop disabled.")
+		logx.Info("Export loop disabled.")
 		return
 	}
 	if len(e.pushTargets) == 0 {
@@ -247,7 +247,7 @@ func (e *Exporter) StartMetricPush() {
 	go func() {
 		defer e.wg.Done()
 		<-e.initDone
-		log.Printf("Started metric push.")
+		logx.Info("Started metric push.")
 		ticker := time.NewTicker(e.pushInterval)
 		defer ticker.Stop()
 		for {
