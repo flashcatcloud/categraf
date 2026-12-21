@@ -8,12 +8,11 @@
 package journald
 
 import (
-	"log"
-
 	config "flashcat.cloud/categraf/config/logs"
 	"flashcat.cloud/categraf/logs/auditor"
 	"flashcat.cloud/categraf/logs/pipeline"
 	"flashcat.cloud/categraf/logs/restart"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // Launcher is in charge of starting and stopping new journald tailers
@@ -53,7 +52,7 @@ func (l *Launcher) run() {
 			}
 			tailer, err := l.setupTailer(source)
 			if err != nil {
-				log.Println("Could not set up journald tailer: ", err)
+				logx.Errorf("Could not set up journald tailer: %v", err)
 			} else {
 				l.tailers[identifier] = tailer
 			}

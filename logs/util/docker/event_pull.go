@@ -12,12 +12,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"strings"
 	"time"
 
 	"github.com/moby/moby/api/types/events"
 	"github.com/moby/moby/client"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // openEventChannel just wraps the client.Event call with saner argument types.
@@ -63,11 +64,11 @@ func (d *DockerUtil) processContainerEvent(ctx context.Context, msg events.Messa
 		var err error
 		imageName, err = d.ResolveImageName(ctx, imageName)
 		if err != nil {
-			log.Printf("I! can't resolve image name %s: %s", imageName, err)
+			logx.Infof("can't resolve image name %s: %s", imageName, err)
 		}
 	}
 	if d.cfg.filter.IsExcluded(containerName, imageName, "") {
-		log.Printf("I! events from %s are skipped as the image is excluded for the event collection", containerName)
+		logx.Infof("events from %s are skipped as the image is excluded for the event collection", containerName)
 		return nil, nil
 	}
 
@@ -119,7 +120,7 @@ func (d *DockerUtil) LatestContainerEvents(ctx context.Context, since time.Time)
 		case msg := <-msgChan:
 			event, err := d.processContainerEvent(ctx, msg)
 			if err != nil {
-				log.Println("W! error parsing docker message: ", err)
+				logx.Warnf("error parsing docker message: %v", err)
 				continue
 			} else if event == nil {
 				continue

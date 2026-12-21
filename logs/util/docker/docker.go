@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"sort"
 	"strings"
 	"sync"
@@ -25,6 +24,7 @@ import (
 
 	"flashcat.cloud/categraf/logs/util/containers/providers"
 	"flashcat.cloud/categraf/pkg/cache"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/retry"
 )
 
@@ -92,7 +92,7 @@ func ConnectToDocker(ctx context.Context) (*client.Client, error) {
 		return nil, err
 	}
 
-	log.Println("Successfully connected to Docker server")
+	logx.Info("Successfully connected to Docker server")
 
 	return cli, nil
 }
@@ -197,7 +197,7 @@ func (d *DockerUtil) ResolveImageName(ctx context.Context, image string) (string
 			sp := strings.SplitN(r.RepoDigests[0], "@", 2)
 			d.imageNameBySha[image] = sp[0]
 		} else {
-			log.Printf("No information in image/inspect to resolve: %s", image)
+			logx.Debugf("No information in image/inspect to resolve: %s", image)
 			d.imageNameBySha[image] = image
 		}
 	}
@@ -230,7 +230,7 @@ func (d *DockerUtil) Inspect(ctx context.Context, id string, withSize bool) (con
 	if hit {
 		container, ok := cached.(container.InspectResponse)
 		if !ok {
-			log.Println("Invalid inspect cache format, forcing a cache miss")
+			logx.Warn("Invalid inspect cache format, forcing a cache miss")
 		} else {
 			return container, nil
 		}

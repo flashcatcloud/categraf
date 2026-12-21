@@ -9,7 +9,6 @@ package file
 
 import (
 	"io"
-	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,6 +22,7 @@ import (
 	"flashcat.cloud/categraf/logs/pipeline"
 	"flashcat.cloud/categraf/logs/restart"
 	"flashcat.cloud/categraf/logs/util"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // rxContainerID is used in the shouldIgnore func to do a best-effort validation
@@ -348,7 +348,7 @@ func (s *Scanner) launchTailers(source *logsconfig.LogSource) {
 	files, err := s.fileProvider.CollectFiles(source)
 	if err != nil {
 		source.Status.Error(err)
-		log.Println("W! Could not collect files: ", err)
+		logx.Warnf("Could not collect files: %v", err)
 		return
 	}
 	for _, file := range files {
@@ -431,7 +431,7 @@ func (s *Scanner) startNewOrRetryTailer(file *File, m logsconfig.TailingMode) bo
 			}
 			newTailer := s.createRotatedTailer(file, s.pipelineProvider.NextPipelineChan(), retry.detectedPattern)
 			if err := newTailer.StartFromBeginning(); err != nil {
-				log.Println(err)
+				logx.Warnf("%v", err)
 				return false
 			}
 			delete(s.rotationRetries, tailerKey)
@@ -478,7 +478,7 @@ func (s *Scanner) startNewTailer(file *File, m logsconfig.TailingMode) bool {
 
 	offset, whence, err := Position(entry.Offset, mode)
 	if err != nil {
-		log.Println("W! Could not recover offset for file with path", file.Path, err)
+		logx.Warnf("Could not recover offset for file with path %v %v", file.Path, err)
 	}
 	// The tailer checks the identity against the file it actually opens.
 	tailer.resumeFileID = entry.FileID
@@ -493,12 +493,10 @@ func (s *Scanner) startNewTailer(file *File, m logsconfig.TailingMode) bool {
 			offset = 0
 		}
 	}
-	if util.Debug() {
-		log.Printf("Starting a new tailer for: %s (offset: %d, whence: %d) for tailer key %s\n", file.Path, offset, whence, file.GetScanKey())
-	}
+	logx.Debugf("Starting a new tailer for: %s (offset: %d, whence: %d) for tailer key %s", file.Path, offset, whence, file.GetScanKey())
 	err = tailer.Start(offset, whence)
 	if err != nil {
-		log.Println(err)
+		logx.Warnf("%v", err)
 		return false
 	}
 
@@ -577,7 +575,7 @@ func (s *Scanner) handleTailingModeChange(tailerID string, previous string, curr
 	}
 	previousMode, _ := logsconfig.TailingModeFromString(previous)
 	if previousMode != currentTailingMode {
-		log.Printf("Tailing mode changed for %v. Was: %v: Now: %v\n", tailerID, previousMode, currentTailingMode)
+		logx.Infof("Tailing mode changed for %v. Was: %v: Now: %v", tailerID, previousMode, currentTailingMode)
 		if currentTailingMode == logsconfig.Beginning {
 			// end -> beginning, the offset will be honored if it exists
 			return logsconfig.Beginning
@@ -651,7 +649,7 @@ func (s *Scanner) restartTailerAfterFileRotation(tailer *Tailer, file *File) (su
 	if !tailer.TryBeginRotation() {
 		return false, false
 	}
-	log.Println("Log rotation happened to ", file.Path)
+	logx.Infof("Log rotation happened to %v", file.Path)
 	tailerKey := file.GetScanKey()
 	delete(s.tailers, tailerKey)
 	s.trackStoppingTailer(tailer)
@@ -661,7 +659,7 @@ func (s *Scanner) restartTailerAfterFileRotation(tailer *Tailer, file *File) (su
 	// force reading file from beginning since it has been log-rotated
 	err := newTailer.StartFromBeginning()
 	if err != nil {
-		log.Println(err)
+		logx.Warnf("%v", err)
 		s.rotationRetries[tailerKey] = rotationRetry{
 			source:          file.Source,
 			detectedPattern: detectedPattern,

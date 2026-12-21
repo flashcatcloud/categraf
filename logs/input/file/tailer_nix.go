@@ -10,11 +10,10 @@ package file
 import (
 	"fmt"
 	"io"
-	"log"
 	"path/filepath"
 
 	"flashcat.cloud/categraf/logs/decoder"
-	"flashcat.cloud/categraf/logs/util"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // setup sets up the file tailer
@@ -28,9 +27,7 @@ func (t *Tailer) setup(offset int64, whence int) error {
 	// adds metadata to enable users to filter logs by filename
 	t.tags = t.buildTailerTags()
 
-	if util.Debug() {
-		log.Println("I! Opening", t.file.Path, "for tailer key", t.file.GetScanKey())
-	}
+	logx.Debugf("Opening %v for tailer key %v", t.file.Path, t.file.GetScanKey())
 	f, err := openFile(fullpath)
 	if err != nil {
 		return err

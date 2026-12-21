@@ -9,12 +9,12 @@ package listener
 
 import (
 	"fmt"
-	"log"
 	"net"
 	"sync"
 
 	logsconfig "flashcat.cloud/categraf/config/logs"
 	"flashcat.cloud/categraf/logs/pipeline"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // The UDP listener is limited by the size of its read buffer,
@@ -103,7 +103,7 @@ func (l *UDPListener) resetTailer(failed *Tailer) {
 	l.tailer = nil
 	conn, err := l.newUDPConnection()
 	if err != nil {
-		log.Printf("Could not reset the UDP connection on port %d: %v", l.source.Config.Port, err)
+		logx.Errorf("Could not reset the UDP connection on port %d: %v", l.source.Config.Port, err)
 		l.source.Status.Error(err)
 		return
 	}

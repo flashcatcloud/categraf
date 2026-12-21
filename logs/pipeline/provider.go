@@ -9,7 +9,6 @@ package pipeline
 
 import (
 	"context"
-	"log"
 	"sync/atomic"
 
 	"flashcat.cloud/categraf/logs/diagnostic"
@@ -20,6 +19,7 @@ import (
 	"flashcat.cloud/categraf/logs/message"
 	"flashcat.cloud/categraf/logs/restart"
 	"flashcat.cloud/categraf/logs/util"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // Provider provides message channels
@@ -80,14 +80,14 @@ func (p *provider) Start() {
 	for i := 0; i < p.numberOfPipelines; i++ {
 		pipeline, err := NewPipeline(p.outputChan, p.processingRules, p.endpoints, p.destinationsContext, p.diagnosticMessageReceiver, p.serverless)
 		if err != nil {
-			log.Printf("E! failed to create pipeline %d: %v", i, err)
+			logx.Errorf("failed to create pipeline %d: %v", i, err)
 			continue
 		}
 		pipeline.Start()
 		p.pipelines = append(p.pipelines, pipeline)
 	}
 	if len(p.pipelines) == 0 {
-		log.Printf("E! all %d pipelines failed to initialize, log collection is disabled", p.numberOfPipelines)
+		logx.Errorf("all %d pipelines failed to initialize, log collection is disabled", p.numberOfPipelines)
 		p.dropChan = make(chan *message.Message, 1000)
 		drop := p.dropChan
 		util.SafeGo("logs/provider/drop", func() {

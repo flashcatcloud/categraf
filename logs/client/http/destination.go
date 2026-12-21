@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"sync"
@@ -19,6 +18,7 @@ import (
 	"flashcat.cloud/categraf/logs/client"
 	"flashcat.cloud/categraf/pkg/backoff"
 	httputils "flashcat.cloud/categraf/pkg/httpx"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // ContentType options,
@@ -171,7 +171,7 @@ func (d *Destination) unconditionalSend(payload []byte) (err error) {
 		return err
 	}
 	if resp.StatusCode >= 400 {
-		log.Printf("W! failed to post http payload. code=%d host=%s\n", resp.StatusCode, d.host)
+		logx.Warnf("failed to post http payload. code=%d host=%s", resp.StatusCode, d.host)
 	}
 	if resp.StatusCode == 429 || resp.StatusCode >= 500 {
 		// the server could not serve the request, most likely because of an
@@ -265,18 +265,18 @@ func buildContentEncoding(endpoint logsconfig.Endpoint) ContentEncoding {
 
 // CheckConnectivity check if sending logs through HTTP works
 func CheckConnectivity(endpoint logsconfig.Endpoint) logsconfig.HTTPConnectivity {
-	log.Println("I! Checking HTTP connectivity...")
+	logx.Info("Checking HTTP connectivity...")
 	ctx := client.NewDestinationsContext()
 	ctx.Start()
 	defer ctx.Stop()
 	// Lower the timeout to 5s because HTTP connectivity test is done synchronously during the agent bootstrap sequence
 	destination := newDestination(endpoint, JSONContentType, ctx, time.Second*5, 0)
-	log.Println("I! Sending HTTP connectivity request to", destination.url)
+	logx.Infof("Sending HTTP connectivity request to %v", destination.url)
 	err := destination.unconditionalSend(emptyPayload)
 	if err != nil {
-		log.Println("E! HTTP connectivity failure:", err)
+		logx.Errorf("HTTP connectivity failure: %v", err)
 	} else {
-		log.Println("HTTP connectivity successful")
+		logx.Info("HTTP connectivity successful")
 	}
 	return err == nil
 }

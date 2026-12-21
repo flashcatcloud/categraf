@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -29,6 +28,7 @@ import (
 	"flashcat.cloud/categraf/logs/parser"
 	"flashcat.cloud/categraf/logs/tag"
 	"flashcat.cloud/categraf/logs/util"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // DefaultSleepDuration represents the amount of time the tailer waits before reading new data when no data is received
@@ -254,11 +254,11 @@ func (t *Tailer) resumeOffset(f *os.File, offset int64, whence int) int64 {
 		return offset
 	}
 	if t.resumeFileID != "" && t.fileID != "" && t.fileID != t.resumeFileID {
-		log.Printf("I! %s was replaced since offset %d was recorded, reading it from the beginning", t.file.Path, offset)
+		logx.Infof("%s was replaced since offset %d was recorded, reading it from the beginning", t.file.Path, offset)
 		return 0
 	}
 	if info, err := f.Stat(); err == nil && info.Size() < offset {
-		log.Printf("I! %s is shorter (%d bytes) than the recorded offset %d, reading it from the beginning", t.file.Path, info.Size(), offset)
+		logx.Infof("%s is shorter (%d bytes) than the recorded offset %d, reading it from the beginning", t.file.Path, info.Size(), offset)
 		return 0
 	}
 	return offset
@@ -643,25 +643,21 @@ func (t *Tailer) reportStopOutcome() {
 		}
 		if abortedSend || unhandedBytes > 0 || droppedMessages > 0 || statHasUnread {
 			tailerForceStopTotal.WithLabelValues("rotation").Inc()
-			log.Printf("W! Tailer force-stopped after close timeout: path=%s reason=rotation timeout=%s dropped_messages=%d dropped_bytes=%d unhanded_bytes=%d snapshot_unread_bytes=%d decoder_residual_bytes=%d (note: snapshot_unread_bytes may include unhanded_bytes; un-sent data may be lost)",
-				path, t.closeTimeout, droppedMessages, droppedBytes, unhandedBytes, remainingFileBytes, decoderResidualBytes)
+			logx.Warnf("Tailer force-stopped after close timeout: path=%s reason=rotation timeout=%s dropped_messages=%d dropped_bytes=%d unhanded_bytes=%d snapshot_unread_bytes=%d decoder_residual_bytes=%d (note: snapshot_unread_bytes may include unhanded_bytes; un-sent data may be lost)", path, t.closeTimeout, droppedMessages, droppedBytes, unhandedBytes, remainingFileBytes, decoderResidualBytes)
 			return
 		}
 		if statUncertain || hasDecoderResidual || decoderUncertain {
-			log.Printf("W! Tailer rotation grace expired without clean EOF evidence: path=%s reason=rotation timeout=%s decoder_residual_bytes=%d stat_checked=%v stat_err=%v file_size=%d read_offset=%d (unable to confirm all handed bytes were emitted)",
-				path, t.closeTimeout, decoderResidualBytes, closeStatChecked, closeStatErr, closeFileSize, closeReadOffset)
+			logx.Warnf("Tailer rotation grace expired without clean EOF evidence: path=%s reason=rotation timeout=%s decoder_residual_bytes=%d stat_checked=%v stat_err=%v file_size=%d read_offset=%d (unable to confirm all handed bytes were emitted)", path, t.closeTimeout, decoderResidualBytes, closeStatChecked, closeStatErr, closeFileSize, closeReadOffset)
 		}
 		return
 	}
 
 	tailerForceStopTotal.WithLabelValues("stop").Inc()
 	if statUncertain {
-		log.Printf("W! Tailer force-stopped after close timeout: path=%s reason=stop timeout=%s dropped_messages=%d dropped_bytes=%d unhanded_bytes=%d decoder_residual_bytes=%d (stat_err=%v; un-sent or unread data may be lost)",
-			path, t.closeTimeout, droppedMessages, droppedBytes, unhandedBytes, decoderResidualBytes, closeStatErr)
+		logx.Warnf("Tailer force-stopped after close timeout: path=%s reason=stop timeout=%s dropped_messages=%d dropped_bytes=%d unhanded_bytes=%d decoder_residual_bytes=%d (stat_err=%v; un-sent or unread data may be lost)", path, t.closeTimeout, droppedMessages, droppedBytes, unhandedBytes, decoderResidualBytes, closeStatErr)
 		return
 	}
-	log.Printf("W! Tailer force-stopped after close timeout: path=%s reason=stop timeout=%s dropped_messages=%d dropped_bytes=%d unhanded_bytes=%d snapshot_unread_bytes=%d decoder_residual_bytes=%d (note: snapshot_unread_bytes may include unhanded_bytes; un-sent or unread data may be lost)",
-		path, t.closeTimeout, droppedMessages, droppedBytes, unhandedBytes, remainingFileBytes, decoderResidualBytes)
+	logx.Warnf("Tailer force-stopped after close timeout: path=%s reason=stop timeout=%s dropped_messages=%d dropped_bytes=%d unhanded_bytes=%d snapshot_unread_bytes=%d decoder_residual_bytes=%d (note: snapshot_unread_bytes may include unhanded_bytes; un-sent or unread data may be lost)", path, t.closeTimeout, droppedMessages, droppedBytes, unhandedBytes, remainingFileBytes, decoderResidualBytes)
 }
 
 // onStop finishes to stop the tailer
@@ -686,7 +682,7 @@ func (t *Tailer) onStop() {
 		_ = t.osFile.Close()
 	}
 	t.decoder.Stop()
-	log.Println("Closed", t.file.Path, "for tailer key", t.file.GetScanKey(), "read", atomic.LoadInt64(&t.bytesRead), "bytes and", t.decoder.GetLineCount(), "lines")
+	logx.Debugf("Closed %v for tailer key %v read %v bytes and %v lines", t.file.Path, t.file.GetScanKey(), atomic.LoadInt64(&t.bytesRead), t.decoder.GetLineCount())
 	if unexpectedExit && cb != nil {
 		cb(t)
 	}

@@ -10,12 +10,14 @@ package docker
 import (
 	"errors"
 	"fmt"
-	"github.com/moby/moby/api/types/system"
-	"log"
 	"math"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/moby/moby/api/types/system"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 var (
@@ -55,7 +57,7 @@ func (s *StorageStats) GetPercentUsed() float64 {
 	total := s.Total
 	if s.Total != nil && s.Used != nil && s.Free != nil {
 		if *s.Total < *s.Used+*s.Free {
-			log.Println("total lower than free+used, re-computing total")
+			logx.Debug("total lower than free+used, re-computing total")
 			totalValue := *s.Used + *s.Free
 			total = &totalValue
 		}
@@ -88,12 +90,12 @@ func parseStorageStatsFromInfo(info system.Info) ([]*StorageStats, error) {
 		valueString := entry[1]
 		fields := strings.Fields(key)
 		if len(fields) != 3 || strings.ToLower(fields[1]) != "space" {
-			log.Println("ignoring invalid storage stat: ", key)
+			logx.Debugf("ignoring invalid storage stat: %v", key)
 			continue
 		}
 		valueInt, err := parseDiskQuantity(valueString)
 		if err != nil {
-			log.Printf("ignoring invalid value %s for stat %s: %s", valueString, key, err)
+			logx.Warnf("ignoring invalid value %s for stat %s: %s", valueString, key, err)
 			continue
 		}
 		storageType := strings.ToLower(fields[0])

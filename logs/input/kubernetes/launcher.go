@@ -11,7 +11,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,6 +25,7 @@ import (
 	"flashcat.cloud/categraf/logs/util/containers"
 	"flashcat.cloud/categraf/logs/util/kubernetes/kubelet"
 	"flashcat.cloud/categraf/pkg/kubernetes"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/retry"
 )
 
@@ -70,10 +70,10 @@ func IsAvailable() (bool, *retry.Retrier) {
 
 	util, retrier := kubelet.GetKubeUtilWithRetrier()
 	if util != nil {
-		log.Println("Kubernetes launcher is available")
+		logx.Info("Kubernetes launcher is available")
 		return true, nil
 	}
-	log.Println("Kubernetes launcher is not available: ", retrier.LastError())
+	logx.Warnf("Kubernetes launcher is not available: %v", retrier.LastError())
 	return false, retrier
 }
 
@@ -81,7 +81,7 @@ func IsAvailable() (bool, *retry.Retrier) {
 func NewLauncher(sources *logsconfig.LogSources, services *service.Services, collectAll bool) *Launcher {
 	kubeutil, err := kubelet.GetKubeUtil()
 	if err != nil {
-		log.Println("KubeUtil not available, failed to create launcher: ", err)
+		logx.Errorf("KubeUtil not available, failed to create launcher: %v", err)
 		return nil
 	}
 	launcher := &Launcher{
@@ -101,13 +101,13 @@ func NewLauncher(sources *logsconfig.LogSources, services *service.Services, col
 
 // Start starts the launcher
 func (l *Launcher) Start() {
-	log.Println("Starting Kubernetes launcher")
+	logx.Info("Starting Kubernetes launcher")
 	go l.run()
 }
 
 // Stop stops the launcher
 func (l *Launcher) Stop() {
-	log.Println("Stopping Kubernetes launcher")
+	logx.Info("Stopping Kubernetes launcher")
 	l.stopped <- struct{}{}
 }
 
@@ -123,7 +123,7 @@ func (l *Launcher) run() {
 		case ops := <-l.retryOperations:
 			l.addSource(ops.service)
 		case <-l.stopped:
-			log.Println("Kubernetes launcher stopped")
+			logx.Info("Kubernetes launcher stopped")
 			return
 		}
 	}
@@ -155,7 +155,7 @@ func (l *Launcher) scheduleServiceForRetry(svc *service.Service) {
 func (l *Launcher) delayRetry(ops *retryOps) {
 	delay := ops.backoff.NextBackOff()
 	if delay == backoff.Stop {
-		log.Println("Unable to add source for container ", ops.service.GetEntityID())
+		logx.Errorf("Unable to add source for container %v", ops.service.GetEntityID())
 		delete(l.pendingRetries, ops.service.GetEntityID())
 		return
 	}
@@ -171,7 +171,7 @@ func (l *Launcher) addSource(svc *service.Service) {
 	// If the container is already tailed, we don't do anything
 	// That shouldn't happen
 	if _, exists := l.sourcesByContainer[svc.GetEntityID()]; exists {
-		log.Printf("A source already exist for container %v", svc.GetEntityID())
+		logx.Warnf("A source already exist for container %v", svc.GetEntityID())
 		return
 	}
 
@@ -179,22 +179,22 @@ func (l *Launcher) addSource(svc *service.Service) {
 	if err != nil {
 		if errors.IsRetriable(err) {
 			// Attempt to reschedule the source later
-			log.Printf("Failed to fetch pod info for container %v, will retry: %v", svc.Identifier, err)
+			logx.Debugf("Failed to fetch pod info for container %v, will retry: %v", svc.Identifier, err)
 			l.scheduleServiceForRetry(svc)
 			return
 		}
-		log.Printf("Could not add source for container %v: %v", svc.Identifier, err)
+		logx.Errorf("Could not add source for container %v: %v", svc.Identifier, err)
 		return
 	}
 	container, err := l.kubeutil.GetStatusForContainerID(pod, svc.GetEntityID())
 	if err != nil {
-		log.Println(err)
+		logx.Errorf("%v", err)
 		return
 	}
 	source, err := l.getSource(pod, container)
 	if err != nil {
 		if err != errCollectAllDisabled {
-			log.Printf("Invalid configuration for pod %v, container %v: %v", pod.Metadata.Name, container.Name, err)
+			logx.Errorf("Invalid configuration for pod %v, container %v: %v", pod.Metadata.Name, container.Name, err)
 		}
 		return
 	}
@@ -248,7 +248,7 @@ func (l *Launcher) getSource(pod *kubernetes.Pod, container kubernetes.Container
 		logsSource := ""
 		shortImageName, err := l.getShortImageName(pod, container.Name)
 		if err != nil {
-			log.Printf("Couldn't get short image for container '%s': %v", container.Name, err)
+			logx.Debugf("Couldn't get short image for container '%s': %v", container.Name, err)
 			// Fallback and use `kubernetes` as source name
 			logsSource = kubernetesIntegration
 		} else {
@@ -294,8 +294,7 @@ func (l *Launcher) getSource(pod *kubernetes.Pod, container kubernetes.Container
 		if format, ok := logsconfig.ParseLogFormat(value); ok {
 			cfg.LogFormat = format
 		} else {
-			log.Printf("W! Ignoring invalid %s=%q for pod %s/%s, collecting as plain text",
-				AnnotationLogFormatKey, value, pod.Metadata.Namespace, pod.Metadata.Name)
+			logx.Warnf("Ignoring invalid %s=%q for pod %s/%s, collecting as plain text", AnnotationLogFormatKey, value, pod.Metadata.Namespace, pod.Metadata.Name)
 		}
 	}
 	if v := os.Getenv("HOST_MOUNT_PREFIX"); v != "" && !strings.HasPrefix(basePath, v) {
@@ -348,7 +347,7 @@ func buildTags(pod *kubernetes.Pod, container kubernetes.ContainerStatus) []stri
 func getTaggerEntityID(ctrID string) string {
 	taggerEntityID, err := kubelet.KubeContainerIDToTaggerEntityID(ctrID)
 	if err != nil {
-		log.Printf("Could not get tagger entity ID: %v", err)
+		logx.Debugf("Could not get tagger entity ID: %v", err)
 		return ctrID
 	}
 	return taggerEntityID
@@ -395,28 +394,28 @@ func (l *Launcher) getPath(basePath string, pod *kubernetes.Pod, container kuber
 		v110Dir := filepath.Join(oldDirectory, container.Name)
 		_, err := os.Stat(v110Dir)
 		if err == nil {
-			log.Printf("Logs path found for container %s, v1.13 >= kubernetes version >= v1.10", container.Name)
+			logx.Debugf("Logs path found for container %s, v1.13 >= kubernetes version >= v1.10", container.Name)
 			return filepath.Join(v110Dir, anyLogFile)
 		}
 		if !os.IsNotExist(err) {
-			log.Printf("Cannot get file info for %s: %v", v110Dir, err)
+			logx.Debugf("Cannot get file info for %s: %v", v110Dir, err)
 		}
 
 		v19Files := filepath.Join(oldDirectory, fmt.Sprintf(anyV19LogFile, container.Name))
 		files, err := filepath.Glob(v19Files)
 		if err == nil && len(files) > 0 {
-			log.Printf("Logs path found for container %s, kubernetes version <= v1.9", container.Name)
+			logx.Debugf("Logs path found for container %s, kubernetes version <= v1.9", container.Name)
 			return v19Files
 		}
 		if err != nil {
-			log.Printf("Cannot get file info for %s: %v", v19Files, err)
+			logx.Debugf("Cannot get file info for %s: %v", v19Files, err)
 		}
 		if len(files) == 0 {
-			log.Printf("Files matching %s not found", v19Files)
+			logx.Debugf("Files matching %s not found", v19Files)
 		}
 	}
 
-	log.Printf("Using the latest kubernetes logs path for container %s", container.Name)
+	logx.Debugf("Using the latest kubernetes logs path for container %s", container.Name)
 	return filepath.Join(basePath, l.getPodDirectorySince1_14(pod), container.Name, anyLogFile)
 }
 
@@ -438,7 +437,7 @@ func (l *Launcher) getShortImageName(pod *kubernetes.Pod, containerName string) 
 	}
 	_, shortName, _, err := containers.SplitImageName(containerSpec.Image)
 	if err != nil {
-		log.Printf("Cannot parse image name: %v", err)
+		logx.Debugf("Cannot parse image name: %v", err)
 	}
 	return shortName, err
 }

@@ -8,8 +8,9 @@
 package docker
 
 import (
-	"log"
 	"net"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 const rancherIPLabel = "io.rancher.container.ip"
@@ -21,7 +22,7 @@ func FindRancherIPInLabels(labels map[string]string) (string, bool) {
 	if found {
 		ipv4Addr, _, err := net.ParseCIDR(cidr)
 		if err != nil {
-			log.Printf("error while retrieving Rancher IP: %q is not valid", cidr)
+			logx.Warnf("error while retrieving Rancher IP: %q is not valid", cidr)
 			return "", false
 		}
 		return ipv4Addr.String(), true

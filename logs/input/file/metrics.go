@@ -4,9 +4,10 @@ package file
 
 import (
 	"errors"
-	"log"
 
 	"github.com/prometheus/client_golang/prometheus"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 var (
@@ -62,10 +63,10 @@ func registerCollector[T prometheus.Collector](reg prometheus.Registerer, c T) T
 			if existing, ok := are.ExistingCollector.(T); ok {
 				return existing
 			}
-			log.Printf("W! collector already registered with mismatched type: %T", are.ExistingCollector)
+			logx.Warnf("collector already registered with mismatched type: %T", are.ExistingCollector)
 			return c
 		}
-		log.Printf("W! failed to register file logs metric: %v", err)
+		logx.Warnf("failed to register file logs metric: %v", err)
 	}
 	return c
 }

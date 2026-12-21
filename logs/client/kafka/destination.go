@@ -5,12 +5,12 @@ package kafka
 import (
 	"context"
 	"errors"
-	"flashcat.cloud/categraf/pkg/kafkax"
 	"fmt"
-	"log"
 	"strings"
 	"sync"
 	"time"
+
+	"flashcat.cloud/categraf/pkg/kafkax"
 
 	"github.com/IBM/sarama"
 	json "github.com/mailru/easyjson"
@@ -20,6 +20,7 @@ import (
 	"flashcat.cloud/categraf/logs/client"
 	"flashcat.cloud/categraf/logs/util"
 	"flashcat.cloud/categraf/pkg/backoff"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // ContentType options,
@@ -125,9 +126,7 @@ func newDestination(endpoint logsconfig.Endpoint, contentType string, destinatio
 	if coreconfig.BatchConcurrence() > 0 {
 		typ = AsyncProducer
 	}
-	if util.Debug() {
-		log.Println("D! producer type:", typ, logs.ChannelBufferSize, logs.Net.MaxOpenRequests)
-	}
+	logx.Debugf("producer type: %v %v %v", typ, logs.ChannelBufferSize, logs.Net.MaxOpenRequests)
 	logs.Producer.Timeout = timeout
 
 	if logs.SendWithTLS && logs.SendType == "kafka" {
@@ -237,7 +236,7 @@ func (d *Destination) unconditionalSend(payload []byte) (err error) {
 	data := &Data{}
 	err = json.Unmarshal(payload, data)
 	if err != nil {
-		log.Println("E! get topic from payload, ", err)
+		logx.Errorf("get topic from payload, %v", err)
 	}
 	if data.Topic != "" {
 		topic = data.Topic
@@ -248,7 +247,7 @@ func (d *Destination) unconditionalSend(payload []byte) (err error) {
 	}
 	err = NewBuilder().WithMessage(msgKey, encodedPayload).WithTopic(topic).Send(d.client)
 	if err != nil {
-		log.Printf("W! send message to kafka error %s, topic:%s", err, topic)
+		logx.Warnf("send message to kafka error %s, topic:%s", err, topic)
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return ctx.Err()
 		}

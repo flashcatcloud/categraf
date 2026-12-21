@@ -4,12 +4,12 @@ package kafka
 
 import (
 	"fmt"
-	"log"
 	"time"
 
 	"github.com/IBM/sarama"
 
 	"flashcat.cloud/categraf/logs/util"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 const (
@@ -73,7 +73,7 @@ func (p *AsyncProducerWrapper) errorWorker() {
 	for {
 		select {
 		case err := <-p.asyncProducer.Errors():
-			log.Println("E! kafka producer error", err)
+			logx.Errorf("kafka producer error %v", err)
 		case <-p.stop:
 			return
 		}
@@ -85,9 +85,7 @@ func (p *AsyncProducerWrapper) successWorker() {
 		select {
 		case <-p.asyncProducer.Successes():
 			p.counter++
-			if util.Debug() {
-				log.Printf("D! kafka producer message success, total:%d", p.counter)
-			}
+			logx.Debugf("kafka producer message success, total:%d", p.counter)
 		case <-p.stop:
 			return
 		}
@@ -98,9 +96,7 @@ func (p *SyncProducerWrapper) Send(msg *sarama.ProducerMessage) error {
 	_, _, err := p.syncProducer.SendMessage(msg)
 	if err == nil {
 		p.counter++
-		if util.Debug() {
-			log.Printf("D! kafka producer message success, total:%d", p.counter)
-		}
+		logx.Debugf("kafka producer message success, total:%d", p.counter)
 	}
 	return err
 }

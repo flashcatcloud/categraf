@@ -11,11 +11,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"path/filepath"
 
 	"flashcat.cloud/categraf/logs/decoder"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // setup sets up the file tailer
@@ -29,7 +29,7 @@ func (t *Tailer) setup(offset int64, whence int) error {
 	// adds metadata to enable users to filter logs by filename
 	t.tags = t.buildTailerTags()
 
-	log.Println("Opening ", t.fullpath)
+	logx.Debugf("Opening %v", t.fullpath)
 	f, err := openFile(t.fullpath)
 	if err != nil {
 		return err
@@ -73,23 +73,23 @@ func (t *Tailer) readAvailable() (int, error) {
 func (t *Tailer) readFromFile(f *os.File, resetOffsetOnTruncate bool) (int, error) {
 	st, err := f.Stat()
 	if err != nil {
-		log.Println("Error stat()ing file", err)
+		logx.Warnf("Error stat()ing file %v", err)
 		return 0, err
 	}
 
 	sz := st.Size()
 	offset := t.GetReadOffset()
 	if resetOffsetOnTruncate && sz == 0 {
-		log.Println("File size now zero, resetting offset")
+		logx.Debug("File size now zero, resetting offset")
 		t.SetReadOffset(0)
 		t.SetDecodedOffset(0)
 	} else if resetOffsetOnTruncate && sz < offset {
-		log.Println("Offset off end of file, resetting")
+		logx.Debug("Offset off end of file, resetting")
 		t.SetReadOffset(0)
 		t.SetDecodedOffset(0)
 	}
 	if _, err := f.Seek(t.GetReadOffset(), io.SeekStart); err != nil {
-		log.Println("Error seeking file", err)
+		logx.Warnf("Error seeking file %v", err)
 		return 0, err
 	}
 	handedBytes := 0

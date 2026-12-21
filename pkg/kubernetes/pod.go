@@ -7,7 +7,8 @@ package kubernetes
 
 import (
 	"encoding/json"
-	"log"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 type creatorRef struct {
@@ -35,11 +36,11 @@ func (p *Pod) Owners() []PodOwner {
 
 	// Error handling
 	if err != nil {
-		log.Printf("Cannot parse created-by field for pod %q: %s", p.Metadata.Name, err)
+		logx.Debugf("Cannot parse created-by field for pod %q: %s", p.Metadata.Name, err)
 		return nil
 	}
 	if ref.Kind != "SerializedReference" {
-		log.Printf("Cannot parse created-by field for pod %q: unknown kind %q", p.Metadata.Name, ref.Kind)
+		logx.Debugf("Cannot parse created-by field for pod %q: unknown kind %q", p.Metadata.Name, ref.Kind)
 		return nil
 	}
 

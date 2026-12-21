@@ -10,7 +10,6 @@ package kubelet
 import (
 	"context"
 	"fmt"
-	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -18,11 +17,11 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/logs/errors"
-	"flashcat.cloud/categraf/logs/util"
 	"flashcat.cloud/categraf/logs/util/containers"
 	"flashcat.cloud/categraf/logs/util/containers/providers"
 	"flashcat.cloud/categraf/pkg/cache"
 	"flashcat.cloud/categraf/pkg/kubernetes"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/pkg/retry"
 )
@@ -139,7 +138,7 @@ func GetKubeUtilWithRetrier() (KubeUtilInterface, *retry.Retrier) {
 	}
 	err := globalKubeUtil.initRetry.TriggerRetry()
 	if err != nil {
-		log.Printf("Kube util init error: %s", err)
+		logx.Debugf("Kube util init error: %s", err)
 		return nil, &globalKubeUtil.initRetry
 	}
 	return globalKubeUtil, nil
@@ -198,7 +197,7 @@ func (ku *KubeUtil) GetLocalPodList(ctx context.Context) ([]*kubernetes.Pod, err
 	if cached, hit := cache.Cache.Get(podListCacheKey); hit {
 		pods, ok = cached.(kubernetes.PodList)
 		if !ok {
-			log.Printf("Invalid pod list cache format, forcing a cache miss")
+			logx.Warn("Invalid pod list cache format, forcing a cache miss")
 		} else {
 			return pods.Items, nil
 		}
@@ -226,9 +225,7 @@ func (ku *KubeUtil) GetLocalPodList(ctx context.Context) ([]*kubernetes.Pod, err
 			allContainers = append(allContainers, pod.Status.Containers...)
 			pod.Status.AllContainers = allContainers
 			if !ku.filterPod(pod) {
-				if util.Debug() {
-					log.Printf("D! filter include, pod name: %s, pod namespace: %s. pod image:[%v]", pod.Metadata.Name, pod.Metadata.Namespace, pod.Spec.Containers)
-				}
+				logx.Debugf("filter include, pod name: %s, pod namespace: %s. pod image:[%v]", pod.Metadata.Name, pod.Metadata.Namespace, pod.Spec.Containers)
 				tmpSlice = append(tmpSlice, pod)
 			}
 		}
@@ -244,9 +241,7 @@ func (ku *KubeUtil) GetLocalPodList(ctx context.Context) ([]*kubernetes.Pod, err
 func (ku *KubeUtil) filterPod(pod *kubernetes.Pod) bool {
 	for _, c := range pod.Status.GetAllContainers() {
 		if ku.filter.IsExcluded(c.Name, c.Image, pod.Metadata.Namespace) {
-			if util.Debug() {
-				log.Printf("D! container name:%s image:%s, ns:%s, exclude:true", c.Name, c.Image, pod.Metadata.Namespace)
-			}
+			logx.Debugf("container name:%s image:%s, ns:%s, exclude:true", c.Name, c.Image, pod.Metadata.Namespace)
 			return true
 		}
 	}
@@ -275,7 +270,7 @@ func (ku *KubeUtil) GetPodForContainerID(ctx context.Context, containerID string
 
 	// Retry with cache invalidation
 	if err != nil && errors.IsNotFound(err) {
-		log.Printf("Cannot get container %q: %s, retrying without cache...", containerID, err)
+		logx.Debugf("Cannot get container %q: %s, retrying without cache...", containerID, err)
 		pods, err = ku.ForceGetLocalPodList(ctx)
 		if err != nil {
 			return nil, err
@@ -289,7 +284,7 @@ func (ku *KubeUtil) GetPodForContainerID(ctx context.Context, containerID string
 	// On some kubelet versions, containers can take up to a second to
 	// register in the podlist, retry a few times before failing
 	if ku.waitOnMissingContainer == 0 {
-		log.Printf("Still cannot get container %q, wait disabled", containerID)
+		logx.Debugf("Still cannot get container %q, wait disabled", containerID)
 		return pod, err
 	}
 	timeout := time.NewTimer(ku.waitOnMissingContainer)
@@ -297,7 +292,7 @@ func (ku *KubeUtil) GetPodForContainerID(ctx context.Context, containerID string
 	retryTicker := time.NewTicker(250 * time.Millisecond)
 	defer retryTicker.Stop()
 	for {
-		log.Printf("Still cannot get container %q: %s, retrying in 250ms", containerID, err)
+		logx.Debugf("Still cannot get container %q: %s, retrying in 250ms", containerID, err)
 		select {
 		case <-retryTicker.C:
 			pods, err = ku.ForceGetLocalPodList(ctx)
@@ -371,7 +366,7 @@ func (ku *KubeUtil) GetPodFromUID(ctx context.Context, podUID string) (*kubernet
 			return pod, nil
 		}
 	}
-	log.Printf("cannot get the pod uid %q: %s, retrying without cache...", podUID, err)
+	logx.Debugf("cannot get the pod uid %q: %s, retrying without cache...", podUID, err)
 
 	pods, err = ku.ForceGetLocalPodList(ctx)
 	if err != nil {

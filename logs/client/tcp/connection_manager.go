@@ -12,7 +12,6 @@ import (
 	"crypto/tls"
 	"fmt"
 	"io"
-	"log"
 	"math/rand"
 	"net"
 	"strconv"
@@ -26,6 +25,7 @@ import (
 
 	logsconfig "flashcat.cloud/categraf/config/logs"
 	"flashcat.cloud/categraf/logs/status"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 const (
@@ -62,9 +62,9 @@ func (cm *ConnectionManager) NewConnection(ctx context.Context) (net.Conn, error
 
 	cm.firstConn.Do(func() {
 		if cm.endpoint.ProxyAddress != "" {
-			log.Printf("Connecting to the backend: %v, via socks5: %v, with SSL: %v\n", cm.address(), cm.endpoint.ProxyAddress, cm.endpoint.UseSSL)
+			logx.Infof("Connecting to the backend: %v, via socks5: %v, with SSL: %v", cm.address(), cm.endpoint.ProxyAddress, cm.endpoint.UseSSL)
 		} else {
-			log.Printf("Connecting to the backend: %v, with SSL: %v\n", cm.address(), cm.endpoint.UseSSL)
+			logx.Infof("Connecting to the backend: %v, with SSL: %v", cm.address(), cm.endpoint.UseSSL)
 		}
 	})
 
@@ -93,7 +93,7 @@ func (cm *ConnectionManager) NewConnection(ctx context.Context) (net.Conn, error
 			var dialer proxy.Dialer
 			dialer, err = proxy.SOCKS5("tcp", cm.endpoint.ProxyAddress, nil, coreconfig.MustModuleFamily(coreconfig.ModuleLogsTCP).Dialer(&net.Dialer{}))
 			if err != nil {
-				log.Println("E!", err)
+				logx.Errorf("%v", err)
 				continue
 			}
 			// TODO: handle timeouts with ctx.
@@ -105,10 +105,10 @@ func (cm *ConnectionManager) NewConnection(ctx context.Context) (net.Conn, error
 			conn, err = coreconfig.MustModuleFamily(coreconfig.ModuleLogsTCP).DialContext(&dialer)(dctx, "tcp", cm.address())
 		}
 		if err != nil {
-			log.Println("W!", err)
+			logx.Warnf("%v", err)
 			continue
 		}
-		log.Println("I! connected to", cm.address())
+		logx.Infof("connected to %v", cm.address())
 
 		if cm.endpoint.UseSSL {
 			sslConn := tls.Client(conn, &tls.Config{
@@ -116,10 +116,10 @@ func (cm *ConnectionManager) NewConnection(ctx context.Context) (net.Conn, error
 			})
 			err = cm.handshakeWithTimeout(sslConn, connectionTimeout)
 			if err != nil {
-				log.Println("E!", err)
+				logx.Errorf("%v", err)
 				continue
 			}
-			log.Println("SSL handshake successful")
+			logx.Debug("SSL handshake successful")
 			conn = sslConn
 		}
 
@@ -154,7 +154,7 @@ func (cm *ConnectionManager) ShouldReset(connCreationTime time.Time) bool {
 // CloseConnection closes a connection on the client side
 func (cm *ConnectionManager) CloseConnection(conn net.Conn) {
 	conn.Close()
-	log.Println("Connection closed")
+	logx.Debug("Connection closed")
 }
 
 // handleServerClose lets the connection manager detect when a connection
@@ -175,7 +175,7 @@ func (cm *ConnectionManager) handleServerClose(conn net.Conn) {
 			cm.CloseConnection(conn)
 			return
 		default:
-			log.Println("E!", err)
+			logx.Errorf("%v", err)
 			return
 		}
 	}

@@ -188,7 +188,7 @@ func TestTailerBlockedDownstreamDeletedFileForceStopsOnTimeout(t *testing.T) {
 	if testutil.ToFloat64(tailerUnhandedBytesTotal) < unhandedBefore {
 		t.Fatalf("unexpected decrease in unhanded_bytes_total")
 	}
-	if !strings.Contains(logs, "W! Tailer force-stopped after close timeout:") || !strings.Contains(logs, "reason=stop") {
+	if !strings.Contains(logs, `level=WARN msg="Tailer force-stopped after close timeout:`) || !strings.Contains(logs, "reason=stop") {
 		t.Fatalf("expected force-stop warning log with path and reason, got:\n%s", logs)
 	}
 }
@@ -358,7 +358,7 @@ func TestTailerMultilineAndUnterminatedFlushUnderBlockedOutput(t *testing.T) {
 				t.Fatalf("dropped_bytes delta = %v, want %v", got, tc.wantDropBytes)
 			}
 			wantResidualToken := fmt.Sprintf("decoder_residual_bytes=%d", tc.wantResidualByte)
-			if !strings.Contains(logs, "W! Tailer force-stopped after close timeout:") || !strings.Contains(logs, wantResidualToken) {
+			if !strings.Contains(logs, `level=WARN msg="Tailer force-stopped after close timeout:`) || !strings.Contains(logs, wantResidualToken) {
 				t.Fatalf("expected warning containing %q, got:\n%s", wantResidualToken, logs)
 			}
 		})
@@ -428,7 +428,7 @@ func TestTailerHealthyRotationNaturalExpiryDoesNotReportForceStop(t *testing.T) 
 	if got := testutil.ToFloat64(tailerForceStopTotal.WithLabelValues("stop")); got != stopBefore {
 		t.Fatalf("healthy rotation should not increment force_stop_total{stop}")
 	}
-	if strings.Contains(logs, "W!") {
+	if strings.Contains(logs, "level=WARN") {
 		t.Fatalf("expected no warning log on clean healthy rotation expiry, got:\n%s", logs)
 	}
 }
@@ -487,7 +487,7 @@ func TestTailerRotationWithUnterminatedTrailingLineReportsResidualWarning(t *tes
 	if got := testutil.ToFloat64(tailerForceStopTotal.WithLabelValues("rotation")) - rotBefore; got != 0 {
 		t.Fatalf("expected force_stop_total{rotation} delta = 0, got %v", got)
 	}
-	if !strings.Contains(logs, "W! Tailer rotation grace expired without clean EOF evidence:") || !strings.Contains(logs, "decoder_residual_bytes=23") {
+	if !strings.Contains(logs, `level=WARN msg="Tailer rotation grace expired without clean EOF evidence:`) || !strings.Contains(logs, "decoder_residual_bytes=23") {
 		t.Fatalf("expected warning with decoder_residual_bytes=23, got:\n%s", logs)
 	}
 }
@@ -535,7 +535,7 @@ func TestTailerPostDeadlineUpgradePreservesCleanRotationClassification(t *testin
 	if testutil.ToFloat64(tailerForceStopTotal.WithLabelValues("stop")) != stopBefore {
 		t.Fatalf("post-deadline upgrade of clean rotation must not misclassify as stop force-stop")
 	}
-	if strings.Contains(logs, "W!") {
+	if strings.Contains(logs, "level=WARN") {
 		t.Fatalf("expected no force-stop warning for clean rotation upgraded post-deadline, got:\n%s", logs)
 	}
 }

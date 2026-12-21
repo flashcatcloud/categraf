@@ -10,7 +10,6 @@ package pipeline
 import (
 	"context"
 	"fmt"
-	"log"
 
 	coreconfig "flashcat.cloud/categraf/config"
 	logsconfig "flashcat.cloud/categraf/config/logs"
@@ -22,6 +21,7 @@ import (
 	"flashcat.cloud/categraf/logs/message"
 	"flashcat.cloud/categraf/logs/processor"
 	"flashcat.cloud/categraf/logs/sender"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // Pipeline processes and sends messages to the backend
@@ -57,7 +57,7 @@ func NewPipeline(outputChan chan *message.Message, processingRules []*logsconfig
 		for _, endpoint := range endpoints.Additionals {
 			d, err := kafka.NewDestination(endpoint, http.JSONContentType, destinationsContext, endpoints.BatchMaxConcurrentSend)
 			if err != nil {
-				log.Printf("E! kafka additional destination: %v (topic: %s) failed to initialize: %v", endpoint.Addr, endpoint.Topic, err)
+				logx.Errorf("kafka additional destination: %v (topic: %s) failed to initialize: %v", endpoint.Addr, endpoint.Topic, err)
 				continue
 			}
 			additionals = append(additionals, d)

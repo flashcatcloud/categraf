@@ -5,7 +5,6 @@ package file
 import (
 	"bytes"
 	"context"
-	"log"
 	"os"
 	"sync"
 	"testing"
@@ -15,6 +14,7 @@ import (
 	logsconfig "flashcat.cloud/categraf/config/logs"
 	"flashcat.cloud/categraf/logs/auditor"
 	"flashcat.cloud/categraf/logs/message"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 func TestMain(m *testing.M) {
@@ -144,9 +144,8 @@ func writeTestFile(t *testing.T, path string, content []byte) {
 func captureLogs(t *testing.T, fn func()) string {
 	t.Helper()
 	var buf bytes.Buffer
-	oldOut := log.Writer()
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(oldOut) })
+	logx.SetOutput(&buf)
+	t.Cleanup(func() { logx.SetOutput(os.Stderr) })
 	fn()
 	return buf.String()
 }
