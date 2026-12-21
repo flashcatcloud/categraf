@@ -21,7 +21,7 @@ scrape_uri = "http://localhost/server-status/?auto"
 # 可选: 自定义请求 Header
 # custom_headers = {}
 
-# 可选: 日志级别，可选值为 debug、info、warn、error
+# 可选: 日志级别，可选值为 debug、info、warn、error，与 config.toml 中 [log] level 取更严格者
 # log_level = "info"
 ```
 

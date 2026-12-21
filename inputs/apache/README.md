@@ -21,7 +21,8 @@ scrape_uri = "http://localhost/server-status/?auto"
 # Optional: Custom request headers
 # custom_headers = {}
 
-# Optional: Log level, one of debug, info, warn, error
+# Optional: Log level, one of debug, info, warn, error.
+# The stricter of this and [log] level in config.toml applies.
 # log_level = "info"
 ```
 

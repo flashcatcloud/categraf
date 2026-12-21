@@ -8,6 +8,7 @@
 - `global.providers` 包含 `http` 时，必须设置有效的 `http_provider.remote_url` 和成对的 `headers`，即使已经启用日志采集也一样。
 - `global.interval` 不能为负数。
 - `[http]` 设置 `enable = true` 时，`address` 不能为空。
+- `[log]` 的 `level` 只能是 `debug`、`info`、`warn`、`error` 或不填。
 
 ## 触发方式
 
@@ -53,7 +54,7 @@ agent 串行处理重载。主配置读取或校验失败时，原有采集和�
 
 重建的插件沿用旧实例的采集节奏：新实例在旧实例上次开始采集后满一个采集间隔时首次采集，不会在重载后立即多采一次；`interval_times` 的计数也继续累加。因此修改插件配置后，新配置的第一个点最多延后一个采集间隔。
 
-`snmp_trap`、`dcgm`，以及日志来源含 `udp://`、`tcp://`、`unix://` 的 `mtail`，需要独占端口、套接字或共享库。替换时先停旧实例，启动失败则尝试用上次成功加载的配置恢复，日志记录 `E! input <插件名>: new configuration not applied (...)`。切换期间可能漏采。只改全局主机名或地址族时，`snmp_trap` 保持监听。
+`snmp_trap`、`dcgm`，以及日志来源含 `udp://`、`tcp://`、`unix://` 的 `mtail`，需要独占端口、套接字或共享库。替换时先停旧实例，启动失败则尝试用上次成功加载的配置恢复，日志记录 `level=ERROR msg="input <插件名>: new configuration not applied (...)"`。切换期间可能漏采。只改全局主机名或地址族时，`snmp_trap` 保持监听。
 
 这类插件的同一份失败配置不会在之后的重载中反复尝试，避免每次重载都中断监听。请修改配置内容后再重载，或重启进程；把配置改回正在运行的版本也会清除这一记录。`http_provider` 下发的这类插件同样先停旧实例，失败时恢复原配置，直到远端配置再次变化才重新尝试。
 
@@ -61,7 +62,7 @@ agent 串行处理重载。主配置读取或校验失败时，原有采集和�
 
 ### 查看结果
 
-在进程日志中查找 `config reload source=SIGHUP`。成功时该行以 `I!` 开头，失败时以 `E!` 开头，按 `E!` 过滤即可找到失败的重载。`result` 表示成功或失败，`reason` 说明原因，`changed` 列出变更项，`deferred` 列出已变更但需重启才生效的配置项，目前只可能是 `writer_opt.persist.enable` 和 `writer_opt.persist.data_dir`。`changed` 和 `deferred` 只记录配置项名称。`reason` 不包含凭据、URL、请求头的值和文件内容，但可能包含本地文件路径和监听地址，例如 `cannot load http.cert_file or http.key_file: open <路径>: ...`、`cannot open log.file_name: ...`。即使开启 `print_configs`，重载也不会重新打印完整配置。
+在进程日志中查找 `msg="config reload" source=SIGHUP`。成功时 `level=INFO`，失败时 `level=ERROR`，按 `level=ERROR msg="config reload"` 过滤即可找到失败的重载。`result` 表示成功或失败，`reason` 说明原因，`changed` 列出变更项，`deferred` 列出已变更但需重启才生效的配置项，目前只可能是 `writer_opt.persist.enable` 和 `writer_opt.persist.data_dir`。`changed` 和 `deferred` 只记录配置项名称。`reason` 不包含凭据、URL、请求头的值和文件内容，但可能包含本地文件路径和监听地址，例如 `cannot load http.cert_file or http.key_file: open <路径>: ...`、`cannot open log.file_name: ...`。即使开启 `print_configs`，重载也不会重新打印完整配置。
 
 启用 `input.self_metrics` 后，可查看以下进程级指标。
 
@@ -93,7 +94,7 @@ agent 串行处理重载。主配置读取或校验失败时，原有采集和�
 
 - `SIGHUP` 不再重启所有模块。配置源不变时，文件和初始化参数均未变化的插件实例会被复用。日志采集和内嵌 prometheus 只在各自配置段或地址族变化时重建，ibex 在运行中更新，只在 `enable` 切换时启停。过去依赖 `SIGHUP` 让插件重新读取证书或其他外部文件的做法不再有效，请改为重启进程。
 - 以下配置在旧版本中可以启动，新版本启动失败，见“升级前检查”：`global.interval` 为负数；`[http]` 启用但 `address` 为空；writer、心跳或 `http_provider` 的 URL 不是带主机名的 `http://`、`https://` 地址，或 `headers` 不成对。
-- 内嵌 prometheus 无法监听 `web_address` 时不再退出进程，而是记录 `E!` 日志，其他模块继续运行。
+- 内嵌 prometheus 无法监听 `web_address` 时不再退出进程，而是记录 `level=ERROR` 日志，其他模块继续运行。
 - `dcgm` 插件初始化失败时不再调用 `log.Fatal` 退出进程，而是按插件初始化失败处理。
 - 过去每次 `SIGHUP` 都会让所有插件立即采集一次；现在重建的插件沿用原有采集节奏，不再立即采集。
 
@@ -146,7 +147,7 @@ agent 串行处理重载。主配置读取或校验失败时，原有采集和�
 | 配置段 | 生效方式 | 对运行中业务的影响 |
 | --- | --- | --- |
 | `http` | 地址、证书、超时、`print_access`、`run_mode` 变化时重建 HTTP 推送入口。`enable` 切换时启动或停止 | 先在新地址完成监听再切换。旧入口停止接收后，已接入的请求处理完再关闭，最长等待 5 秒。地址不变时沿用原端口，切换期间不拒绝连接 |
-| `log` | 输出目标和轮转参数立即生效 | 切换前在原输出写一行 `process log continues in <目标>` |
+| `log` | 输出目标、轮转参数和 `level` 立即生效，见 [进程日志](logging.md) | 切换前在原输出写一行 `process log continues in <目标>` |
 | `ibex` | `enable` 切换时启动或停止，重新启用时按当时的 `servers` 建立连接。`servers`、`interval`、`drain_grace`、`meta_dir` 在运行中生效 | 修改 `servers` 会断开当前连接，下一次上报连接新地址。执行中的任务不中断，继续使用开始时的 `meta_dir`。关闭 ibex 时，执行中的任务按 `drain_grace` 处理 |
 | `prometheus` | 任一项变化时重启内嵌 prometheus | 重启期间暂停抓取，WAL 数据保留在原目录。`scrape_config_file` 的文件内容只在内嵌 prometheus 收到 `SIGHUP` 时重读。`paramchange` 和文件监听不会重读该文件，除非 `[prometheus]` 配置段本身变化导致重启 |
 | `http_provider` | 地址、凭据、headers、TLS、超时和轮询间隔在下一轮拉取时生效 | 保留已下发的插件和版本号。`SIGHUP` 或 `paramchange` 成功后立即异步拉取一次，文件监听按轮询间隔拉取 |

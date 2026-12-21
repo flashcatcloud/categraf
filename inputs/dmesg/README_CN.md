@@ -13,7 +13,7 @@ Categraf 进程必须能够打开并读取 `/dev/kmsg`，使用 root 用户运�
 默认配置文件为 `conf/input.dmesg/dmesg.toml`。该文件默认没有启用任何 `[[instances]]`，因此插件默认不启动。保持默认配置执行 `./categraf --debug --inputs dmesg` 时，日志中会出现：
 
 ```text
-W! no instances for input:dmesg
+time=... level=DEBUG msg="no instances for input: dmesg"
 ```
 
 如需启用插件，取消 `[[instances]]` 的注释并按需配置：

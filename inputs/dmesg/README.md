@@ -21,7 +21,7 @@ disabled by default because the file contains no active `[[instances]]` table.
 With the default file, running `./categraf --debug --inputs dmesg` logs:
 
 ```text
-W! no instances for input:dmesg
+time=... level=DEBUG msg="no instances for input: dmesg"
 ```
 
 To enable the plugin, uncomment `[[instances]]` and configure it as needed:
