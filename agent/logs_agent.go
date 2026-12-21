@@ -11,7 +11,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"strings"
 	"time"
@@ -27,11 +26,11 @@ import (
 	"flashcat.cloud/categraf/logs/pipeline"
 	"flashcat.cloud/categraf/logs/restart"
 	"flashcat.cloud/categraf/logs/status"
-	"flashcat.cloud/categraf/logs/util"
 
 	coreconfig "flashcat.cloud/categraf/config"
 	logsconfig "flashcat.cloud/categraf/config/logs"
 	logService "flashcat.cloud/categraf/logs/service"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 const logsBuilt = true
@@ -77,20 +76,20 @@ func NewLogsAgent() AgentModule {
 	if err != nil {
 		message := fmt.Sprintf("Invalid endpoints: %v", err)
 		status.AddGlobalError("invalid endpoints", message)
-		log.Println("E!", errors.New(message))
+		logx.Error(message)
 		return nil
 	}
 	processingRules, err := GlobalProcessingRules()
 	if err != nil {
 		message := fmt.Sprintf("Invalid processing rules: %v", err)
 		status.AddGlobalError(invalidProcessingRules, message)
-		log.Println("E!", errors.New(message))
+		logx.Error(message)
 		return nil
 	}
 
 	sources := logsconfig.NewLogSources()
 	services := logService.NewServices()
-	log.Println("I! Starting logs-agent...")
+	logx.Info("Starting logs-agent...")
 
 	// setup the auditor
 	// We pass the health handle to the auditor because it's the end of the pipeline and the most
@@ -148,7 +147,7 @@ func NewLogsAgent() AgentModule {
 		journald.NewLauncher(sources, pipelineProvider, auditorIns),
 	}
 	if coreconfig.EnableCollectContainer() {
-		log.Println("collect docker logs...")
+		logx.Info("collect docker logs...")
 		inputs = append(inputs, container.NewLauncher(containerLaunchables))
 	}
 
@@ -184,7 +183,7 @@ func (la *LogsAgent) Start() error {
 		c.ProcessingRules = cloneRules(item.ProcessingRules)
 		source := coreconfig.NewLogSourceWithGlobalTags(c.Name, &c)
 		if err := c.Validate(); err != nil {
-			log.Println("W! Invalid logs configuration:", err)
+			logx.Warnf("Invalid logs configuration: %v", err)
 			source.Status.Error(err)
 			continue
 		}
@@ -195,7 +194,7 @@ func (la *LogsAgent) Start() error {
 		la.sources.AddSource(source)
 		socket, err := listener.Bind(la.pipelineProvider, source, coreconfig.LogFrameSize())
 		if err != nil {
-			log.Printf("E! cannot bind %s log input on port %d: %v", c.Type, c.Port, err)
+			logx.Errorf("cannot bind %s log input on port %d: %v", c.Type, c.Port, err)
 			source.Status.Error(err)
 			if !la.reloading {
 				// At process startup other inputs can still collect logs.
@@ -216,9 +215,7 @@ func (la *LogsAgent) Start() error {
 
 	if coreconfig.EnableCollectContainer() {
 		// collect container all
-		if util.Debug() {
-			log.Println("Adding ContainerCollectAll source to the Logs Agent")
-		}
+		logx.Debug("Adding ContainerCollectAll source to the Logs Agent")
 		kubesource := coreconfig.NewLogSourceWithGlobalTags(logsconfig.ContainerCollectAll,
 			&logsconfig.LogsConfig{
 				Type:    coreconfig.Kubernetes,
@@ -306,11 +303,11 @@ func (a *LogsAgent) resumeAfterStop(agent *Agent) {
 		current := coreconfig.Config.Load()
 		defer func() { agent.stoppedLogs = nil }()
 		if err := agent.reconcileModule(logsModule, modules[logsModule], current, preparedMetrics{}); err != nil {
-			log.Printf("E! log pipeline recovery failed after stop")
+			logx.Error("log pipeline recovery failed after stop")
 			return
 		}
 		agent.applied[logsModule] = current
-		log.Print("I! log pipeline recovered after stop")
+		logx.Info("log pipeline recovered after stop")
 	}(a.stopDone)
 }
 
@@ -355,7 +352,7 @@ func (a *LogsAgent) Stop() error {
 	select {
 	case <-c:
 	case <-time.After(timeout):
-		log.Println("I! Timed out when stopping logs-agent, forcing it to stop now")
+		logx.Info("Timed out when stopping logs-agent, forcing it to stop now")
 		// We force all destinations to read/flush all the messages they get without
 		// trying to write to the network.
 		a.destinationsCtx.Stop()

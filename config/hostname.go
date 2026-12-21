@@ -2,11 +2,12 @@ package config
 
 import (
 	"fmt"
-	"log"
 	"os"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 type HostInfoCache struct {
@@ -114,7 +115,7 @@ var hostIPMu sync.Mutex
 func (c *HostInfoCache) refresh() {
 	name, err := os.Hostname()
 	if err != nil {
-		log.Println("E! failed to get hostname:", err)
+		logx.Errorf("failed to get hostname: %v", err)
 	} else {
 		c.SetHostname(name)
 	}
@@ -134,7 +135,7 @@ func (c *HostInfoCache) refreshIP() {
 	}
 	nip, err := GetOutboundIP()
 	if err != nil {
-		log.Println("E! failed to get ip:", err)
+		logx.Errorf("failed to get ip: %v", err)
 		return
 	}
 	c.SetIP(fmt.Sprint(nip))
@@ -166,7 +167,7 @@ func probeHostIP(c *ConfigType, n NetworkFamily) (string, bool) {
 	}
 	ip, err := outboundIP(c.Writers, n.MustModule(ModuleAgentWriter))
 	if err != nil {
-		log.Println("W! host ip probe failed during reload, keeping the previous value:", err)
+		logx.Warnf("host ip probe failed during reload, keeping the previous value: %v", err)
 		return "", false
 	}
 	return fmt.Sprint(ip), true
@@ -179,7 +180,7 @@ func setHostIP(ip string) (restore func()) {
 	prev := h.GetIP()
 	if ip != prev {
 		h.SetIP(ip)
-		log.Printf("I! host ip changed to %s after reload", ip)
+		logx.Infof("host ip changed to %s after reload", ip)
 	}
 	return func() { h.SetIP(prev) }
 }

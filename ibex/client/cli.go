@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"math"
 	"net"
 	"net/rpc"
@@ -21,6 +20,7 @@ import (
 	"github.com/ugorji/go/codec"
 
 	"flashcat.cloud/categraf/ibex/types"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/netx"
 )
 
@@ -95,7 +95,7 @@ func connect(ctx context.Context, s *Settings) *rpcClient {
 		begin := time.Now()
 		conn, err := s.Family.Dialer(&net.Dialer{Timeout: handshakeTimeout}).DialContext(ctx, "tcp", addr)
 		if err != nil {
-			log.Printf("W! dial %s fail: %s", addr, err)
+			logx.Warnf("dial %s fail: %s", addr, err)
 			continue
 		}
 
@@ -119,7 +119,7 @@ func connect(ctx context.Context, s *Settings) *rpcClient {
 		err = c.Call("Server.Ping", "", &out)
 		cancelled()
 		if err != nil {
-			log.Printf("W! ping %s fail: %s", addr, err)
+			logx.Warnf("ping %s fail: %s", addr, err)
 			continue
 		}
 		_ = conn.SetDeadline(time.Time{})
@@ -136,11 +136,11 @@ func connect(ctx context.Context, s *Settings) *rpcClient {
 		for _, c := range acm {
 			_ = c.Close()
 		}
-		log.Println("E! no job server found")
+		logx.Error("no job server found")
 		return nil
 	}
 
-	log.Printf("I! choose server: %s, duration: %dms", address, duration/1000000)
+	logx.Infof("choose server: %s, duration: %dms", address, duration/1000000)
 
 	for addr, c := range acm {
 		if addr == address {
@@ -214,13 +214,13 @@ func Meta(id int64) (script string, args string, account string, stdin string, e
 	var resp types.TaskMetaResponse
 	err = Call("Server.GetTaskMeta", id, &resp)
 	if err != nil {
-		log.Println("E! rpc call Server.GetTaskMeta:", err)
+		logx.Errorf("rpc call Server.GetTaskMeta: %v", err)
 		CloseCli()
 		return
 	}
 
 	if resp.Message != "" {
-		log.Println("E! rpc call Server.GetTaskMeta:", resp.Message)
+		logx.Errorf("rpc call Server.GetTaskMeta: %v", resp.Message)
 		err = fmt.Errorf("%s", resp.Message)
 		return
 	}

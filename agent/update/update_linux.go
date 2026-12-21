@@ -6,18 +6,18 @@ import (
 	"compress/gzip"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/netx"
 )
 
 func download(file string, policy netx.FamilyPolicy) (string, error) {
 	fname := filepath.Base(file)
-	log.Println("downloading file:", file, "save to:", fname)
+	logx.Infof("downloading file: %v save to: %v", file, fname)
 	client := policy.HTTPClient(http.DefaultClient)
 	if client != http.DefaultClient {
 		defer client.CloseIdleConnections()
@@ -75,7 +75,7 @@ func Update(tar string, policy netx.FamilyPolicy) error {
 	if fi.Mode().IsDir() {
 		return fmt.Errorf("%s is directory", nv)
 	}
-	log.Printf("I! replace old version:%s with new version:%s", ov, "./"+nv)
+	logx.Infof("replace old version:%s with new version:%s", ov, "./"+nv)
 
 	// replace
 	err = os.Rename(nv, ov)
@@ -84,15 +84,15 @@ func Update(tar string, policy netx.FamilyPolicy) error {
 	}
 	err = os.RemoveAll("./" + filepath.Dir(nv))
 	if err != nil {
-		log.Println("E! clean dir:", "./"+filepath.Dir(nv), "error:", err)
+		logx.Errorf("clean dir: %v error: %v", "./"+filepath.Dir(nv), err)
 	} else {
-		log.Println("I! clean dir:", "./"+filepath.Dir(nv), "success")
+		logx.Infof("clean dir: %v success", "./"+filepath.Dir(nv))
 	}
 	err = os.Remove("./" + fname)
 	if err != nil {
-		log.Println("E! clean file:", "./"+fname, "error:", err)
+		logx.Errorf("clean file: %v error: %v", "./"+fname, err)
 	} else {
-		log.Println("I! clean file:", "./"+fname, "success")
+		logx.Infof("clean file: %v success", "./"+fname)
 	}
 	return os.Chmod(ov, fm.Mode().Perm())
 }
@@ -136,7 +136,7 @@ func UnTar(dst, src string) (target string, err error) {
 		case tar.TypeReg:
 			err := os.MkdirAll(filepath.Dir(dstFileDir), 0755)
 			if err != nil {
-				log.Printf("mdkir:%s, error:%s", filepath.Base(dstFileDir), err)
+				logx.Errorf("mdkir:%s, error:%s", filepath.Base(dstFileDir), err)
 				return target, err
 			}
 			file, err := os.OpenFile(dstFileDir, os.O_CREATE|os.O_RDWR, os.FileMode(hdr.Mode))

@@ -3,13 +3,15 @@ package aop
 import (
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/mattn/go-isatty"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 type consoleColorModeValue int
@@ -275,7 +277,7 @@ func LoggerWithConfig(conf LoggerConfig) gin.HandlerFunc {
 			param.Path = path
 
 			// fmt.Fprint(out, formatter(param))
-			log.Println("I!", formatter(param))
+			logx.Info(strings.TrimSpace(formatter(param)))
 
 			// if c.Request.Method != "GET" {
 			// 	logger.Debug(readBody(rdr1))

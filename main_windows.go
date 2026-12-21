@@ -5,7 +5,6 @@ package main
 import (
 	"flag"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,6 +18,7 @@ import (
 	"flashcat.cloud/categraf/agent"
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/pkg/logoutput"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/pprof"
 )
 
@@ -38,7 +38,7 @@ func runAgent(ag *agent.Agent) {
 		logoutput.Init(config.Config.Load().Log)
 
 		if err := runService(ag); err != nil {
-			log.Fatalln("F! failed to run windows service:", err)
+			logx.Fatalf("failed to run windows service: %v", err)
 		}
 		return
 	}
@@ -56,7 +56,7 @@ func runService(ag *agent.Agent) error {
 	elog, err := eventlog.Open(name)
 	if err != nil {
 		// Run anyway: the event log only mirrors start and stop.
-		log.Printf("W! cannot open windows event log source %s: %v", name, err)
+		logx.Warnf("cannot open windows event log source %s: %v", name, err)
 	} else {
 		defer elog.Close()
 	}
@@ -134,7 +134,7 @@ loop:
 			default:
 			}
 		default:
-			log.Printf("W! unexpected windows service control request: %d", c.Cmd)
+			logx.Warnf("unexpected windows service control request: %d", c.Cmd)
 		}
 	}
 	// An in-flight reload and the module shutdown can both take a while.
@@ -171,7 +171,7 @@ func doOSsvc() {
 	// install service
 	if *flagWinSvcInstall {
 		if err := winsvc.InstallService(appPath, *flagWinSvcName, *flagWinSvcDesc); err != nil {
-			log.Fatalln("F! failed to install service:", *flagWinSvcName, "error:", err)
+			logx.Fatalf("failed to install service: %v error: %v", *flagWinSvcName, err)
 		}
 		fmt.Println("done")
 		os.Exit(0)
@@ -180,7 +180,7 @@ func doOSsvc() {
 	// uninstall service
 	if *flagWinSvcUninstall {
 		if err := winsvc.RemoveService(*flagWinSvcName); err != nil {
-			log.Fatalln("F! failed to uninstall service:", *flagWinSvcName, "error:", err)
+			logx.Fatalf("failed to uninstall service: %v error: %v", *flagWinSvcName, err)
 		}
 		fmt.Println("done")
 		os.Exit(0)
@@ -189,7 +189,7 @@ func doOSsvc() {
 	// start service
 	if *flagWinSvcStart {
 		if err := winsvc.StartService(*flagWinSvcName); err != nil {
-			log.Fatalln("F! failed to start service:", *flagWinSvcName, "error:", err)
+			logx.Fatalf("failed to start service: %v error: %v", *flagWinSvcName, err)
 		}
 		fmt.Println("done")
 		os.Exit(0)
@@ -198,7 +198,7 @@ func doOSsvc() {
 	// stop service
 	if *flagWinSvcStop && runtime.GOOS == "windows" {
 		if err := winsvc.StopService(*flagWinSvcName); err != nil {
-			log.Fatalln("F! failed to stop service:", *flagWinSvcName, "error:", err)
+			logx.Fatalf("failed to stop service: %v error: %v", *flagWinSvcName, err)
 		}
 		fmt.Println("done")
 		os.Exit(0)

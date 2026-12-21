@@ -3,10 +3,9 @@
 package agent
 
 import (
-	"log"
-
 	coreconfig "flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/ibex"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 const ibexBuilt = true
@@ -17,7 +16,7 @@ type IbexAgent struct {
 func NewIbexAgent() AgentModule {
 	c := coreconfig.Config.Load()
 	if c == nil || c.Ibex == nil || !c.Ibex.Enable {
-		log.Println("I! ibex agent disabled!")
+		logx.Info("ibex agent disabled!")
 		return nil
 	}
 	return &IbexAgent{}

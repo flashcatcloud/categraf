@@ -2,7 +2,6 @@ package agent
 
 import (
 	"errors"
-	"log"
 	"reflect"
 	"slices"
 	"sync"
@@ -13,6 +12,7 @@ import (
 	"flashcat.cloud/categraf/heartbeat"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/logoutput"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/writer"
 )
 
@@ -125,10 +125,10 @@ func (a *Agent) Start() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	log.Println("I! agent starting")
+	logx.Info("agent starting")
 	h, err := heartbeat.Prepare(config.Config.Load().Heartbeat)
 	if err != nil {
-		log.Printf("E! failed to create heartbeat client: %v", err)
+		logx.Errorf("failed to create heartbeat client: %v", err)
 	}
 	a.heartbeat = h
 	h.Start()
@@ -137,21 +137,21 @@ func (a *Agent) Start() {
 			continue
 		}
 		if err := agent.Start(); err != nil {
-			log.Printf("E! start [%T] err: [%+v]", agent, err)
+			logx.Errorf("start [%T] err: [%+v]", agent, err)
 		} else {
-			log.Printf("I! [%T] started", agent)
+			logx.Infof("[%T] started", agent)
 		}
 	}
 	a.running = true
 	a.syncWatch()
-	log.Println("I! agent started")
+	logx.Info("agent started")
 }
 
 func (a *Agent) Stop() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	log.Println("I! agent stopping")
+	logx.Info("agent stopping")
 	if a.running && a.shutdown != nil {
 		close(a.shutdown)
 	}
@@ -163,12 +163,12 @@ func (a *Agent) Stop() {
 			continue
 		}
 		if err := agent.Stop(); err != nil {
-			log.Printf("E! stop [%T] err: [%+v]", agent, err)
+			logx.Errorf("stop [%T] err: [%+v]", agent, err)
 		} else {
-			log.Printf("I! [%T] stopped", agent)
+			logx.Infof("[%T] stopped", agent)
 		}
 	}
-	log.Println("I! agent stopped")
+	logx.Info("agent stopped")
 }
 
 func (a *Agent) Reload() error { return a.ReloadFrom("SIGHUP") }
@@ -179,7 +179,7 @@ func (a *Agent) ReloadFrom(source string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.running {
-		log.Printf("W! config reload source=%s ignored: agent is not running", source)
+		logx.Warnf("config reload source=%s ignored: agent is not running", source)
 		return errNotRunning
 	}
 	before := a.agents[metricsModule]
@@ -301,7 +301,7 @@ type preparedMetrics struct {
 // prepare builds everything a reload needs while the previous configuration
 // stays active, and returns the function applying it after the switch.
 func (a *Agent) prepare(old, next *config.ConfigType, watched bool) (func() error, error) {
-	commitLog, err := logoutput.Prepare(next.Log)
+	commitLog, err := logoutput.Prepare(next.Log, next.LogLevel())
 	if err != nil {
 		return nil, &config.PrepareError{Reason: err.Error()}
 	}
@@ -482,7 +482,7 @@ func (a *Agent) reconcileModule(i int, m moduleSpec, next *config.ConfigType, pr
 	if active != nil && (!want || rebuild) {
 		if err := active.Stop(); err != nil {
 			if known && want {
-				log.Printf("W! [%T] is still stopping, will retry on the next reload: %v", active, err)
+				logx.Warnf("[%T] is still stopping, will retry on the next reload: %v", active, err)
 				return nil
 			}
 			if logs, ok := active.(*LogsAgent); ok {
@@ -551,7 +551,7 @@ func (a *Agent) reconcileModule(i int, m moduleSpec, next *config.ConfigType, pr
 			if known {
 				// Keep the instance: it reports stopping, so the next
 				// reload retries it.
-				log.Printf("E! [%T] is still not running, will retry on the next reload: %v", replacement, err)
+				logx.Errorf("[%T] is still not running, will retry on the next reload: %v", replacement, err)
 				a.agents[i] = replacement
 				return nil
 			}

@@ -148,7 +148,7 @@ func ParseReader(r io.Reader, header http.Header) (map[string]*dto.MetricFamily,
 	} else {
 		metricFamilies, err = parser.TextToMetricFamilies(reader)
 		if err != nil {
-			return nil, fmt.Errorf("E! reading text format failed: %s", err)
+			return nil, fmt.Errorf("reading text format failed: %s", err)
 		}
 	}
 	return metricFamilies, nil

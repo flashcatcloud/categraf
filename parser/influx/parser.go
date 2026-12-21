@@ -1,10 +1,10 @@
 package influx
 
 import (
-	"log"
 	"strings"
 	"time"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 	"flashcat.cloud/categraf/types/metric"
 	"github.com/influxdata/line-protocol/v2/lineprotocol"
@@ -34,7 +34,7 @@ func (p *Parser) Parse(input []byte, slist *types.SampleList) error {
 	for decoder.Next() {
 		m, err := nextMetric(decoder, p.precision, p.defaultTime)
 		if err != nil {
-			log.Println("E! failed to parse influx line:", string(input), err)
+			logx.Errorf("failed to parse influx line: %v %v", string(input), err)
 			continue
 		}
 		metrics = append(metrics, m)

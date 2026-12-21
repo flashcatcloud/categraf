@@ -3,7 +3,6 @@ package api
 import (
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"github.com/prometheus/prometheus/prompb"
 
 	"flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/writer"
 )
 
@@ -157,7 +157,7 @@ func openTSDB(c *gin.Context) {
 	series := make([]prompb.TimeSeries, 0, count)
 	for i := 0; i < len(list); i++ {
 		if err := list[i].Clean(ts); err != nil {
-			log.Println("clean opentsdb sample:", err)
+			logx.Debugf("clean opentsdb sample: %v", err)
 			if fail == 0 {
 				msg = fmt.Sprintf("%s , Error clean: %s", msg, err.Error())
 			}
@@ -180,7 +180,7 @@ func openTSDB(c *gin.Context) {
 
 		pt, err := list[i].ToProm()
 		if err != nil {
-			log.Println("convert opentsdb sample:", err)
+			logx.Debugf("convert opentsdb sample: %v", err)
 			if fail == 0 {
 				msg = fmt.Sprintf("%s , Error toprom: %s", msg, err.Error())
 			}
@@ -193,7 +193,7 @@ func openTSDB(c *gin.Context) {
 	}
 
 	if fail > 0 {
-		log.Println("opentsdb forwarder error, message:", string(bytes))
+		logx.Debugf("opentsdb forwarder error, message: %v", string(bytes))
 	}
 
 	writer.WriteTimeSeries(series)

@@ -2,7 +2,7 @@ package agent
 
 import (
 	"bytes"
-	"log"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -11,6 +11,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -73,9 +74,8 @@ func TestWaitStoppedWaitsForGatherInProgress(t *testing.T) {
 
 func TestWaitStoppedTimesOut(t *testing.T) {
 	var buf bytes.Buffer
-	prevOut := log.Writer()
-	log.SetOutput(&buf)
-	defer log.SetOutput(prevOut)
+	logx.SetOutput(&buf)
+	defer logx.SetOutput(os.Stderr)
 
 	ma, in, r := startSlowReader(t)
 	defer func() {

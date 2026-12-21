@@ -3,9 +3,8 @@
 package agent
 
 import (
-	"log"
-
 	coreconfig "flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/prometheus"
 )
 
@@ -18,7 +17,7 @@ type PrometheusAgent struct {
 func NewPrometheusAgent() AgentModule {
 	c := coreconfig.Config.Load()
 	if c == nil || c.Prometheus == nil || !c.Prometheus.Enable {
-		log.Println("I! prometheus scraping disabled!")
+		logx.Info("prometheus scraping disabled!")
 		return nil
 	}
 	return &PrometheusAgent{}
@@ -51,6 +50,6 @@ func (pa *PrometheusAgent) Stop() error {
 		pa.stopPending = true
 		return err
 	}
-	log.Println("I! prometheus scraping stopped!")
+	logx.Info("prometheus scraping stopped!")
 	return nil
 }

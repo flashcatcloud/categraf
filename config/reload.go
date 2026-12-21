@@ -1,9 +1,10 @@
 package config
 
 import (
+	"context"
 	"errors"
 	"io/fs"
-	"log"
+	"log/slog"
 	"reflect"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"flashcat.cloud/categraf/pkg/cfg"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 var reloadMu sync.Mutex
@@ -67,16 +69,16 @@ func WatchReadFailed(keys []string) {
 func recordReload(source string, changed, deferred []string, err error, degraded int64) {
 	s := ReloadMetrics()
 	s.Degraded = degraded
-	level, result, reason := "I!", "success", "-"
+	level, result, reason := slog.LevelInfo, "success", "-"
 	if err != nil {
-		level, result, reason = "E!", "failure", err.Error()
+		level, result, reason = slog.LevelError, "failure", err.Error()
 		s.Failure++
 	} else {
 		s.Success++
 		s.LastSuccess = time.Now().Unix()
 	}
 	stats.Store(&s)
-	log.Printf("%s config reload source=%s result=%s reason=%q changed=%v deferred=%v degraded=%d", level, source, result, reason, changed, deferred, s.Degraded)
+	logx.Logger().Log(context.Background(), level, "config reload", "source", source, "result", result, "reason", reason, "changed", changed, "deferred", deferred, "degraded", s.Degraded)
 }
 
 // ReloadInputs audits a local-only batch without reading or publishing the
@@ -138,7 +140,7 @@ func Reload(source string, prepare func(previous, target *ConfigType) (apply fun
 	}
 	changed = append(changed, deferred...)
 	if len(deferred) > 0 {
-		log.Printf("W! %v 需重启生效", deferred)
+		logx.Warnf("%v 需重启生效", deferred)
 	}
 	validation := candidate.validate()
 	if validation == nil {
@@ -179,7 +181,7 @@ func Reload(source string, prepare func(previous, target *ConfigType) (apply fun
 	for _, key := range fields {
 		switch key {
 		case "ibex.enable", "ibex.servers", "http.address", "writers.url", "writers", "heartbeat.url", "http_provider.remote_url", "global.providers":
-			log.Printf("W! config reload high impact field=%s", key)
+			logx.Warn("config reload high impact", "field", key)
 		}
 	}
 	familyChanged := PluginFamilyChanged(old, &next) || slices.ContainsFunc(NetworkModules, func(name string) bool {
@@ -339,6 +341,6 @@ func (c *ConfigType) checkPersistLimits(enabledInFile bool) error {
 	if strict {
 		return errors.New("invalid " + bad[0])
 	}
-	log.Printf("W! ignoring invalid %s: writer_opt.persist is disabled", strings.Join(bad, ", "))
+	logx.Warnf("ignoring invalid %s: writer_opt.persist is disabled", strings.Join(bad, ", "))
 	return nil
 }

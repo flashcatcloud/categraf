@@ -3,7 +3,6 @@ package prometheus
 import (
 	"bytes"
 	"io"
-	"log"
 	"math"
 	"mime"
 	"net/http"
@@ -11,6 +10,7 @@ import (
 	dto "github.com/prometheus/client_model/go"
 
 	"flashcat.cloud/categraf/pkg/filter"
+	"flashcat.cloud/categraf/pkg/logx"
 	util "flashcat.cloud/categraf/pkg/metrics"
 	"flashcat.cloud/categraf/types"
 )
@@ -158,7 +158,7 @@ func (p *Parser) Parse(buf []byte, slist *types.SampleList) error {
 				}
 
 				if err := p.parse(reader, slist); err != nil {
-					log.Println("E! parse metrics failed, error:", err)
+					logx.Errorf("parse metrics failed, error: %v", err)
 				}
 			}
 		}

@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"log"
 	"maps"
 	"slices"
 	"sort"
@@ -115,6 +114,7 @@ import (
 	_ "flashcat.cloud/categraf/inputs/x509_cert"
 	_ "flashcat.cloud/categraf/inputs/xskyapi"
 	_ "flashcat.cloud/categraf/inputs/zookeeper"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 type MetricsAgent struct {
@@ -191,7 +191,7 @@ func (r *Readers) Iter() map[string]map[string]*InputReader {
 func NewMetricsAgent() AgentModule {
 	ma, err := newMetricsAgent(config.Config.Load())
 	if err != nil {
-		log.Println("E! failed to initialize input providers")
+		logx.Error("failed to initialize input providers")
 		return nil
 	}
 	return ma
@@ -241,7 +241,7 @@ func (ma *MetricsAgent) readProvider(p inputs.Provider, snapshot *config.ConfigT
 		if !startup {
 			return nil, err
 		}
-		log.Println("E! failed to load input provider configuration")
+		logx.Error("failed to load input provider configuration")
 	}
 	names, err := p.GetInputs()
 	if err != nil {
@@ -259,7 +259,7 @@ func (ma *MetricsAgent) readProvider(p inputs.Provider, snapshot *config.ConfigT
 		}
 		c.files, err = p.GetInputConfig(name)
 		if err != nil {
-			log.Printf("E! failed to read %s, skipping new plugin configuration", c.name)
+			logx.Errorf("failed to read %s, skipping new plugin configuration", c.name)
 			c.skip = true
 			c.readFailed = p.Name() == "local"
 		}
@@ -330,7 +330,7 @@ func (ma *MetricsAgent) prepareInputs(next *config.ConfigType, replacing, family
 					if _, err := p.LoadInputConfig(c.files, creator()); err == nil {
 						continue
 					}
-					log.Printf("E! failed to decode %s, checking last good configuration", c.name)
+					logx.Errorf("failed to decode %s, checking last good configuration", c.name)
 					group[i].skip = true
 				}
 				readers, _ := ma.InputReaders.GetInput(c.name)
@@ -442,7 +442,7 @@ func (ma *MetricsAgent) stageFamilyInputs(configs []inputConfig) error {
 			continue
 		}
 		if err != nil && inputChecksum(c.files) != old.checksum {
-			log.Printf("W! failed to initialize %s, retrying last good configuration", c.name)
+			logx.Warnf("failed to initialize %s, retrying last good configuration", c.name)
 			c.files = old.localFiles
 			in, err = prepare(c.files)
 		}
@@ -466,7 +466,7 @@ func (ma *MetricsAgent) applyInputs(configs []inputConfig, replacing, intervalCh
 					p.StopReloader()
 					cached, err := ma.cachedInputs(p)
 					if err != nil {
-						log.Println("E! failed to read the inputs of provider:", p.Name())
+						logx.Errorf("failed to read the inputs of provider: %v", p.Name())
 						continue
 					}
 					configs = slices.DeleteFunc(configs, func(c inputConfig) bool {
@@ -622,8 +622,7 @@ func (ma *MetricsAgent) WaitStopped(timeout time.Duration) {
 				}
 			}
 			sort.Strings(running)
-			log.Printf("W! %d inputs are still gathering after %s, samples they produce from now on are dropped: %s",
-				len(running), timeout, strings.Join(running, ", "))
+			logx.Warnf("%d inputs are still gathering after %s, samples they produce from now on are dropped: %s", len(running), timeout, strings.Join(running, ", "))
 			return
 		}
 	}
@@ -649,7 +648,7 @@ func (ma *MetricsAgent) registerInput(name string, configs []cfg.ConfigWithForma
 
 	creator, has := inputs.InputCreators[inputKey]
 	if !has {
-		log.Println("E! input:", name, "not supported")
+		logx.Errorf("input: %v not supported", name)
 		return errors.New("input not supported")
 	}
 
@@ -660,12 +659,12 @@ func (ma *MetricsAgent) registerInput(name string, configs []cfg.ConfigWithForma
 		}
 	}
 	if idx == -1 {
-		log.Println("E! input provider:", typ, "not found")
+		logx.Errorf("input provider: %v not found", typ)
 		// hint and panic next line
 	}
 	newInputs, err := ma.InputProviders[idx].LoadInputConfig(configs, creator())
 	if err != nil {
-		log.Println("E! failed to load configuration of plugin:", name)
+		logx.Errorf("failed to load configuration of plugin: %v", name)
 		return errors.New("cannot decode configuration")
 	}
 
@@ -707,22 +706,20 @@ func prepareInput(name, sum string, input inputs.Input, requireAll bool) error {
 	// HTTP provider fragment alike: a rejected input or fragment is not
 	// started.
 	if err = inputs.PrepareInputFamily(name, input); err != nil {
-		log.Printf("E! failed to init input: %s[checksum:%s] error: %v", name, sum, err)
+		logx.Errorf("failed to init input: %s[checksum:%s] error: %v", name, sum, err)
 		return err
 	}
 	if err = input.InitInternalConfig(); err != nil {
-		log.Printf("E! failed to init input: %s (%T)", name, err)
+		logx.Errorf("failed to init input: %s (%T)", name, err)
 		return err
 	}
 
 	if err = inputs.MayInit(input); err != nil {
 		if !errors.Is(err, types.ErrInstancesEmpty) {
-			log.Printf("E! failed to init input: %s (%T)", name, err)
+			logx.Errorf("failed to init input: %s (%T)", name, err)
 		} else {
-			if config.Config.Load().DebugMode {
-				_, inputKey := inputs.ParseInputName(name)
-				log.Println("W! no instances for input: ", inputKey)
-			}
+			_, inputKey := inputs.ParseInputName(name)
+			logx.Debugf("no instances for input: %s", inputKey)
 		}
 		inputs.MayDrop(input)
 		return err
@@ -734,14 +731,14 @@ func prepareInput(name, sum string, input inputs.Input, requireAll bool) error {
 		var initErr error
 		for i := 0; i < len(instances); i++ {
 			if err := instances[i].InitInternalConfig(); err != nil {
-				log.Printf("E! failed to init input: %s (%T)", name, err)
+				logx.Errorf("failed to init input: %s (%T)", name, err)
 				initErr = err
 				continue
 			}
 
 			if err := inputs.MayInit(instances[i]); err != nil {
 				if !errors.Is(err, types.ErrInstancesEmpty) {
-					log.Printf("E! failed to init input: %s (%T)", name, err)
+					logx.Errorf("failed to init input: %s (%T)", name, err)
 					initErr = err
 				}
 				continue
@@ -756,10 +753,8 @@ func prepareInput(name, sum string, input inputs.Input, requireAll bool) error {
 			return initErr
 		}
 		if empty {
-			if config.Config.Load().DebugMode {
-				_, inputKey := inputs.ParseInputName(name)
-				log.Printf("W! no instances for input:%s", inputKey)
-			}
+			_, inputKey := inputs.ParseInputName(name)
+			logx.Debugf("no instances for input: %s", inputKey)
 			inputs.MayDrop(input)
 			if initErr != nil {
 				return initErr
@@ -801,7 +796,7 @@ func (ma *MetricsAgent) startReader(name, sum string, input inputs.Input, files 
 	}
 	go reader.startInput()
 	ma.InputReaders.Add(name, sum, reader)
-	log.Println("I! input:", name, "started")
+	logx.Infof("input: %v started", name)
 	return reader
 }
 
@@ -814,9 +809,9 @@ func (ma *MetricsAgent) DeregisterInput(name string, sum string) {
 			}
 		}
 		ma.InputReaders.Del(name, sum)
-		log.Printf("I! input: %s[checksum:%s] stopped", name, sum)
+		logx.Infof("input: %s[checksum:%s] stopped", name, sum)
 	} else {
-		log.Printf("W! dereigster input name [%s] not found", name)
+		logx.Warnf("dereigster input name [%s] not found", name)
 	}
 }
 
@@ -864,7 +859,7 @@ func (ma *MetricsAgent) reloadInputs(keys []string, retry func(string)) error {
 				continue
 			}
 			if inputs.InputCreators[key] == nil {
-				log.Printf("W! ignoring unsupported input %s", name)
+				logx.Warnf("ignoring unsupported input %s", name)
 				continue
 			}
 			files, err := p.GetInputConfig(key)
@@ -902,7 +897,7 @@ func (ma *MetricsAgent) replaceLocalInput(p inputs.Provider, key string, files [
 	name := inputs.FormatInputName("local", key)
 	creator := inputs.InputCreators[key]
 	if creator == nil {
-		log.Printf("W! ignoring unsupported input %s", name)
+		logx.Warnf("ignoring unsupported input %s", name)
 		return nil
 	}
 	readers, _ := ma.InputReaders.GetInput(name)
@@ -921,7 +916,7 @@ func (ma *MetricsAgent) replaceLocalInput(p inputs.Provider, key string, files [
 		// Every full reload offers the same files again. Retrying an edit
 		// that already failed would stop the running listener each time.
 		if exclusive && old.failedChecksum == sum && old.failedInitKey == initKey {
-			log.Printf("W! input %s: configuration on disk failed to initialize before, previous configuration keeps running until the files change", name)
+			logx.Warnf("input %s: configuration on disk failed to initialize before, previous configuration keeps running until the files change", name)
 			return nil
 		}
 		kept = "previous configuration keeps running"
@@ -972,7 +967,7 @@ func (ma *MetricsAgent) replaceLocalInput(p inputs.Provider, key string, files [
 // inputFailure logs that the new configuration of an input was not applied
 // and what runs instead, and returns the reason for the reload audit.
 func inputFailure(name, reason, outcome string) error {
-	log.Printf("E! input %s: new configuration not applied (%s), %s", name, reason, outcome)
+	logx.Errorf("input %s: new configuration not applied (%s), %s", name, reason, outcome)
 	return fmt.Errorf("input %s: %s", name, reason)
 }
 

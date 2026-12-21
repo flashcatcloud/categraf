@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"log"
 	"os/exec"
 	"os/user"
 	"path"
@@ -20,6 +19,7 @@ import (
 	"github.com/toolkits/pkg/sys"
 
 	"flashcat.cloud/categraf/ibex/client"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 type Task struct {
@@ -117,7 +117,7 @@ func (t *Task) GetStdout() string {
 		b := buf.Bytes()
 		decoded, err := ansiToUtf8(b)
 		if err != nil {
-			log.Printf("E! convert out to windows-ansi fail: %v", err)
+			logx.Errorf("convert out to windows-ansi fail: %v", err)
 			out = string(b)
 		}
 		out = decoded
@@ -140,7 +140,7 @@ func (t *Task) GetStderr() string {
 		b := buf.Bytes()
 		decoded, err := ansiToUtf8(b)
 		if err != nil {
-			log.Printf("E! convert out to windows-ansi fail: %v", err)
+			logx.Errorf("convert out to windows-ansi fail: %v", err)
 			out = string(b)
 		}
 		out = decoded
@@ -193,15 +193,15 @@ func (t *Task) loadResult() {
 
 	status, err := file.ReadStringTrim(doneFlag)
 	if err != nil {
-		log.Printf("E! read file %s fail %v", doneFlag, err)
+		logx.Errorf("read file %s fail %v", doneFlag, err)
 	}
 	stdout, err := file.ReadString(stdoutFile)
 	if err != nil {
-		log.Printf("E! read file %s fail %v", stdoutFile, err)
+		logx.Errorf("read file %s fail %v", stdoutFile, err)
 	}
 	stderr, err := file.ReadString(stderrFile)
 	if err != nil {
-		log.Printf("E! read file %s fail %v", stderrFile, err)
+		logx.Errorf("read file %s fail %v", stderrFile, err)
 	}
 
 	t.Lock()
@@ -219,7 +219,7 @@ func (t *Task) prepare() error {
 	IdDir := filepath.Join(t.dir(), fmt.Sprint(t.Id))
 	err := file.EnsureDir(IdDir)
 	if err != nil {
-		log.Printf("E! mkdir -p %s fail: %v", IdDir, err)
+		logx.Errorf("mkdir -p %s fail: %v", IdDir, err)
 		return err
 	}
 
@@ -229,21 +229,21 @@ func (t *Task) prepare() error {
 		argsFile := filepath.Join(IdDir, "args")
 		args, err := file.ReadStringTrim(argsFile)
 		if err != nil {
-			log.Printf("E! read %s fail %v", argsFile, err)
+			logx.Errorf("read %s fail %v", argsFile, err)
 			return err
 		}
 
 		accountFile := filepath.Join(IdDir, "account")
 		account, err := file.ReadStringTrim(accountFile)
 		if err != nil {
-			log.Printf("E! read %s fail %v", accountFile, err)
+			logx.Errorf("read %s fail %v", accountFile, err)
 			return err
 		}
 
 		stdinFile := path.Join(IdDir, "stdin")
 		stdin, err := file.ReadStringTrim(stdinFile)
 		if err != nil {
-			log.Printf("E: read %s fail %v", stdinFile, err)
+			logx.Errorf("read %s fail %v", stdinFile, err)
 			return err
 		}
 
@@ -255,7 +255,7 @@ func (t *Task) prepare() error {
 		// 从远端读取，再写入磁盘
 		script, args, account, stdin, err := client.Meta(t.Id)
 		if err != nil {
-			log.Println("E! query task meta fail:", err)
+			logx.Errorf("query task meta fail: %v", err)
 			return err
 		}
 
@@ -265,14 +265,14 @@ func (t *Task) prepare() error {
 			// if change to powershell , not convert script and stdin to ANSI and CRLF
 			encodedStdin, err := utf8ToAnsi(stdin)
 			if err != nil {
-				log.Printf("E! convert stdin[%s] to windows-ansi fail: %v", stdin, err)
+				logx.Errorf("convert stdin[%s] to windows-ansi fail: %v", stdin, err)
 				return err
 			}
 			stdin = encodedStdin
 
 			encodedArgs, err := utf8ToAnsi(args)
 			if err != nil {
-				log.Printf("E! convert args[%s] to windows-ansi fail: %v", args, err)
+				logx.Errorf("convert args[%s] to windows-ansi fail: %v", args, err)
 				return err
 			}
 			args = encodedArgs
@@ -281,26 +281,26 @@ func (t *Task) prepare() error {
 			script = strings.ReplaceAll(script, "\n", "\r\n")
 			encodedScript, err := utf8ToAnsi(script)
 			if err != nil {
-				log.Printf("E! convert script to windows-ansi fail: %v", err)
+				logx.Errorf("convert script to windows-ansi fail: %v", err)
 				return err
 			}
 
 			scriptFile := filepath.Join(IdDir, "script.bat")
 			_, err = file.WriteString(scriptFile, fmt.Sprintf("@echo off\r\n%s", encodedScript))
 			if err != nil {
-				log.Printf("E! write script to %s fail: %v", scriptFile, err)
+				logx.Errorf("write script to %s fail: %v", scriptFile, err)
 				return err
 			}
 		default:
 			scriptFile := filepath.Join(IdDir, "script")
 			_, err = file.WriteString(scriptFile, script)
 			if err != nil {
-				log.Printf("E! write script to %s fail: %v", scriptFile, err)
+				logx.Errorf("write script to %s fail: %v", scriptFile, err)
 				return err
 			}
 			out, err := sys.CmdOutTrim("chmod", "+x", scriptFile)
 			if err != nil {
-				log.Printf("E! chmod +x %s fail %v. output: %s", scriptFile, err, out)
+				logx.Errorf("chmod +x %s fail %v. output: %s", scriptFile, err, out)
 				return err
 			}
 		}
@@ -308,27 +308,27 @@ func (t *Task) prepare() error {
 		argsFile := filepath.Join(IdDir, "args")
 		_, err = file.WriteString(argsFile, args)
 		if err != nil {
-			log.Printf("E! write args to %s fail: %v", argsFile, err)
+			logx.Errorf("write args to %s fail: %v", argsFile, err)
 			return err
 		}
 
 		accountFile := filepath.Join(IdDir, "account")
 		_, err = file.WriteString(accountFile, account)
 		if err != nil {
-			log.Printf("E! write account to %s fail: %v", accountFile, err)
+			logx.Errorf("write account to %s fail: %v", accountFile, err)
 			return err
 		}
 
 		stdinFile := path.Join(IdDir, "stdin")
 		_, err = file.WriteString(stdinFile, stdin)
 		if err != nil {
-			log.Printf("E: write tags to %s fail: %v", stdinFile, err)
+			logx.Errorf("write tags to %s fail: %v", stdinFile, err)
 			return err
 		}
 
 		_, err = file.WriteString(writeFlag, "")
 		if err != nil {
-			log.Printf("E! create %s flag file fail: %v", writeFlag, err)
+			logx.Errorf("create %s flag file fail: %v", writeFlag, err)
 			return err
 		}
 
@@ -471,7 +471,7 @@ func (t *Task) handleTermination(cmd *exec.Cmd, stop <-chan struct{}, done chan<
 		case reason := <-t.terminationRequests:
 			t.SetStatus("killing")
 			if err := t.killCommand(cmd); err != nil {
-				log.Printf("W! terminate process group of task[%d] for %s request failed: %v", t.Id, reason, err)
+				logx.Warnf("terminate process group of task[%d] for %s request failed: %v", t.Id, reason, err)
 				continue
 			}
 			result.signaled = true
@@ -487,13 +487,13 @@ func (t *Task) run(clock int64) {
 	}()
 
 	if err := t.prepare(); err != nil {
-		log.Printf("E! prepare task[%d] failed: %v", t.Id, err)
+		logx.Errorf("prepare task[%d] failed: %v", t.Id, err)
 		return
 	}
 
 	cmd, err := t.newCommand()
 	if err != nil {
-		log.Printf("E! build command of task[%d] failed: %v", t.Id, err)
+		logx.Errorf("build command of task[%d] failed: %v", t.Id, err)
 		return
 	}
 	t.Lock()
@@ -501,7 +501,7 @@ func (t *Task) run(clock int64) {
 	t.Unlock()
 
 	if err = t.startCommand(cmd); err != nil {
-		log.Printf("E! cannot start cmd of task[%d]: %v", t.Id, err)
+		logx.Errorf("cannot start cmd of task[%d]: %v", t.Id, err)
 		return
 	}
 	t.Lock()
@@ -521,23 +521,23 @@ func (t *Task) run(clock int64) {
 	close(stopTermination)
 	termination := <-terminationDone
 	if errors.Is(waitErr, exec.ErrWaitDelay) {
-		log.Printf("W! task[%d] output drain exceeded %s; stdout/stderr may be truncated", t.Id, ibexDrainGrace())
+		logx.Warnf("task[%d] output drain exceeded %s; stdout/stderr may be truncated", t.Id, ibexDrainGrace())
 	}
 
 	// Ibex tasks are one-shot jobs. Clean up descendants that stayed in the
 	// task's process group after the main process exited. An error here usually
 	// means that the process group is already gone.
 	if err := t.killCommand(cmd); err == nil {
-		log.Printf("W! cleaned remaining process group of task[%d] after main process exit; stdout/stderr may be truncated", t.Id)
+		logx.Warnf("cleaned remaining process group of task[%d] after main process exit; stdout/stderr may be truncated", t.Id)
 	}
 
 	status = statusFor(waitErr, cmd, termination)
 	if status == "success" {
-		log.Printf("D! process of task[%d] done", t.Id)
+		logx.Debugf("process of task[%d] done", t.Id)
 	} else if status == "killed" {
-		log.Printf("D! process of task[%d] killed", t.Id)
+		logx.Debugf("process of task[%d] killed", t.Id)
 	} else {
-		log.Printf("D! process of task[%d] return error: %v", t.Id, waitErr)
+		logx.Debugf("process of task[%d] return error: %v", t.Id, waitErr)
 	}
 }
 
@@ -581,10 +581,10 @@ func (t *Task) flushOutput() {
 	stdoutFile := filepath.Join(metaDir, fmt.Sprint(t.Id), "stdout")
 	stderrFile := filepath.Join(metaDir, fmt.Sprint(t.Id), "stderr")
 	if _, err := file.WriteString(stdoutFile, t.GetStdout()); err != nil {
-		log.Printf("E! write task[%d] stdout failed: %v", t.Id, err)
+		logx.Errorf("write task[%d] stdout failed: %v", t.Id, err)
 	}
 	if _, err := file.WriteString(stderrFile, t.GetStderr()); err != nil {
-		log.Printf("E! write task[%d] stderr failed: %v", t.Id, err)
+		logx.Errorf("write task[%d] stderr failed: %v", t.Id, err)
 	}
 }
 
@@ -592,7 +592,7 @@ func persistResult(t *Task, clock int64, status string) {
 	metadir := t.dir()
 	doneFlag := filepath.Join(metadir, fmt.Sprint(t.Id), fmt.Sprintf("%d.done", clock))
 	if _, err := file.WriteString(doneFlag, status); err != nil {
-		log.Printf("E! persist result of task[%d] failed: %v", t.Id, err)
+		logx.Errorf("persist result of task[%d] failed: %v", t.Id, err)
 	}
 }
 

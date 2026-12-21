@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
@@ -15,6 +15,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/pkg/aop"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // switchTimeout bounds the wait for requests in progress on a replaced server.
@@ -46,7 +47,7 @@ func Shutdown(timeout time.Duration) {
 		return
 	}
 	ep.stop(timeout, true)
-	log.Println("I! http server stopped")
+	logx.Info("http server stopped")
 }
 
 // Start binds the push API of the active configuration and serves it in the
@@ -83,7 +84,7 @@ func Prepare(_, next *config.ConfigType) (commit, abort func(), err error) {
 		return func() {
 			if take(cur, nil) {
 				cur.stop(switchTimeout, true)
-				log.Println("I! http server stopped listening on:", cur.addr)
+				logx.Infof("http server stopped listening on: %v", cur.addr)
 			}
 		}, noop, nil
 	}
@@ -125,11 +126,11 @@ func Prepare(_, next *config.ConfigType) (commit, abort func(), err error) {
 		ep.serve()
 		switch {
 		case cur == nil:
-			log.Println("I! http server listening on:", addr)
+			logx.Infof("http server listening on: %v", addr)
 		case cur.addr != addr:
-			log.Printf("I! http server listen address changed from %s to %s", cur.addr, addr)
+			logx.Infof("http server listen address changed from %s to %s", cur.addr, addr)
 		default:
-			log.Println("I! http server rebuilt on:", addr)
+			logx.Infof("http server rebuilt on: %v", addr)
 		}
 		if cur != nil {
 			cur.stop(switchTimeout, owned)
@@ -159,6 +160,13 @@ type endpoint struct {
 
 	// fresh holds the connections that have not delivered a request yet.
 	fresh sync.Map
+}
+
+func init() {
+	// gin prints routes and warnings in debug run mode; keep them in the
+	// process log.
+	gin.DefaultWriter = logx.NewWriter(logx.Logger(), slog.LevelDebug)
+	gin.DefaultErrorWriter = logx.NewWriter(logx.Logger(), slog.LevelError)
 }
 
 func newEndpoint(conf config.HTTP, addr string, ln *sharedListener) *endpoint {
@@ -216,7 +224,7 @@ func (e *endpoint) serve() {
 			err = e.srv.Serve(e.gate)
 		}
 		if err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
-			log.Println("E! http server stopped:", err)
+			logx.Errorf("http server stopped: %v", err)
 		}
 	}()
 }
@@ -248,7 +256,7 @@ func (e *endpoint) stop(timeout time.Duration, release bool) {
 		break
 	}
 	if err := e.srv.Shutdown(ctx); err != nil {
-		log.Println("W! http server shutdown:", err)
+		logx.Warnf("http server shutdown: %v", err)
 		_ = e.srv.Close()
 	}
 }

@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -25,6 +24,7 @@ import (
 	"github.com/prometheus/prometheus/prompb"
 
 	"flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/writer/persistqueue"
 )
 
@@ -296,7 +296,7 @@ func preparePersist(list []Writer, cfg config.WriterPersist, batch int, existing
 				// Same url, basic auth, headers and TLS identity: the same
 				// destination configured twice. Send once, as without
 				// persistence.
-				log.Printf("W! writer %s is configured more than once with the same url, basic auth, headers and TLS identity; using one queue (dir %s)", label, d)
+				logx.Warnf("writer %s is configured more than once with the same url, basic auth, headers and TLS identity; using one queue (dir %s)", label, d)
 				continue
 			}
 			return nil, fmt.Errorf("writers %s and %s use the same queue dir %s, set a distinct persist_queue_id", writerLabel(other.Opts.Url), label, d)
@@ -331,7 +331,7 @@ func preparePersist(list []Writer, cfg config.WriterPersist, batch int, existing
 			q = prev.q
 		} else {
 			if prev, ok := persistqueue.ReadMetainfoWriter(dir); ok && prev != name {
-				log.Printf("W! writer queue %s: dir was last used by %s, its pending data will be sent to %s", name, prev, label)
+				logx.Warnf("writer queue %s: dir was last used by %s, its pending data will be sent to %s", name, prev, label)
 			}
 			var err error
 			q, err = persistqueue.Open(options)
@@ -358,8 +358,7 @@ func preparePersist(list []Writer, cfg config.WriterPersist, batch int, existing
 		}
 		p.senders = append(p.senders, s)
 		st := q.Stats()
-		log.Printf("I! writer queue %s: enabled, dir=%s max_disk_usage=%d bytes, pending on disk=%d bytes",
-			name, dir, limit, st.DiskPendingBytes)
+		logx.Infof("writer queue %s: enabled, dir=%s max_disk_usage=%d bytes, pending on disk=%d bytes", name, dir, limit, st.DiskPendingBytes)
 	}
 	return p, nil
 }
@@ -383,14 +382,13 @@ func reportOrphanQueues(dataDir string, used map[string]bool) {
 		}
 		size := persistqueue.ChunkBytes(dir)
 		if size == 0 {
-			log.Printf("I! writer queue dir %s was written by %s, no configured writer uses it and it holds no data; it can be removed", dir, name)
+			logx.Infof("writer queue dir %s was written by %s, no configured writer uses it and it holds no data; it can be removed", dir, name)
 			continue
 		}
-		log.Printf("W! writer queue dir %s (%d bytes of chunks) was written by %s and no configured writer uses it now, "+
+		logx.Warnf("writer queue dir %s (%d bytes of chunks) was written by %s and no configured writer uses it now, "+
 			"because the writer was removed or its url, basic auth, headers or TLS client certificate changed. Its data will not be sent. "+
 			"To send it with a writer, add persist_queue_id = %q to that writer only if the data belongs to the writer's current tenant; "+
-			"otherwise remove the directory",
-			dir, size, name, e.Name())
+			"otherwise remove the directory", dir, size, name, e.Name())
 	}
 }
 
@@ -441,7 +439,7 @@ func (p *persistState) dropClosed(n int) {
 	now := time.Now().UnixNano()
 	last := p.lastCloseDropLog.Load()
 	if (last == 0 || now-last >= int64(dropLogEvery)) && p.lastCloseDropLog.CompareAndSwap(last, now) {
-		log.Printf("W! writer queues are closed, dropped series written too late (%d in total)", total)
+		logx.Warnf("writer queues are closed, dropped series written too late (%d in total)", total)
 	}
 }
 
@@ -461,7 +459,7 @@ func (p *persistState) packLocked(ts []prompb.TimeSeries) {
 	data, err := req.Marshal()
 	if err != nil {
 		p.encodeErrors.Add(1)
-		log.Printf("E! marshal %d series for writer queues failed: %v", len(ts), err)
+		logx.Errorf("marshal %d series for writer queues failed: %v", len(ts), err)
 		return
 	}
 	block := snappy.Encode(nil, data)
@@ -494,7 +492,7 @@ func (s *persistSender) push(block []byte) {
 	defer s.pushErrMu.Unlock()
 	if time.Since(s.lastPushErrLog) >= dropLogEvery {
 		s.lastPushErrLog = time.Now()
-		log.Printf("E! writer queue %s: drop block of %d bytes: %v", s.name, len(block), err)
+		logx.Errorf("writer queue %s: drop block of %d bytes: %v", s.name, len(block), err)
 	}
 }
 
@@ -547,8 +545,7 @@ func (s *persistSender) run() {
 				s.sentBlocks.Add(1)
 				if streak > 0 {
 					st := s.q.Stats()
-					log.Printf("I! writer %s: recovered after %d failed attempts in %s, pending on disk %d bytes",
-						s.name, streak, time.Since(failingSince).Round(time.Second), st.DiskPendingBytes)
+					logx.Infof("writer %s: recovered after %d failed attempts in %s, pending on disk %d bytes", s.name, streak, time.Since(failingSince).Round(time.Second), st.DiskPendingBytes)
 					streak = 0
 				}
 				break
@@ -563,8 +560,7 @@ func (s *persistSender) run() {
 				s.droppedBlocks.Add(1)
 				if time.Since(lastDropLog) >= dropLogEvery {
 					lastDropLog = time.Now()
-					log.Printf("W! writer %s: dropped block of %d bytes, remote rejected it with a non-retryable error: %s (total dropped %d)",
-						s.name, len(it.Data), describeSendErr(err, s.secrets), s.droppedBlocks.Load())
+					logx.Warnf("writer %s: dropped block of %d bytes, remote rejected it with a non-retryable error: %s (total dropped %d)", s.name, len(it.Data), describeSendErr(err, s.secrets), s.droppedBlocks.Load())
 				}
 				break
 			}
@@ -575,8 +571,7 @@ func (s *persistSender) run() {
 			if streak == 1 || time.Since(lastFailLog) >= failureLogEvery {
 				lastFailLog = time.Now()
 				st := s.q.Stats()
-				log.Printf("W! writer %s: send failed (%d attempts so far), will retry in %s: %s; pending on disk %d bytes, in memory %d blocks",
-					s.name, streak, backoff, describeSendErr(err, s.secrets), st.DiskPendingBytes, st.MemoryBlocks)
+				logx.Warnf("writer %s: send failed (%d attempts so far), will retry in %s: %s; pending on disk %d bytes, in memory %d blocks", s.name, streak, backoff, describeSendErr(err, s.secrets), st.DiskPendingBytes, st.MemoryBlocks)
 			}
 			if !s.sleep(s.stop, backoff) {
 				return
@@ -587,8 +582,7 @@ func (s *persistSender) run() {
 				// the queue; move on to the oldest remaining block. The failed
 				// attempts belong to that block, so the next block starts a
 				// new streak and a later "recovered" log does not count them.
-				log.Printf("I! writer %s: block being retried was dropped from the queue after %d failed attempts in %s, continue with the oldest remaining block",
-					s.name, streak, time.Since(failingSince).Round(time.Second))
+				logx.Infof("writer %s: block being retried was dropped from the queue after %d failed attempts in %s, continue with the oldest remaining block", s.name, streak, time.Since(failingSince).Round(time.Second))
 				streak = 0
 				break
 			}
@@ -611,7 +605,7 @@ func (p *persistState) stopLoopRead() {
 	select {
 	case <-p.loopDone:
 	case <-time.After(5 * time.Second):
-		log.Println("W! timed out waiting for the writer queue reader to stop")
+		logx.Warn("timed out waiting for the writer queue reader to stop")
 	}
 }
 
@@ -670,9 +664,9 @@ func (p *persistState) closeQueues() {
 func (s *persistSender) closeQueue() {
 	st := s.q.Stats()
 	if err := s.q.Close(); err != nil {
-		log.Printf("W! writer queue %s: close: %v", s.name, err)
+		logx.Warnf("writer queue %s: close: %v", s.name, err)
 	}
-	log.Printf("I! writer queue %s: closed, pending on disk %d bytes", s.name, st.DiskPendingBytes+st.MemoryBytes)
+	logx.Infof("writer queue %s: closed, pending on disk %d bytes", s.name, st.DiskPendingBytes+st.MemoryBytes)
 }
 
 // registerMetrics exposes per-writer queue metrics through the default
@@ -738,7 +732,7 @@ func (s *persistSender) registerMetrics(reg prometheus.Registerer) {
 	}
 	for _, c := range collectors {
 		if err := reg.Register(c); err != nil {
-			log.Printf("W! register writer queue metric for %s: %v", s.name, err)
+			logx.Warnf("register writer queue metric for %s: %v", s.name, err)
 		} else {
 			s.collectors = append(s.collectors, c)
 		}

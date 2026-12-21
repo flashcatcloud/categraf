@@ -8,12 +8,13 @@ import (
 	"hash/crc32"
 	"io"
 	"io/fs"
-	"log"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"time"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 const (
@@ -191,7 +192,7 @@ func (fq *fileQueue) load() error {
 	hasMeta := false
 	if data, err := os.ReadFile(filepath.Join(fq.dir, metainfoFile)); err == nil {
 		if err := json.Unmarshal(data, &mi); err != nil {
-			log.Printf("W! writer queue %s: ignore broken %s: %v", fq.name, metainfoFile, err)
+			logx.Warnf("writer queue %s: ignore broken %s: %v", fq.name, metainfoFile, err)
 		} else {
 			hasMeta = true
 		}
@@ -267,8 +268,7 @@ func (fq *fileQueue) removeChunkFile(seq uint64) error {
 // c.size must still be included in diskBytes.
 func (fq *fileQueue) releaseChunk(c chunkInfo) {
 	if err := fq.removeChunkFile(c.seq); err != nil {
-		log.Printf("W! writer queue %s: remove chunk %s: %v; its %d bytes still count towards the disk usage limit, will retry",
-			fq.name, chunkName(c.seq), err, c.size)
+		logx.Warnf("writer queue %s: remove chunk %s: %v; its %d bytes still count towards the disk usage limit, will retry", fq.name, chunkName(c.seq), err, c.size)
 		fq.garbage = append(fq.garbage, c)
 		fq.garbageBytes += c.size
 		return
@@ -378,8 +378,7 @@ func (fq *fileQueue) append(data []byte) (position, error) {
 		fq.diskBytes -= c.size
 		fq.droppedBytes += lost
 		fq.droppedChunks++
-		log.Printf("W! writer queue %s: disk usage limit %d bytes reached, dropped oldest chunk %s with %d unsent bytes",
-			fq.name, fq.maxBytes, chunkName(seq), lost)
+		logx.Warnf("writer queue %s: disk usage limit %d bytes reached, dropped oldest chunk %s with %d unsent bytes", fq.name, fq.maxBytes, chunkName(seq), lost)
 	}
 
 	buf := make([]byte, need)
@@ -396,7 +395,7 @@ func (fq *fileQueue) append(data []byte) (position, error) {
 		w.size += int64(n)
 		fq.diskBytes += int64(n)
 		if rerr := fq.rollover(); rerr != nil {
-			log.Printf("W! writer queue %s: rollover after write error: %v", fq.name, rerr)
+			logx.Warnf("writer queue %s: rollover after write error: %v", fq.name, rerr)
 		}
 		return position{}, fmt.Errorf("write chunk: %w", err)
 	}
@@ -506,13 +505,12 @@ func (fq *fileQueue) skipCorrupted(reason string) {
 	c := fq.chunks[0]
 	lost := c.size - fq.rOff
 	fq.corruptedBytes += lost
-	log.Printf("W! writer queue %s: chunk %s is corrupted at offset %d (%s), skipped %d bytes",
-		fq.name, chunkName(c.seq), fq.rOff, reason, lost)
+	logx.Warnf("writer queue %s: chunk %s is corrupted at offset %d (%s), skipped %d bytes", fq.name, chunkName(c.seq), fq.rOff, reason, lost)
 	if len(fq.chunks) == 1 {
 		// Corruption inside the chunk we are writing (e.g. changed by hand):
 		// start a new writer chunk so this one can be discarded.
 		if err := fq.rollover(); err != nil {
-			log.Printf("W! writer queue %s: rollover after corruption: %v", fq.name, err)
+			logx.Warnf("writer queue %s: rollover after corruption: %v", fq.name, err)
 			fq.rOff = c.size
 			return
 		}
@@ -543,13 +541,13 @@ func (fq *fileQueue) ack(pos position) {
 			if err := fq.rollover(); err == nil {
 				fq.dropFirstChunk()
 			} else {
-				log.Printf("W! writer queue %s: rollover to reclaim disk: %v", fq.name, err)
+				logx.Warnf("writer queue %s: rollover to reclaim disk: %v", fq.name, err)
 			}
 		}
 	}
 	if time.Since(fq.lastMetaFlush) >= metainfoFlushInterval {
 		if err := fq.flushMeta(); err != nil {
-			log.Printf("W! writer queue %s: %v", fq.name, err)
+			logx.Warnf("writer queue %s: %v", fq.name, err)
 		}
 	}
 }

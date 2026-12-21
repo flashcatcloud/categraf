@@ -379,7 +379,7 @@ func TestPersistClientCertChangeIsolatesBacklog(t *testing.T) {
 	if persistqueue.ChunkBytes(filepath.Join(dataDir, dirA)) == 0 {
 		t.Fatal("backlog of tenant a was removed")
 	}
-	if !strings.Contains(logs.String(), fmt.Sprintf("persist_queue_id = %q", dirA)) {
+	if !strings.Contains(logs.String(), fmt.Sprintf(`persist_queue_id = \"%s\"`, dirA)) {
 		t.Fatalf("orphan warning missing:\n%s", logs.String())
 	}
 

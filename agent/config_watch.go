@@ -2,7 +2,6 @@ package agent
 
 import (
 	"errors"
-	"log"
 	"maps"
 	"os"
 	"path/filepath"
@@ -14,6 +13,7 @@ import (
 	"github.com/toolkits/pkg/file"
 
 	"flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // watchSource is the reload trigger reported for file changes.
@@ -55,16 +55,16 @@ func (a *Agent) syncWatch() {
 	case want && a.watch == nil:
 		cw, err := newConfigWatcher(c.ConfigDir)
 		if err != nil {
-			log.Printf("E! config file watch unavailable: %v", err)
+			logx.Errorf("config file watch unavailable: %v", err)
 			return
 		}
 		a.watch = cw
 		go cw.run(func(keys []string) { a.reloadFromWatch(cw, keys) })
-		log.Printf("I! config file watch enabled dir=%s", cw.dir)
+		logx.Infof("config file watch enabled dir=%s", cw.dir)
 	case !want && a.watch != nil:
 		a.watch.stop()
 		a.watch = nil
-		log.Println("I! config file watch disabled")
+		logx.Info("config file watch disabled")
 	}
 }
 
@@ -100,7 +100,7 @@ func (a *Agent) reloadFromWatch(cw *configWatcher, keys []string) {
 			cw.retryInput("") // empty key denotes a full reload
 		}
 	} else if !config.Config.Load().Global.WatchConfigs {
-		log.Println("W! config file watch stays on until the next explicit reload or restart")
+		logx.Warn("config file watch stays on until the next explicit reload or restart")
 	}
 }
 
@@ -136,7 +136,7 @@ func newConfigWatcher(dir string) (*configWatcher, error) {
 func (cw *configWatcher) trackDirs(initial []string) {
 	add := func(path string) {
 		if err := cw.w.Add(path); err != nil {
-			log.Printf("W! config file watch skipped %s: %v", filepath.Base(path), err)
+			logx.Warnf("config file watch skipped %s: %v", filepath.Base(path), err)
 		}
 	}
 	for _, path := range initial {
@@ -160,7 +160,7 @@ func (cw *configWatcher) queueDir(c dirChange) {
 	select {
 	case cw.dirs <- c:
 	default:
-		log.Printf("W! config file watch: too many directory changes, %s not tracked", filepath.Base(c.path))
+		logx.Warnf("config file watch: too many directory changes, %s not tracked", filepath.Base(c.path))
 	}
 }
 
@@ -216,7 +216,7 @@ func (cw *configWatcher) run(reload func([]string)) {
 			if key != "" {
 				name = inputDirPrefix + key
 			}
-			log.Printf("W! config file watch: retrying read of %q in %s", name, delay)
+			logx.Warnf("config file watch: retrying read of %q in %s", name, delay)
 		}
 		if len(exhausted) > 0 {
 			config.WatchReadFailed(exhausted)
@@ -240,7 +240,7 @@ func (cw *configWatcher) run(reload func([]string)) {
 			if !ok {
 				return
 			}
-			log.Printf("W! config file watch: %v", err)
+			logx.Warnf("config file watch: %v", err)
 			if errors.Is(err, fsnotify.ErrEventOverflow) {
 				full = true
 				clear(retries)

@@ -5,7 +5,6 @@ package prometheus
 import (
 	"errors"
 	"fmt"
-	"log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	coreconfig "flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/pkg/logx"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/prometheus/storage/remote"
 	"github.com/prometheus/prometheus/tsdb/agent"
@@ -155,11 +155,10 @@ func TestRestartWithNewSettings(t *testing.T) {
 
 	first := freeAddr(t)
 	use(first)
-	output := log.Writer()
 	if err := Start(); err != nil {
 		t.Fatal(err)
 	}
-	if log.Writer() != output {
+	if slog.Default() != logx.Logger() {
 		t.Fatal("embedded prometheus took over the process log")
 	}
 	// Start returns once ready, so no polling is needed.

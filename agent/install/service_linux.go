@@ -3,7 +3,6 @@ package install
 import (
 	"bytes"
 	"fmt"
-	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 	"github.com/kardianos/service"
 
 	"flashcat.cloud/categraf/pkg/cmdx"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 const (
@@ -167,7 +167,7 @@ func isSystemd() bool {
 
 	err, timeout := cmdx.RunTimeout(cmd, time.Second*2)
 	if timeout {
-		log.Printf("E! run command: %s timeout", cmd)
+		logx.Errorf("run command: %s timeout", cmd)
 		return false
 	}
 
@@ -234,7 +234,7 @@ func ServiceConfig(userMode bool) *service.Config {
 			cfg.WorkingDirectory = filepath.Dir(ov)
 		}
 	} else {
-		log.Println("E! get exeutable path error:", err)
+		logx.Errorf("get exeutable path error: %v", err)
 	}
 	cfg.Arguments = []string{"-configs", filepath.Dir(ov) + "/conf"}
 	if userMode {

@@ -3,7 +3,6 @@ package api
 import (
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"github.com/prometheus/prometheus/prompb"
 
 	"flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/writer"
 )
 
@@ -208,7 +208,7 @@ func openFalcon(c *gin.Context) {
 	}
 
 	if fail > 0 {
-		log.Println("falcon forwarder error, message:", string(bytes))
+		logx.Debugf("falcon forwarder error, message: %v", string(bytes))
 	}
 
 	writer.WriteTimeSeries(series)

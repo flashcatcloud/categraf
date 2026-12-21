@@ -2,11 +2,11 @@ package config
 
 import (
 	"fmt"
-	"log"
 	"sort"
 	"strings"
 	"sync/atomic"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/netx"
 )
 
@@ -198,7 +198,7 @@ func LogNetworkFamilies() {
 	for _, name := range NetworkModules {
 		parts = append(parts, name+"="+MustModuleFamily(name).String())
 	}
-	log.Printf("I! ip_family strict=%t modules: %s", s.strict, strings.Join(parts, ", "))
+	logx.Infof("ip_family strict=%t modules: %s", s.strict, strings.Join(parts, ", "))
 }
 
 // ModuleFamilyChanged reports whether the policy of a standalone module

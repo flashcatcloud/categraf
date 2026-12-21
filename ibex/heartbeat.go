@@ -4,7 +4,6 @@ package ibex
 
 import (
 	"context"
-	"log"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -13,6 +12,7 @@ import (
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/ibex/client"
 	"flashcat.cloud/categraf/ibex/types"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 const shutdownTimeout = 10 * time.Second
@@ -26,7 +26,7 @@ var lifecycle struct {
 // heartbeatCron reads the interval before each wait, so a reload applies it
 // from the next report on.
 func heartbeatCron(ctx context.Context) {
-	log.Println("I! ibex agent start rolling request Server.Report.")
+	logx.Info("ibex agent start rolling request Server.Report.")
 	for {
 		ib := applied.Load()
 		if ib == nil {
@@ -79,7 +79,7 @@ func Reconfigure(_, next *config.ConfigType) {
 	prev := applied.Load()
 	use(next)
 	if prev == nil || !slices.Equal(prev.Servers, next.Ibex.Servers) {
-		log.Printf("I! ibex servers changed to %v", next.Ibex.Servers)
+		logx.Infof("ibex servers changed to %v", next.Ibex.Servers)
 	}
 }
 
@@ -95,13 +95,13 @@ func heartbeat(ctx context.Context) {
 	err := client.CallContext(ctx, "Server.Report", req, &resp)
 
 	if err != nil {
-		log.Println("E! rpc call Server.Report fail:", err)
+		logx.Errorf("rpc call Server.Report fail: %v", err)
 		client.CloseCli()
 		return
 	}
 
 	if resp.Message != "" {
-		log.Println("E! error from server:", resp.Message)
+		logx.Errorf("error from server: %v", resp.Message)
 		return
 	}
 	if ctx.Err() != nil {
@@ -120,7 +120,7 @@ func heartbeat(ctx context.Context) {
 	}
 
 	if len(assigned) > 0 {
-		log.Println("I! assigned tasks:", mapKeys(assigned))
+		logx.Infof("assigned tasks: %v", mapKeys(assigned))
 	}
 
 	Locals.Clean(assigned)
@@ -149,7 +149,7 @@ func Start() {
 	// Start runs while the snapshot holds the configuration being applied.
 	use(config.Config.Load())
 	Locals.StartAccepting()
-	log.Printf("I! ibex servers: %v", applied.Load().Servers)
+	logx.Infof("ibex servers: %v", applied.Load().Servers)
 	go func() {
 		defer close(done)
 		heartbeatCron(ctx)
@@ -186,6 +186,6 @@ func Stop() {
 	select {
 	case <-done:
 	case <-timer.C:
-		log.Println("W! timed out waiting for ibex heartbeat worker during shutdown")
+		logx.Warn("timed out waiting for ibex heartbeat worker during shutdown")
 	}
 }

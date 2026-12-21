@@ -3,11 +3,11 @@
 package ibex
 
 import (
-	"log"
 	"sync"
 	"time"
 
 	"flashcat.cloud/categraf/ibex/types"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 type LocalTasksT struct {
@@ -68,7 +68,7 @@ func (lt *LocalTasksT) AssignTask(at types.AssignTask) {
 	lt.Lock()
 	if !lt.accepting {
 		lt.Unlock()
-		log.Printf("W! ignore task %d action %s while ibex is stopping", at.Id, at.Action)
+		logx.Warnf("ignore task %d action %s while ibex is stopping", at.Id, at.Action)
 		return
 	}
 
@@ -80,7 +80,7 @@ func (lt *LocalTasksT) AssignTask(at types.AssignTask) {
 		}
 		if at.Action == "start" && task.GetAlive() {
 			lt.Unlock()
-			log.Printf("W! ignore start action for running task %d", at.Id)
+			logx.Warnf("ignore start action for running task %d", at.Id)
 			return
 		}
 		task.SetAssignment(at.Clock, at.Action)
@@ -121,7 +121,7 @@ func (lt *LocalTasksT) AssignTask(at types.AssignTask) {
 			go task.run(runClock)
 		}
 	default:
-		log.Printf("W! unknown action: %s of task %d", action, at.Id)
+		logx.Warnf("unknown action: %s of task %d", action, at.Id)
 	}
 }
 
@@ -168,7 +168,7 @@ func (lt *LocalTasksT) StopAll(timeout time.Duration) {
 		select {
 		case <-done:
 		case <-deadline.C:
-			log.Printf("W! timed out waiting for %d ibex task(s) during shutdown", len(doneChannels)-i)
+			logx.Warnf("timed out waiting for %d ibex task(s) during shutdown", len(doneChannels)-i)
 			return
 		}
 	}

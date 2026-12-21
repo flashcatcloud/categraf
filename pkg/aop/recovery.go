@@ -7,16 +7,14 @@ package aop
 import (
 	"bytes"
 	"fmt"
-	"io"
-	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"os"
 	"runtime"
 	"strings"
-	"time"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"github.com/gin-gonic/gin"
 	"github.com/toolkits/pkg/errorx"
 	"github.com/toolkits/pkg/i18n"
@@ -29,17 +27,9 @@ var (
 	slash     = []byte("/")
 )
 
-// Recovery returns a middleware that recovers from any panics and writes a 500 if there was one.
+// Recovery returns a middleware that recovers from any panics, logs them and
+// writes a 500 if there was one.
 func Recovery() gin.HandlerFunc {
-	return RecoveryWithWriter(gin.DefaultErrorWriter)
-}
-
-// RecoveryWithWriter returns a middleware for a given writer that recovers from any panics and writes a 500 if there was one.
-func RecoveryWithWriter(out io.Writer) gin.HandlerFunc {
-	var logger *log.Logger
-	if out != nil {
-		logger = log.New(out, "\n\n\x1b[31m", log.LstdFlags)
-	}
 	return func(c *gin.Context) {
 		defer func() {
 			if err := recover(); err != nil {
@@ -64,25 +54,21 @@ func RecoveryWithWriter(out io.Writer) gin.HandlerFunc {
 						}
 					}
 				}
-				if logger != nil {
-					stack := stack(3)
-					httpRequest, _ := httputil.DumpRequest(c.Request, false)
-					headers := strings.Split(string(httpRequest), "\r\n")
-					for idx, header := range headers {
-						current := strings.Split(header, ":")
-						if current[0] == "Authorization" {
-							headers[idx] = current[0] + ": *"
-						}
+				stack := stack(3)
+				httpRequest, _ := httputil.DumpRequest(c.Request, false)
+				headers := strings.Split(string(httpRequest), "\r\n")
+				for idx, header := range headers {
+					current := strings.Split(header, ":")
+					if current[0] == "Authorization" {
+						headers[idx] = current[0] + ": *"
 					}
-					if brokenPipe {
-						logger.Printf("%s\n%s%s", err, string(httpRequest), reset)
-					} else if gin.IsDebugging() {
-						logger.Printf("[Recovery] %s panic recovered:\n%s\n%s\n%s%s",
-							timeFormat(time.Now()), strings.Join(headers, "\r\n"), err, stack, reset)
-					} else {
-						logger.Printf("[Recovery] %s panic recovered:\n%s\n%s%s",
-							timeFormat(time.Now()), err, stack, reset)
-					}
+				}
+				if brokenPipe {
+					logx.Error("connection broken while handling request", "error", err, "request", strings.Join(headers, "\r\n"))
+				} else if gin.IsDebugging() {
+					logx.Error("panic recovered", "error", err, "request", strings.Join(headers, "\r\n"), "stack", string(stack))
+				} else {
+					logx.Error("panic recovered", "error", err, "stack", string(stack))
 				}
 
 				// If the connection is dead, we can't write a status to it.
@@ -157,8 +143,4 @@ func function(pc uintptr) []byte {
 	}
 	name = bytes.Replace(name, centerDot, dot, -1)
 	return name
-}
-
-func timeFormat(t time.Time) string {
-	return t.Format("2006/01/02 - 15:04:05")
 }
