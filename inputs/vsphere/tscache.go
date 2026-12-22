@@ -1,10 +1,10 @@
 package vsphere
 
 import (
-	"fmt"
-	"log"
 	"sync"
 	"time"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // TSCache is a cache of timestamps used to determine the validity of datapoints
@@ -12,15 +12,13 @@ type TSCache struct {
 	ttl   time.Duration
 	table map[string]time.Time
 	mux   sync.RWMutex
-	debug bool
 }
 
 // NewTSCache creates a new TSCache with a specified time-to-live after which timestamps are discarded.
-func NewTSCache(ttl time.Duration, debug bool) *TSCache {
+func NewTSCache(ttl time.Duration) *TSCache {
 	return &TSCache{
 		ttl:   ttl,
 		table: make(map[string]time.Time),
-		debug: debug,
 	}
 }
 
@@ -35,9 +33,7 @@ func (t *TSCache) Purge() {
 			n++
 		}
 	}
-	if t.debug {
-		log.Println(fmt.Sprintf("D! purged timestamp cache. %d deleted with %d remaining", n, len(t.table)))
-	}
+	logx.Debugf("purged timestamp cache. %d deleted with %d remaining", n, len(t.table))
 }
 
 // IsNew returns true if the supplied timestamp for the supplied key is more recent than the

@@ -1,12 +1,13 @@
 package snmp
 
 import (
-	"flashcat.cloud/categraf/internal/nettest"
-	"flashcat.cloud/categraf/pkg/netx"
-	"github.com/gosnmp/gosnmp"
 	"net"
 	"testing"
 	"time"
+
+	"flashcat.cloud/categraf/internal/nettest"
+	"flashcat.cloud/categraf/pkg/netx"
+	"github.com/gosnmp/gosnmp"
 )
 
 func TestSNMPUDPConnectedAndUnconnected(t *testing.T) {

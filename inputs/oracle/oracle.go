@@ -3,20 +3,21 @@ package oracle
 import (
 	"context"
 	"database/sql"
-	"flashcat.cloud/categraf/pkg/netx"
 	"fmt"
-	"log"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"flashcat.cloud/categraf/pkg/netx"
+
 	go_ora "github.com/sijms/go-ora/v2"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/conv"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -128,19 +129,15 @@ func (ins *Instance) Init() error {
 }
 
 func (ins *Instance) Drop() error {
-	if ins.DebugMod {
-		log.Println("D! dropping oracle connection:", ins.Address)
-	}
+	logx.Debugf("dropping oracle connection: %v", ins.Address)
 
 	if len(ins.Address) == 0 || ins.client == nil {
-		if ins.DebugMod {
-			log.Println("D! oracle address is empty or client is nil, so there is no need to close")
-		}
+		logx.Debug("oracle address is empty or client is nil, so there is no need to close")
 		return nil
 	}
 
 	if err := ins.client.Close(); err != nil {
-		log.Println("E! failed to close oracle connection:", ins.Address, "error:", err)
+		logx.Errorf("failed to close oracle connection: %v error: %v", ins.Address, err)
 	}
 
 	return nil
@@ -148,9 +145,7 @@ func (ins *Instance) Drop() error {
 
 func (ins *Instance) Gather(slist *types.SampleList) {
 	if len(ins.Address) == 0 {
-		if ins.DebugMod {
-			log.Println("D! oracle address is empty")
-		}
+		logx.Debug("oracle address is empty")
 		return
 	}
 	tags := map[string]string{"address": ins.Address}
@@ -162,12 +157,12 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 
 	if err := ins.client.Ping(); err != nil {
 
-		log.Println("I! attempting to rebuild oracle connection:", ins.Address)
+		logx.Infof("attempting to rebuild oracle connection: %v", ins.Address)
 		ins.Drop()
 		ins.Init()
 		if err := ins.client.Ping(); err != nil {
 			slist.PushFront(types.NewSample(inputName, "up", 0, tags))
-			log.Println("E! failed to ping oracle:", ins.Address, "error:", err)
+			logx.Errorf("failed to ping oracle: %v error: %v", ins.Address, err)
 			return
 		}
 	} else {
@@ -201,13 +196,12 @@ func (ins *Instance) scrapeMetric(waitMetrics *sync.WaitGroup, slist *types.Samp
 	rows, err := ins.client.QueryContext(ctx, metricConf.Request)
 
 	if ctx.Err() == context.DeadlineExceeded {
-		log.Printf("E! %s oracle query timeout (more than %d seconds), request: %s", ins.Address, metricConf.Timeout/(1000*1000*1000),
-			strings.ReplaceAll(strings.ReplaceAll(metricConf.Request, "\n", " "), "\r", " "))
+		logx.Errorf("%s oracle query timeout (more than %d seconds), request: %s", ins.Address, metricConf.Timeout/(1000*1000*1000), strings.ReplaceAll(strings.ReplaceAll(metricConf.Request, "\n", " "), "\r", " "))
 		return
 	}
 
 	if err != nil {
-		log.Println("E! failed to query:", err)
+		logx.Errorf("failed to query: %v", err)
 		return
 	}
 
@@ -215,13 +209,11 @@ func (ins *Instance) scrapeMetric(waitMetrics *sync.WaitGroup, slist *types.Samp
 
 	cols, err := rows.Columns()
 	if err != nil {
-		log.Println("E! failed to get columns:", err)
+		logx.Errorf("failed to get columns: %v", err)
 		return
 	}
 
-	if ins.DebugMod {
-		log.Println("D! columns:", cols)
-	}
+	logx.Debugf("columns: %v", cols)
 
 	for rows.Next() {
 		columns := make([]interface{}, len(cols))
@@ -232,7 +224,7 @@ func (ins *Instance) scrapeMetric(waitMetrics *sync.WaitGroup, slist *types.Samp
 
 		// Scan the result into the column pointers...
 		if err := rows.Scan(columnPointers...); err != nil {
-			log.Println("E! failed to scan:", err)
+			logx.Errorf("failed to scan: %v", err)
 			return
 		}
 
@@ -246,14 +238,14 @@ func (ins *Instance) scrapeMetric(waitMetrics *sync.WaitGroup, slist *types.Samp
 
 		count := 0
 		if err = ins.parseRow(m, metricConf, slist, tags); err != nil {
-			log.Println("E! failed to parse row:", err)
+			logx.Errorf("failed to parse row: %v", err)
 			continue
 		} else {
 			count++
 		}
 
 		if !metricConf.IgnoreZeroResult && count == 0 {
-			log.Println("E! no metrics found while parsing")
+			logx.Error("no metrics found while parsing")
 		}
 	}
 }
@@ -274,7 +266,7 @@ func (ins *Instance) parseRow(row map[string]string, metricConf MetricConfig, sl
 	for _, column := range metricConf.MetricFields {
 		value, err := conv.ToFloat64(row[column])
 		if err != nil {
-			log.Println("E! failed to convert field:", column, "value:", value, "error:", err)
+			logx.Errorf("failed to convert field: %v value: %v error: %v", column, value, err)
 			return err
 		}
 
@@ -326,7 +318,7 @@ func (ins *Instance) getConnectionString() (string, error) {
 
 	ip, port, service, err := explode(ins.Address)
 	if err != nil {
-		log.Println("E! oracle address format error:", err)
+		logx.Errorf("oracle address format error: %v", err)
 		return "", err
 	}
 	return go_ora.BuildUrl(ip, port, service, ins.Username, ins.Password, opts), nil

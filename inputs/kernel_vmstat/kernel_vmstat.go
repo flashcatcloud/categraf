@@ -6,12 +6,12 @@ package kernel_vmstat
 import (
 	"bytes"
 	"fmt"
-	"log"
 	"os"
 	"strconv"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -45,7 +45,7 @@ func (s *KernelVmstat) Name() string {
 func (s *KernelVmstat) Gather(slist *types.SampleList) {
 	data, err := s.getProcVmstat()
 	if err != nil {
-		log.Println("E! failed to gather vmstat:", err)
+		logx.Errorf("failed to gather vmstat: %v", err)
 		return
 	}
 
@@ -60,9 +60,7 @@ func (s *KernelVmstat) Gather(slist *types.SampleList) {
 			// Convert the stat value into an integer.
 			m, err := strconv.ParseInt(string(dataFields[i+1]), 10, 64)
 			if err != nil {
-				if s.DebugMod {
-					log.Println("D! failed to parse vmstat field:", string(dataFields[i]))
-				}
+				logx.Debugf("failed to parse vmstat field: %v", string(dataFields[i]))
 				continue
 			}
 

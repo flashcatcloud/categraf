@@ -1,9 +1,10 @@
 package snmp
 
 import (
-	"log"
 	"sync"
 	"time"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 const maxDependencyCacheEntries = 100000
@@ -305,7 +306,7 @@ func (c *dependencyCache) enforceCapacityLocked() {
 		return
 	}
 	c.evictions++
-	log.Printf("W! snmp dependency cache exceeded %d entries, clearing cache", maxEntries)
+	logx.Warnf("snmp dependency cache exceeded %d entries, clearing cache", maxEntries)
 	c.clearLocked()
 }
 

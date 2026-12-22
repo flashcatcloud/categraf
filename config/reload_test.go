@@ -3,12 +3,13 @@ package config
 import (
 	"bytes"
 	"errors"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 func setupReload(t *testing.T, initial string) func(string) {
@@ -38,10 +39,9 @@ func setupReload(t *testing.T, initial string) func(string) {
 func TestReloadInvalid(t *testing.T) {
 	write := setupReload(t, "[global]\ninterval=5")
 	old := Config.Load()
-	out := log.Writer()
-	defer log.SetOutput(out)
+	defer logx.SetOutput(os.Stderr)
 	var buf bytes.Buffer
-	log.SetOutput(&buf)
+	logx.SetOutput(&buf)
 	reject := func() {
 		before := ReloadMetrics()
 		err := Reload("SIGHUP", func(*ConfigType, *ConfigType) (func() error, error) {
@@ -81,8 +81,8 @@ func TestReloadInvalid(t *testing.T) {
 	if strings.Contains(buf.String(), "hidden-value") {
 		t.Fatal("configuration value in audit log")
 	}
-	if !strings.Contains(buf.String(), "E! config reload source=SIGHUP result=failure") {
-		t.Fatalf("failure audit line without E! prefix: %s", buf.String())
+	if !strings.Contains(buf.String(), `level=ERROR msg="config reload" source=SIGHUP result=failure`) {
+		t.Fatalf("failure audit line not at error level: %s", buf.String())
 	}
 }
 
@@ -115,9 +115,8 @@ Region="West"
 appName="App"
 `)
 	var buf bytes.Buffer
-	out := log.Writer()
-	defer log.SetOutput(out)
-	log.SetOutput(&buf)
+	defer logx.SetOutput(os.Stderr)
+	logx.SetOutput(&buf)
 	if err := Reload("SIGHUP", func(prev, next *ConfigType) (func() error, error) {
 		if prev != old || Config.Load() != old {
 			t.Fatal("published configuration before preparation")
@@ -141,7 +140,7 @@ appName="App"
 	if c.Ibex.MetaDir != "tasks.d" || time.Duration(c.Ibex.DrainGrace) != 5*time.Second || !c.Heartbeat.UseTLS {
 		t.Fatal("missing defaults")
 	}
-	for _, key := range []string{"需重启生效", "I! config reload source=SIGHUP result=success", "global.labels", "writers.url", "writers.headers", "high impact", "deferred=[writer_opt.persist.enable writer_opt.persist.data_dir]"} {
+	for _, key := range []string{"需重启生效", `level=INFO msg="config reload" source=SIGHUP result=success`, "global.labels", "writers.url", "writers.headers", "high impact", `deferred="[writer_opt.persist.enable writer_opt.persist.data_dir]"`} {
 		if !strings.Contains(buf.String(), key) {
 			t.Errorf("missing %s", key)
 		}
@@ -260,9 +259,8 @@ persist_max_disk_usage="hidden-value"
 	t.Cleanup(func() { HostInfo = host; ResetNetworkFamily() })
 	t.Setenv("HOSTIP", "127.0.0.1")
 	var buf bytes.Buffer
-	out := log.Writer()
-	defer log.SetOutput(out)
-	log.SetOutput(&buf)
+	defer logx.SetOutput(os.Stderr)
+	logx.SetOutput(&buf)
 	write(base)
 	if err := InitConfig(startup.dir, 0, false, false, 0, ""); err != nil {
 		t.Fatal(err)
@@ -287,7 +285,7 @@ persist_max_disk_usage="hidden-value"
 	if c.Global.Labels["region"] != "west" || c.Global.Precision != "ms" {
 		t.Fatal("change not applied")
 	}
-	if !strings.Contains(buf.String(), "I! config reload source=SIGHUP result=success reason=\"-\" changed=[global.labels] deferred=[]") {
+	if !strings.Contains(buf.String(), `level=INFO msg="config reload" source=SIGHUP result=success reason=- changed=[global.labels] deferred=[]`) {
 		t.Fatalf("unexpected audit line: %s", buf.String())
 	}
 	if !strings.Contains(buf.String(), "unrecognized global.precision") {
@@ -306,9 +304,8 @@ persist_max_disk_usage="hidden-value"
 func TestReloadDeferredPinnedPersist(t *testing.T) {
 	write := setupReload(t, "[global]\ninterval=5")
 	var buf bytes.Buffer
-	out := log.Writer()
-	defer log.SetOutput(out)
-	log.SetOutput(&buf)
+	defer logx.SetOutput(os.Stderr)
+	logx.SetOutput(&buf)
 	write("[global]\ninterval=6\n[writer_opt.persist]\nenable=true\n")
 	if err := Reload("SIGHUP", prepareNoop); err != nil {
 		t.Fatal(err)
@@ -316,7 +313,7 @@ func TestReloadDeferredPinnedPersist(t *testing.T) {
 	if GetInterval() != 6*time.Second || Config.Load().WriterOpt.Persist.Enable {
 		t.Fatal("expected interval applied and persistence pinned off")
 	}
-	if !strings.Contains(buf.String(), "changed=[writer_opt.persist.enable global.interval] deferred=[writer_opt.persist.enable]") {
+	if !strings.Contains(buf.String(), `changed="[writer_opt.persist.enable global.interval]" deferred=[writer_opt.persist.enable]`) {
 		t.Fatalf("deferred does not list the pinned field: %s", buf.String())
 	}
 }

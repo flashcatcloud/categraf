@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/choice"
 	"flashcat.cloud/categraf/pkg/jsonx"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
 )
@@ -157,11 +157,11 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	if choice.Contains("jvm", ins.Collect) {
 		jvmURL, err := url.Parse(ins.URL + jvmStats)
 		if err != nil {
-			log.Println("E! failed to parse url:", ins.URL+jvmStats)
+			logx.Errorf("failed to parse url: %v", ins.URL+jvmStats)
 			return
 		}
 		if err := ins.gatherJVMStats(jvmURL.String(), slist); err != nil {
-			log.Println("E! failed to gather jvm stats:", err)
+			logx.Errorf("failed to gather jvm stats: %v", err)
 			return
 		}
 	}
@@ -169,11 +169,11 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	if choice.Contains("process", ins.Collect) {
 		processURL, err := url.Parse(ins.URL + processStats)
 		if err != nil {
-			log.Println("E! failed to parse url:", ins.URL+processStats)
+			logx.Errorf("failed to parse url: %v", ins.URL+processStats)
 			return
 		}
 		if err := ins.gatherProcessStats(processURL.String(), slist); err != nil {
-			log.Println("E! failed to gather process stats:", err)
+			logx.Errorf("failed to gather process stats: %v", err)
 			return
 		}
 	}
@@ -182,21 +182,21 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 		if ins.SinglePipeline {
 			pipelineURL, err := url.Parse(ins.URL + pipelineStats)
 			if err != nil {
-				log.Println("E! failed to parse url:", ins.URL+pipelineStats)
+				logx.Errorf("failed to parse url: %v", ins.URL+pipelineStats)
 				return
 			}
 			if err := ins.gatherPipelineStats(pipelineURL.String(), slist); err != nil {
-				log.Println("E! failed to gather pipeline stats:", err)
+				logx.Errorf("failed to gather pipeline stats: %v", err)
 				return
 			}
 		} else {
 			pipelinesURL, err := url.Parse(ins.URL + pipelinesStats)
 			if err != nil {
-				log.Println("E! failed to parse url:", ins.URL+pipelinesStats)
+				logx.Errorf("failed to parse url: %v", ins.URL+pipelinesStats)
 				return
 			}
 			if err := ins.gatherPipelinesStats(pipelinesURL.String(), slist); err != nil {
-				log.Println("E! failed to gather pipelines stats:", err)
+				logx.Errorf("failed to gather pipelines stats: %v", err)
 				return
 			}
 		}

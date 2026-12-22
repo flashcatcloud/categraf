@@ -3,7 +3,6 @@ package snmp_zabbix
 import (
 	"context"
 	"fmt"
-	"log"
 	"sort"
 	"strings"
 	"sync"
@@ -11,6 +10,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 	"flashcat.cloud/categraf/writer"
 )
@@ -47,9 +47,7 @@ func (s *SnmpZabbix) Name() string {
 func (s *SnmpZabbix) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(s.Instances))
 	inputLabels := s.GetLabels()
-	if s.DebugMod {
-		log.Printf("D!, snmp_zabbix input labels:%+v", inputLabels)
-	}
+	logx.Debugf("snmp_zabbix input labels:%+v", inputLabels)
 	for i := 0; i < len(s.Instances); i++ {
 		if len(s.Instances[i].Labels) == 0 {
 			s.Instances[i].Labels = inputLabels
@@ -189,15 +187,11 @@ func (s *Instance) Init() error {
 	}
 
 	if !s.EnableDiscovery {
-		if s.DebugMod {
-			log.Printf("D! snmp_zabbix discovery disabled")
-		}
+		logx.Debug("snmp_zabbix discovery disabled")
 		// return nil
 	}
 	if len(s.TemplateFiles) == 0 && len(s.TemplateFileContents) == 0 && len(s.Items) == 0 {
-		if s.DebugMod {
-			log.Printf("D!, there are no template files, no template_file_contents, and no items defined")
-		}
+		logx.Debug("there are no template files, no template_file_contents, and no items defined")
 		return types.ErrInstancesEmpty
 	}
 	if s.stop == nil {
@@ -252,7 +246,7 @@ func (s *Instance) Init() error {
 	if len(s.TemplateFiles) != 0 {
 		mergedTemplate, err = LoadAndMergeTemplates(s.TemplateFiles)
 		if err != nil {
-			log.Printf("E! failed to load template file %v: %v", s.TemplateFiles, err)
+			logx.Errorf("failed to load template file %v: %v", s.TemplateFiles, err)
 		}
 	}
 
@@ -268,7 +262,7 @@ func (s *Instance) Init() error {
 			content := s.TemplateFileContents[key]
 			templateToMerge, pErr := ParseTemplateFromContent([]byte(content))
 			if pErr != nil {
-				log.Printf("E! failed to parse template content for key '%s': %v", key, pErr)
+				logx.Errorf("failed to parse template content for key '%s': %v", key, pErr)
 				continue // 跳过解析失败的模板
 			}
 
@@ -304,19 +298,18 @@ func (s *Instance) handleDiscoveryComplete(agent string, rule DiscoveryRule, ite
 	var filtered []MonitorItem
 	for _, item := range items {
 		if strings.Contains(item.OID, "{#") {
-			log.Printf("W! item OID contains unexpanded macro: key=%s, oid=%s", item.Key, item.OID)
+			logx.Warnf("item OID contains unexpanded macro: key=%s, oid=%s", item.Key, item.OID)
 			continue
 		}
 		if item.OID == "" {
-			log.Printf("W! item has empty OID: key=%s", item.Key)
+			logx.Warnf("item has empty OID: key=%s", item.Key)
 			continue
 		}
 		item.IsDiscovered = true
 		filtered = append(filtered, item)
 	}
 
-	log.Printf("Discovery rule '%s' for agent %s produced %d valid items (filtered from %d)",
-		rule.Key, agent, len(filtered), len(items))
+	logx.Debugf("Discovery rule '%s' for agent %s produced %d valid items (filtered from %d)", rule.Key, agent, len(filtered), len(items))
 
 	// 解析生命周期 (DeleteTTL, DisableTTL)
 	deleteTTL, disableTTL := ParseLLDLifetimes(rule)
@@ -410,7 +403,7 @@ func (s *Instance) Start(_ *types.SampleList) error {
 		// 启动发现调度器
 		s.discoveryScheduler.Start(baseCtx)
 
-		log.Printf("Discovery scheduler started with template rules")
+		logx.Debug("Discovery scheduler started with template rules")
 	}
 
 	go func(slist *types.SampleList) {
@@ -554,9 +547,7 @@ func (s *Instance) getTemplateStaticItems() []MonitorItem {
 		for _, depTmpl := range dependentItems {
 			child := agentItemsMap[depTmpl.Key]
 			if _, ok := agentItemsMap[depTmpl.MasterKey]; !ok {
-				if s.DebugMod {
-					log.Printf("W! dependent item %s missing master %s on agent %s", child.Key, depTmpl.MasterKey, agentAddr)
-				}
+				logx.Debugf("dependent item %s missing master %s on agent %s", child.Key, depTmpl.MasterKey, agentAddr)
 			}
 		}
 
@@ -569,16 +560,12 @@ func (s *Instance) getTemplateStaticItems() []MonitorItem {
 		buildTree = func(key string, visited map[string]bool) MonitorItem {
 			ptr, ok := agentItemsMap[key]
 			if !ok || ptr == nil {
-				if s.DebugMod {
-					log.Printf("E! check failed: item key '%s' not found in map during tree build", key)
-				}
+				logx.Debugf("check failed: item key '%s' not found in map during tree build", key)
 				return MonitorItem{}
 			}
 
 			if visited[key] {
-				if s.DebugMod {
-					log.Printf("E! cycle detected in item dependency: %s", key)
-				}
+				logx.Debugf("cycle detected in item dependency: %s", key)
 				return *ptr
 			}
 			visited[key] = true

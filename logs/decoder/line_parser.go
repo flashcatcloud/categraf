@@ -9,10 +9,10 @@ package decoder
 
 import (
 	"bytes"
-	"log"
 	"time"
 
 	"flashcat.cloud/categraf/logs/parser"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // LineParser e
@@ -22,12 +22,36 @@ type LineParser interface {
 	Stop()
 }
 
+// parseErrorInterval is the shortest time between two parse error records of
+// one decoder.
+const parseErrorInterval = time.Minute
+
+// parseErrorLog reports lines a decoder fails to parse. A wrong container log
+// format fails on every line, so records are limited, and they leave out the
+// line itself: it may be sensitive or come from categraf's own log.
+type parseErrorLog struct {
+	source string
+	last   time.Time
+	failed int
+}
+
+func (l *parseErrorLog) report(err error) {
+	l.failed++
+	now := time.Now()
+	if !l.last.IsZero() && now.Sub(l.last) < parseErrorInterval {
+		return
+	}
+	logx.Warn("failed to parse collected log lines", "source", l.source, "failed", l.failed, "error", err)
+	l.last, l.failed = now, 0
+}
+
 // SingleLineParser makes sure that multiple lines from a same content
 // are properly put together.
 type SingleLineParser struct {
 	parser      parser.Parser
 	inputChan   chan *DecodedInput
 	lineHandler LineHandler
+	parseErrors parseErrorLog
 }
 
 // NewSingleLineParser returns a new SingleLineParser.
@@ -67,7 +91,7 @@ func (p *SingleLineParser) process(input *DecodedInput) {
 	// Just parse an pass to the next step
 	content, status, timestamp, _, err := p.parser.Parse(input.content)
 	if err != nil {
-		log.Println(err)
+		p.parseErrors.report(err)
 	}
 	p.lineHandler.Handle(NewMessage(content, status, input.rawDataLen, timestamp))
 }
@@ -83,6 +107,7 @@ type MultiLineParser struct {
 	lineLimit    int
 	status       string
 	timestamp    string
+	parseErrors  parseErrorLog
 }
 
 // NewMultiLineParser returns a new MultiLineParser.
@@ -155,7 +180,7 @@ func (p *MultiLineParser) run() {
 func (p *MultiLineParser) process(input *DecodedInput) {
 	content, status, timestamp, partial, err := p.parser.Parse(input.content)
 	if err != nil {
-		log.Println(err, string(input.content))
+		p.parseErrors.report(err)
 	}
 	// track the raw data length and the timestamp so that the agent tails
 	// from the right place at restart

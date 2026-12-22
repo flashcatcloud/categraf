@@ -2,11 +2,11 @@ package haproxy
 
 import (
 	"fmt"
-	"log"
 	"time"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -110,6 +110,6 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 
 	err := inputs.Collect(ins.e, slist)
 	if err != nil {
-		log.Println("E! failed to collect metrics:", err)
+		logx.Errorf("failed to collect metrics: %v", err)
 	}
 }

@@ -4,11 +4,12 @@ import (
 	"bufio"
 	"encoding/json"
 	"io"
-	"log/slog"
 	"strconv"
 	"strings"
 
 	"slices"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 var (
@@ -231,7 +232,7 @@ func ParseStats(i io.Reader) (map[string]*VRRPStats, error) {
 
 			value, err := strconv.Atoi(val)
 			if err != nil {
-				slog.Error("Unknown metric value from keepalived.stats",
+				logx.Error("Unknown metric value from keepalived.stats",
 					"key", key,
 					"val", val,
 					"error", err,
@@ -286,7 +287,7 @@ func ParseStats(i io.Reader) (map[string]*VRRPStats, error) {
 
 			value, err := strconv.Atoi(val)
 			if err != nil {
-				slog.Error("Unknown metric value from keepalived.stats",
+				logx.Error("Unknown metric value from keepalived.stats",
 					"key", key,
 					"val", val,
 					"error", err,
@@ -310,7 +311,7 @@ func ParseStats(i io.Reader) (map[string]*VRRPStats, error) {
 func ParseVIP(vip string) (string, string, bool) {
 	args := strings.Split(vip, " ")
 	if len(args) < 3 {
-		slog.Error("Failed to parse VIP from keepalived data",
+		logx.Error("Failed to parse VIP from keepalived data",
 			"VIP", vip,
 			"ExpectedArgs", 3,
 			"GotArgs", len(args),

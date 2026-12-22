@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -15,6 +14,7 @@ import (
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/filter"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
 )
@@ -88,12 +88,12 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	if ins.client == nil {
 		client, err := ins.newHTTPClient()
 		if err != nil {
-			log.Println("E! failed to new HTTPClient:", err)
+			logx.Errorf("failed to new HTTPClient: %v", err)
 			return
 		}
 
 		if err = ins.initialize(client); err != nil {
-			log.Println("E! failed to initialize:", err)
+			logx.Errorf("failed to initialize: %v", err)
 			return
 		}
 	}
@@ -224,7 +224,7 @@ func (ins *Instance) gatherNodeData(n node, slist *types.SampleList) error {
 func (ins *Instance) gatherNodesData(slist *types.SampleList) {
 	nodeResp, err := ins.client.getAllNodes(context.Background())
 	if err != nil {
-		log.Println("E! gatherNodesData", err)
+		logx.Errorf("gatherNodesData %v", err)
 		return
 	}
 
@@ -246,7 +246,7 @@ func (ins *Instance) gatherNodesData(slist *types.SampleList) {
 func (ins *Instance) gatherJobs(slist *types.SampleList) {
 	js, err := ins.client.getJobs(context.Background(), nil)
 	if err != nil {
-		log.Println("E! gatherJobs", err)
+		logx.Errorf("gatherJobs %v", err)
 		return
 	}
 	var wg sync.WaitGroup
@@ -259,7 +259,7 @@ func (ins *Instance) gatherJobs(slist *types.SampleList) {
 				parents: []string{},
 				layer:   0,
 			}, slist); err != nil {
-				log.Println("E! getJobDetail", err)
+				logx.Errorf("getJobDetail %v", err)
 			}
 		}(job.Name, &wg, slist)
 	}
@@ -293,7 +293,7 @@ func (ins *Instance) getJobDetail(jr jobRequest, slist *types.SampleList) error 
 				parents: jr.combined(),
 				layer:   jr.layer + 1,
 			}, slist); err != nil {
-				log.Println("E! getJobDetail", err)
+				logx.Errorf("getJobDetail %v", err)
 			}
 		}(ij, jr, slist)
 	}
@@ -311,9 +311,7 @@ func (ins *Instance) getJobDetail(jr jobRequest, slist *types.SampleList) error 
 	}
 
 	if build.Building {
-		if ins.DebugMod {
-			log.Println("Ignore running build on ", jr.name, "build", number)
-		}
+		logx.Debugf("Ignore running build on %v build %v", jr.name, number)
 		return nil
 	}
 

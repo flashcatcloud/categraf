@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -28,6 +27,7 @@ import (
 	"github.com/prometheus/prometheus/prompb"
 
 	"flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 	"flashcat.cloud/categraf/writer/persistqueue"
 )
@@ -607,9 +607,8 @@ func labelValue(labels []*dto.LabelPair, name string) string {
 func captureLog(t *testing.T) *lockedBuffer {
 	t.Helper()
 	buf := &lockedBuffer{}
-	prev := log.Writer()
-	log.SetOutput(buf)
-	t.Cleanup(func() { log.SetOutput(prev) })
+	logx.SetOutput(buf)
+	t.Cleanup(func() { logx.SetOutput(os.Stderr) })
 	return buf
 }
 
@@ -835,7 +834,7 @@ func TestPersistTenantChangeIsolatesBacklog(t *testing.T) {
 			t.Fatalf("writer of tenant b sent as %q", org)
 		}
 	}
-	want := fmt.Sprintf("persist_queue_id = %q", dirA)
+	want := fmt.Sprintf(`persist_queue_id = \"%s\"`, dirA)
 	if !strings.Contains(logs.String(), want) {
 		t.Fatalf("orphan warning should tell how to adopt the backlog (%s):\n%s", want, logs.String())
 	}

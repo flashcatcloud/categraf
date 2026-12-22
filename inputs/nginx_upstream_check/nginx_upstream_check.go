@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -14,6 +13,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
 )
@@ -183,9 +183,7 @@ type NginxUpstreamCheckServer struct {
 }
 
 func (ins *Instance) gather(slist *types.SampleList, target string) {
-	if ins.DebugMod {
-		log.Println("D! nginx_upstream_check... target:", target)
-	}
+	logx.Debugf("nginx_upstream_check... target: %v", target)
 
 	labels := map[string]string{"target": target}
 
@@ -193,7 +191,7 @@ func (ins *Instance) gather(slist *types.SampleList, target string) {
 
 	err := ins.gatherJSONData(target, checkData)
 	if err != nil {
-		log.Println("E! failed to gather json data:", err)
+		logx.Errorf("failed to gather json data: %v", err)
 		return
 	}
 

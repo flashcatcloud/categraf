@@ -4,7 +4,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
-	"log"
 	"net"
 	"net/url"
 	"time"
@@ -13,6 +12,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	commontls "flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
 )
@@ -112,7 +112,7 @@ func (ins *Instance) Init() error {
 func (ins *Instance) Gather(slist *types.SampleList) {
 	conn, err := ins.connect()
 	if err != nil {
-		log.Println("E! failed to connect the server:", ins.Server, "error:", err)
+		logx.Errorf("failed to connect the server: %v error: %v", ins.Server, err)
 		return
 	}
 	defer conn.Close()
@@ -120,12 +120,12 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	for _, req := range ins.requests {
 		result, err := conn.Search(req.query)
 		if err != nil {
-			log.Println("E! failed to search the server:", ins.Server, "error:", err)
+			logx.Errorf("failed to search the server: %v error: %v", ins.Server, err)
 			continue
 		}
 		s, err := ins.gather(req, result)
 		if err != nil {
-			log.Println("E! failed to gather metrics: ", err)
+			logx.Errorf("failed to gather metrics: %v", err)
 			return
 		}
 		slist.PushFrontN(s)
@@ -134,7 +134,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 
 func (ins *Instance) gather(req request, result *ldap.SearchResult) ([]*types.Sample, error) {
 	if len(result.Entries) <= 0 {
-		return nil, errors.New("E! ldap Entries is less than or equal to 0")
+		return nil, errors.New("ldap Entries is less than or equal to 0")
 	}
 	now := time.Now()
 	samples := make([]*types.Sample, 0, len(req.convert(result, now)))

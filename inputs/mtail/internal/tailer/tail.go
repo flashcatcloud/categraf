@@ -9,8 +9,6 @@ import (
 	"context"
 	"errors"
 	"expvar"
-	"fmt"
-	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -20,6 +18,7 @@ import (
 	"flashcat.cloud/categraf/inputs/mtail/internal/logline"
 	"flashcat.cloud/categraf/inputs/mtail/internal/tailer/logstream"
 	"flashcat.cloud/categraf/inputs/mtail/internal/waker"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // logCount records the number of logs that are being tailed.
@@ -256,7 +255,7 @@ func (t *Tailer) SetIgnorePattern(pattern string) error {
 	ignoreRegexPattern, err := regexp.Compile(pattern)
 	if err != nil {
 		// glog.V(2).Infof("Couldn't compile regex %q: %s", pattern, err)
-		fmt.Printf("error: %v\n", err)
+		logx.Errorf("Couldn't compile regex %q: %s", pattern, err)
 		return err
 	}
 	t.ignoreRegexPattern = ignoreRegexPattern
@@ -299,10 +298,10 @@ func (t *Tailer) TailPath(pathname string) error {
 // shut down the tailer when there are outstanding patterns to poll for.
 func (t *Tailer) pollLogPattern(pattern string) {
 	if err := t.doPatternGlob(pattern); err != nil {
-		log.Printf("pollPattern(%v): glob failed: %v", pattern, err)
+		logx.Errorf("pollPattern(%v): glob failed: %v", pattern, err)
 	}
 	if t.logPatternPollWaker == nil {
-		log.Printf("pollPattern(%v): log pattern polling disabled by no waker", pattern)
+		logx.Infof("pollPattern(%v): log pattern polling disabled by no waker", pattern)
 		return
 	}
 	t.wg.Add(1)
@@ -310,7 +309,7 @@ func (t *Tailer) pollLogPattern(pattern string) {
 		defer t.wg.Done()
 		<-t.initDone
 		if t.oneShot {
-			log.Printf("pollPattern(%v): no polling loop in oneshot mode", pattern)
+			logx.Infof("pollPattern(%v): no polling loop in oneshot mode", pattern)
 			return
 		}
 		// glog.V(1).Infof("pollPattern(%v): starting log pattern poll loop", pattern)
@@ -320,7 +319,7 @@ func (t *Tailer) pollLogPattern(pattern string) {
 				return
 			case <-t.logPatternPollWaker.Wake():
 				if err := t.doPatternGlob(pattern); err != nil {
-					log.Printf("pollPattern(%v): glob failed: %v", pattern, err)
+					logx.Debugf("pollPattern(%v): glob failed: %v", pattern, err)
 				}
 			}
 		}
@@ -346,7 +345,7 @@ func (t *Tailer) doPatternGlob(pattern string) error {
 		}
 		// glog.V(2).Infof("doPatternGlob(%v): tailable path is %q", pattern, absPath)
 		if err := t.TailPath(absPath); err != nil {
-			log.Println(err)
+			logx.Warnf("%v", err)
 		}
 	}
 	return nil

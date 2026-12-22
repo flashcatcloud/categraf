@@ -7,12 +7,13 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"log"
 	"reflect"
 	"sync"
 	"time"
 
 	"github.com/pkg/errors"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // Store contains Metrics.
@@ -154,7 +155,7 @@ func (s *Store) Range(f func(*Metric) error) error {
 // Gc iterates through the Store looking for metrics that can be tidied up,
 // if they are passed their expiry or sized greater than their limit.
 func (s *Store) Gc() error {
-	// log.Println("D! Running Store.Expire()")
+	// logx.Debug("Running Store.Expire()")
 	now := time.Now()
 	return s.Range(func(m *Metric) error {
 		if m.Limit > 0 && len(m.LabelValues) >= m.Limit {
@@ -182,18 +183,18 @@ func (s *Store) Gc() error {
 // StartGcLoop runs a permanent goroutine to expire metrics every duration.
 func (s *Store) StartGcLoop(ctx context.Context, duration time.Duration) {
 	if duration <= 0 {
-		log.Println("Metric store expiration disabled")
+		logx.Info("Metric store expiration disabled")
 		return
 	}
 	go func() {
-		log.Printf("Starting metric store expiry loop every %s", duration.String())
+		logx.Infof("Starting metric store expiry loop every %s", duration.String())
 		ticker := time.NewTicker(duration)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ticker.C:
 				if err := s.Gc(); err != nil {
-					log.Println(err)
+					logx.Warnf("%v", err)
 				}
 			case <-ctx.Done():
 				return

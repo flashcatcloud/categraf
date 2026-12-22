@@ -2,6 +2,7 @@
 # Restart to apply; scope and remaining work: docs/issue-1513-plugin-ipv4-implementation.md
 [[instances]]
 # log level, enum: panic, fatal, error, warn, warning, info, debug, trace, defaults to info.
+# the stricter of this and [log] level in config.toml applies
 log_level = "info"
 # append some const labels to metrics
 # NOTICE! the instance label is required for dashboards

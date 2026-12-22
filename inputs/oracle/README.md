@@ -30,7 +30,7 @@ func (o *Oracle) parseRow(row map[string]string, metricConf MetricConfig, slist 
 	for _, column := range metricConf.MetricFields {
 		value, err := conv.ToFloat64(row[column])
 		if err != nil {
-			log.Println("E! failed to convert field:", column, "value:", value, "error:", err)
+			logx.Errorf("failed to convert field: %s value: %v error: %v", column, value, err)
 			return err
 		}
 

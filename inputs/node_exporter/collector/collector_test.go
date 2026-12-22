@@ -26,7 +26,7 @@ func TestNewNodeCollectorRebuildsCollectorsWhenFilterParamsChange(t *testing.T) 
 		return &parameterizedTestCollector{value: currentValue}, nil
 	})
 
-	if _, err := NewNodeCollector(false, netx.FamilyPolicy{},
+	if _, err := NewNodeCollector(netx.FamilyPolicy{},
 		"--collector."+collectorName,
 		"--collector."+collectorName+".value=first",
 	); err != nil {
@@ -34,7 +34,7 @@ func TestNewNodeCollectorRebuildsCollectorsWhenFilterParamsChange(t *testing.T) 
 	}
 
 	currentValue = "second"
-	nc, err := NewNodeCollector(false, netx.FamilyPolicy{},
+	nc, err := NewNodeCollector(netx.FamilyPolicy{},
 		"--collector."+collectorName,
 		"--collector."+collectorName+".value=second",
 	)
@@ -56,7 +56,7 @@ func TestNewNodeCollectorReturnsErrorWhenCollectorFactoryPanics(t *testing.T) {
 		panic("factory boom")
 	})
 
-	_, err := NewNodeCollector(false, netx.FamilyPolicy{}, "--collector."+collectorName)
+	_, err := NewNodeCollector(netx.FamilyPolicy{}, "--collector."+collectorName)
 	if err == nil {
 		t.Fatal("expected error from panicking collector factory")
 	}

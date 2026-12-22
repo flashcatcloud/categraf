@@ -3,7 +3,6 @@ package snmp_zabbix
 import (
 	"context"
 	"fmt"
-	"log"
 	"strconv"
 	"strings"
 	"sync"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/gosnmp/gosnmp"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -74,9 +74,7 @@ func (c *SNMPCollector) CollectItems(ctx context.Context, items []MonitorItem, s
 		if result.Error != nil {
 			// 记录错误但继续处理其他结果
 			// 降低日志级别或增加频率限制，防止日志刷屏
-			if c.config.DebugMode {
-				log.Printf("D! collected agent: %s, key: %s, error: %v", result.Agent, result.Key, result.Error)
-			}
+			logx.Debugf("collected agent: %s, key: %s, error: %v", result.Agent, result.Key, result.Error)
 			continue
 		}
 
@@ -149,9 +147,7 @@ func (c *SNMPCollector) collectFromAgent(ctx context.Context, agent string, item
 		results, err := c.bulkGet(client, oids)
 		if err != nil {
 			// 只有在调试模式下才打印详细的批量失败日志
-			if c.config.DebugMode {
-				log.Printf("D! bulk request failed for agent %s (size: %d): %v. Falling back to individual collection.", agent, len(oids), err)
-			}
+			logx.Debugf("bulk request failed for agent %s (size: %d): %v. Falling back to individual collection.", agent, len(oids), err)
 			// 降级：尝试单独请求这个批次的OID
 			c.collectIndividually(client, agent, batchItems, resultChan)
 			continue
@@ -242,8 +238,8 @@ func (c *SNMPCollector) processSingleResult(agent string, item MonitorItem, resu
 				agent,
 			)
 			if err != nil {
-				if !strings.Contains(err.Error(), "no previous value") && c.config.DebugMode {
-					log.Printf("D! preprocessing failed for %s: %v", item.Key, err)
+				if !strings.Contains(err.Error(), "no previous value") {
+					logx.Debugf("preprocessing failed for %s: %v", item.Key, err)
 				}
 				processedValue = rawValue
 			} else {
@@ -303,9 +299,7 @@ func (c *SNMPCollector) processSingleDependentItem(agent string, item MonitorIte
 	}
 
 	if err != nil {
-		if c.config.DebugMode {
-			log.Printf("D! dependent preprocessing failed for %s: %v", item.Key, err)
-		}
+		logx.Debugf("dependent preprocessing failed for %s: %v", item.Key, err)
 		return
 	}
 

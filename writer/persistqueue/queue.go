@@ -11,10 +11,11 @@ package persistqueue
 
 import (
 	"errors"
-	"log"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // Backoff after a recoverable disk read error. Variables so tests can shorten
@@ -167,7 +168,7 @@ func (q *Queue) spillOldestLocked() bool {
 	if err != nil {
 		q.pushDropped.Add(1)
 		q.diskWriteErrs.Add(1)
-		log.Printf("W! writer queue %s: drop block of %d bytes, write to disk failed: %v", q.name, len(b), err)
+		logx.Warnf("writer queue %s: drop block of %d bytes, write to disk failed: %v", q.name, len(b), err)
 		return false
 	}
 	q.spilled.Add(1)
@@ -226,7 +227,7 @@ func (q *Queue) Peek(stop <-chan struct{}) (Item, bool) {
 		if !ok && err == nil {
 			// Idle: persist the reader position so a restart does not resend.
 			if err := q.fq.flushMeta(); err != nil {
-				log.Printf("W! writer queue %s: %v", q.name, err)
+				logx.Warnf("writer queue %s: %v", q.name, err)
 			}
 		}
 		q.mu.Unlock()
@@ -239,7 +240,7 @@ func (q *Queue) Peek(stop <-chan struct{}) (Item, bool) {
 			} else if backoff *= 2; backoff > readRetryMax {
 				backoff = readRetryMax
 			}
-			log.Printf("W! writer queue %s: read from disk failed, keep position and retry in %s: %v", q.name, backoff, err)
+			logx.Warnf("writer queue %s: read from disk failed, keep position and retry in %s: %v", q.name, backoff, err)
 			t := time.NewTimer(backoff)
 			select {
 			case <-stop:
@@ -343,10 +344,10 @@ func (q *Queue) Close() error {
 	}
 	q.closed = true
 	if moved > 0 {
-		log.Printf("I! writer queue %s: moved %d in-memory blocks to disk on close", q.name, moved)
+		logx.Infof("writer queue %s: moved %d in-memory blocks to disk on close", q.name, moved)
 	}
 	if dropped > 0 {
-		log.Printf("W! writer queue %s: dropped %d in-memory blocks on close, write to disk failed", q.name, dropped)
+		logx.Warnf("writer queue %s: dropped %d in-memory blocks on close, write to disk failed", q.name, dropped)
 	}
 	err := q.fq.close()
 	close(q.notify)

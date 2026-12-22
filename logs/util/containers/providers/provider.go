@@ -8,9 +8,8 @@
 package providers
 
 import (
-	"log"
-
 	"flashcat.cloud/categraf/logs/util/containers"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // ContainerImpl without implementation
@@ -31,7 +30,7 @@ func Register(impl containers.ContainerImplementation) {
 	if containerImpl == nil {
 		containerImpl = impl
 	} else {
-		log.Printf("Trying to set multiple ContainerImplementation")
+		logx.Warn("Trying to set multiple ContainerImplementation")
 	}
 }
 

@@ -5,7 +5,6 @@ package iptables
 
 import (
 	"errors"
-	"log"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -13,6 +12,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -59,7 +59,7 @@ type chainLister func(table, chain string) (string, error)
 
 func (ins *Instance) Init() error {
 	if ins.Table == "" || len(ins.Chains) == 0 {
-		log.Println("W! Table or Chains is empty")
+		logx.Warn("Table or Chains is empty")
 		return types.ErrInstancesEmpty
 	}
 	if ins.lister == nil {
@@ -71,11 +71,11 @@ func (ins *Instance) Init() error {
 // Gather gathers iptables packets and bytes throughput from the configured tables and chains.
 func (ins *Instance) Gather(slist *types.SampleList) {
 	if ins.Table == "" || len(ins.Chains) == 0 {
-		log.Println("W! Table or Chains is empty")
+		logx.Warn("Table or Chains is empty")
 		return
 	}
 	if ins.lister == nil {
-		log.Println("E! Lister is empty or not initialized")
+		logx.Error("Lister is empty or not initialized")
 		return
 	}
 	// best effort : we continue through the chains even if an error is encountered,
@@ -83,12 +83,12 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	for _, chain := range ins.Chains {
 		data, err := ins.lister(ins.Table, chain)
 		if err != nil {
-			log.Println("E! ChainLister error:", err)
+			logx.Errorf("ChainLister error: %v", err)
 			continue
 		}
 		err = ins.parseAndGather(data, slist)
 		if err != nil {
-			log.Println("E! ParseAndGather failed:", err)
+			logx.Errorf("ParseAndGather failed: %v", err)
 			continue
 		}
 	}
@@ -120,7 +120,7 @@ func (ins *Instance) chainList(table, chain string) (string, error) {
 	return string(out), err
 }
 
-var errParse = errors.New("E! Cannot parse iptables list information")
+var errParse = errors.New("cannot parse iptables list information")
 var chainNameRe = regexp.MustCompile(`^Chain\s+(\S+)`)
 var fieldsHeaderRe = regexp.MustCompile(`^\s*pkts\s+bytes\s+target`)
 var valuesRe = regexp.MustCompile(`^\s*(\d+)\s+(\d+)\s+(\w+).*?/\*\s*(.+?)\s*\*/\s*`)

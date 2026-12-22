@@ -61,6 +61,10 @@ concurrency = -1
 # sn = "$sn"
 
 [log]
+# level is the lowest level written: debug, info, warn or error. The default
+# is info. --debug overrides it with debug. A reload applies a new level
+# without restarting.
+level = "info"
 # file_name is the file to write logs to
 file_name = "stdout"
 
@@ -196,6 +200,7 @@ max_idle_conns_per_host = 100
 enable = false
 scrape_config_file = "/path/to/in_cluster_scrape.yaml"
 ## log level, debug warn info error
+## the stricter of this and [log] level applies
 log_level = "info"
 ## wal file storage path ,default ./data-agent
 # wal_storage_path = "/path/to/storage"

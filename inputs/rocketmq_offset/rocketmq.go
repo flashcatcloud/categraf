@@ -4,13 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"strings"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -121,13 +121,13 @@ func (ins *Instance) Drop() {
 func (ins *Instance) Gather(slist *types.SampleList) {
 
 	// 判断username是否为空，如果不为空则登录并获取 cookie
-	log.Printf("console login username: %s", ins.Username)
+	logx.Debugf("console login username: %s", ins.Username)
 	cookies := ""
 	if ins.Username != "" {
 		loginCookie, err := ins.Login()
 		cookies = loginCookie
 		if err != nil {
-			log.Printf("E! failed to login: %v", err)
+			logx.Errorf("failed to login: %v", err)
 			return
 		}
 	}
@@ -135,7 +135,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	// 获取rocketmq集群中的topicNameList
 	topicNameArray := ins.GetTopicNameList(cookies)
 	if topicNameArray == nil {
-		log.Println("E! fail to get topic,please check config!")
+		logx.Error("fail to get topic,please check config!")
 		return
 	}
 
@@ -355,14 +355,14 @@ func (ins *Instance) GetTopicNameList(cookies string) []string {
 	var url = consoleSchema + ins.RocketMQConsoleIPAndPort + topicNameListPath
 	var content, err = ins.doRequest(url, cookies)
 	if err != nil {
-		log.Println("E! unable to get topic name list", err)
+		logx.Errorf("unable to get topic name list %v", err)
 		return nil
 	}
 
 	var jsonData TopicList
 	err = json.Unmarshal([]byte(content), &jsonData)
 	if err != nil {
-		log.Println("E! unable to decode topic name list", err)
+		logx.Errorf("unable to decode topic name list %v", err)
 		return nil
 	}
 
@@ -373,14 +373,14 @@ func (ins *Instance) GetConsumerListByTopic(topicName string, cookies string) *C
 	var url = consoleSchema + ins.RocketMQConsoleIPAndPort + queryConsumerByTopicPath + topicName
 	var content, err = ins.doRequest(url, cookies)
 	if err != nil {
-		log.Println("E! unable to get consumer list by topic", err)
+		logx.Errorf("unable to get consumer list by topic %v", err)
 		return nil
 	}
 
 	var jsonData *ConsumerListByTopic
 	err = json.Unmarshal([]byte(content), &jsonData)
 	if err != nil {
-		log.Println("E! unable to decode consumer list by topic", err)
+		logx.Errorf("unable to decode consumer list by topic %v", err)
 		return nil
 	}
 
@@ -406,7 +406,7 @@ func (ins *Instance) doRequest(url string, cookies string) ([]byte, error) {
 
 	body, err := io.ReadAll(res.Body)
 	if err != nil {
-		log.Println("E! fail to read request data", err)
+		logx.Errorf("fail to read request data %v", err)
 		return nil, err
 	}
 

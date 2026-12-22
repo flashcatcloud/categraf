@@ -2,10 +2,10 @@ package jolokia
 
 import (
 	"fmt"
-	"log"
 	"sort"
 	"strings"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -60,7 +60,7 @@ func (g *Gatherer) gatherResponses(responses []ReadResponse, tags map[string]str
 		responsePoints, responseErrors := g.generatePoints(metric, responses)
 		points = append(points, responsePoints...)
 		for _, err := range responseErrors {
-			log.Println("E!", err)
+			logx.Errorf("%v", err)
 		}
 
 		series[metric.Name] = points

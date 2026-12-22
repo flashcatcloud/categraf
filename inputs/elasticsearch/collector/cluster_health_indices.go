@@ -4,12 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"path"
 
 	"github.com/prometheus/client_golang/prometheus"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // ClusterHealthIndices type defines the collector struct
@@ -150,7 +151,7 @@ func (c *ClusterHealthIndices) fetchAndDecodeClusterHealthIndices() (clusterHeal
 	defer func() {
 		err = res.Body.Close()
 		if err != nil {
-			log.Println("failed to close http.Client, err: ", err)
+			logx.Warnf("failed to close http.Client, err: %v", err)
 		}
 	}()
 
@@ -174,7 +175,7 @@ func (c *ClusterHealthIndices) fetchAndDecodeClusterHealthIndices() (clusterHeal
 func (c *ClusterHealthIndices) Collect(ch chan<- prometheus.Metric) {
 	clusterHealthResp, err := c.fetchAndDecodeClusterHealthIndices()
 	if err != nil {
-		log.Println("failed to fetch and decode cluster health, err: ", err)
+		logx.Errorf("failed to fetch and decode cluster health, err: %v", err)
 		return
 	}
 

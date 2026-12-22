@@ -2,13 +2,13 @@ package ipmi
 
 import (
 	"flashcat.cloud/categraf/inputs"
-	"log"
 
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs/ipmi/exporter"
+	"flashcat.cloud/categraf/pkg/logx"
 	util "flashcat.cloud/categraf/pkg/metrics"
 	"flashcat.cloud/categraf/types"
 )
@@ -40,7 +40,7 @@ func (m *Instance) Gather(slist *types.SampleList) {
 	metricChan := make(chan prometheus.Metric, 500)
 
 	go func() {
-		exporter.Collect(metricChan, m.Target, m.Path, m.IPMIConfig, m.DebugMod)
+		exporter.Collect(metricChan, m.Target, m.Path, m.IPMIConfig)
 		close(metricChan)
 	}()
 	for metric := range metricChan {
@@ -51,19 +51,19 @@ func (m *Instance) Gather(slist *types.SampleList) {
 		desc := metric.Desc().String()
 		descName, err := inputs.DescName(desc)
 		if err != nil {
-			log.Println("E! failed to parse desc name:", desc)
+			logx.Errorf("failed to parse desc name: %v", desc)
 			continue
 		}
 		icLabels, err := inputs.DescConstLabels(desc)
 		if err != nil {
-			log.Println("E! failed to read labels:", desc)
+			logx.Errorf("failed to read labels: %v", desc)
 			continue
 		}
 
 		dtoMetric := &dto.Metric{}
 		err = metric.Write(dtoMetric)
 		if err != nil {
-			log.Println("E! failed to write metric:", desc)
+			logx.Errorf("failed to write metric: %v", desc)
 			continue
 		}
 

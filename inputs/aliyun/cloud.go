@@ -3,7 +3,6 @@ package aliyun
 import (
 	"context"
 	"fmt"
-	"log"
 	"regexp"
 	"sync"
 	"time"
@@ -17,6 +16,7 @@ import (
 	internalTypes "flashcat.cloud/categraf/inputs/aliyun/internal/types"
 	"flashcat.cloud/categraf/pkg/cache"
 	"flashcat.cloud/categraf/pkg/limiter"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/stringx"
 	"flashcat.cloud/categraf/types"
 )
@@ -149,7 +149,7 @@ func (ins *Instance) Init() error {
 
 	err := ins.initialize()
 	if err != nil {
-		log.Println("E! initialize error:", err)
+		logx.Errorf("initialize error: %v", err)
 		return err
 	}
 
@@ -169,7 +169,7 @@ func (ins *Instance) initialize() error {
 		return fmt.Errorf("%s", "access_key_id is required")
 	}
 	if len(*ins.AccessKeySecret) == 0 {
-		return fmt.Errorf("%s", "E! access_key_secret is required")
+		return fmt.Errorf("%s", "access_key_secret is required")
 	}
 	if len(*ins.Region) == 0 {
 		return fmt.Errorf("%s", "region is required")
@@ -181,7 +181,6 @@ func (ins *Instance) initialize() error {
 	if ins.client == nil {
 		opts := []manager.Option{
 			manager.NewCmsClient(*ins.AccessKeyID, *ins.AccessKeySecret, *ins.Region, *ins.Endpoint, ins.FamilyPolicy()),
-			manager.WithDebugMode(ins.DebugMod),
 		}
 		m, err := manager.New(opts...)
 		if err != nil {
@@ -193,7 +192,7 @@ func (ins *Instance) initialize() error {
 	if ins.metaCache.Size() == 0 {
 		hosts, err := ins.client.GetEcsHosts()
 		if err != nil {
-			log.Println(err)
+			logx.Errorf("%v", err)
 			return err
 		}
 		for _, host := range hosts {
@@ -256,10 +255,8 @@ func (ins *Instance) getFilteredMetrics(slist *types.SampleList) ([]filteredMetr
 		metrics: metrics,
 	})
 
-	if ins.DebugMod {
-		for _, m := range metrics {
-			log.Println("D!", m.Namespace, m.MetricName, m.Dimensions)
-		}
+	for _, m := range metrics {
+		logx.Debugf("%v %v %v", m.Namespace, m.MetricName, m.Dimensions)
 	}
 
 	ins.metricCache = &metricCache{
@@ -288,7 +285,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	} else {
 		filteredMetrics, err := ins.getFilteredMetrics(slist)
 		if err != nil {
-			log.Println("E!", err)
+			logx.Errorf("%v", err)
 			return
 		}
 		for _, filtered := range filteredMetrics {
@@ -328,7 +325,7 @@ func (ins *Instance) sendMetrics(metric internalTypes.Metric, wg *sync.WaitGroup
 		"callee":      "DescribeMetricList",
 	}).SetTime(time.Now()))
 	if err != nil {
-		log.Printf("E! get metrics %s::%s error, %s", metric.Namespace, metric.MetricName, err)
+		logx.Errorf("get metrics %s::%s error, %s", metric.Namespace, metric.MetricName, err)
 		return
 	}
 	for _, point := range points {
@@ -450,7 +447,7 @@ func (ins *Instance) fetchNamespaceMetrics(slist *types.SampleList, namespaces [
 		}).SetTime(time.Now()))
 
 		if err != nil {
-			log.Printf("E! failed to list metrics with namespace %s: %v", namespace, err)
+			logx.Errorf("failed to list metrics with namespace %s: %v", namespace, err)
 			// skip problem namespace on error and continue to next namespace
 			return nil, err
 		}

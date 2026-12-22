@@ -2,9 +2,9 @@ package mysql
 
 import (
 	"database/sql"
-	"log"
 	"strings"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/tagx"
 	"flashcat.cloud/categraf/types"
 )
@@ -96,7 +96,7 @@ func (ins *Instance) gatherProcesslistByState(slist *types.SampleList, db *sql.D
 
 	rows, err := db.Query(SQL_INFO_SCHEMA_PROCESSLIST)
 	if err != nil {
-		log.Println("E! failed to get processlist:", err)
+		logx.Errorf("failed to get processlist: %v", err)
 		return
 	}
 
@@ -120,7 +120,7 @@ func (ins *Instance) gatherProcesslistByState(slist *types.SampleList, db *sql.D
 
 		err = rows.Scan(&command, &state, &count)
 		if err != nil {
-			log.Println("W! failed to scan rows:", err)
+			logx.Warnf("failed to scan rows: %v", err)
 			return
 		}
 		// each state has its mapping

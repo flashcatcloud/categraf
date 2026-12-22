@@ -3,11 +3,12 @@
 package util
 
 import (
-	"log"
 	"runtime/debug"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 var logsPipelinePanicTotal = prometheus.NewCounterVec(
@@ -30,12 +31,12 @@ func SafeGo(component string, fn func(), onPanic func()) {
 		defer func() {
 			if r := recover(); r != nil {
 				logsPipelinePanicTotal.WithLabelValues(component).Inc()
-				log.Printf("E! [%s] panic recovered: %v\n%s", component, r, debug.Stack())
+				logx.Errorf("[%s] panic recovered: %v\n%s", component, r, debug.Stack())
 				if onPanic != nil {
 					func() {
 						defer func() {
 							if onPanicErr := recover(); onPanicErr != nil {
-								log.Printf("E! [%s] panic in onPanic callback: %v\n%s", component, onPanicErr, debug.Stack())
+								logx.Errorf("[%s] panic in onPanic callback: %v\n%s", component, onPanicErr, debug.Stack())
 							}
 						}()
 						onPanic()
@@ -58,7 +59,7 @@ func SafeGoWithRestart(component string, fn func(), backoff time.Duration, stopC
 				defer func() {
 					if r := recover(); r != nil {
 						logsPipelinePanicTotal.WithLabelValues(component).Inc()
-						log.Printf("E! [%s] onDone panic recovered: %v\n%s", component, r, debug.Stack())
+						logx.Errorf("[%s] onDone panic recovered: %v\n%s", component, r, debug.Stack())
 					}
 				}()
 				onDone()
@@ -78,12 +79,12 @@ func SafeGoWithRestart(component string, fn func(), backoff time.Duration, stopC
 				return // exited naturally
 			}
 
-			log.Printf("W! [%s] restarting after %v backoff", component, backoff)
+			logx.Warnf("[%s] restarting after %v backoff", component, backoff)
 			if stopChan != nil {
 				select {
 				case <-time.After(backoff):
 				case <-stopChan:
-					log.Printf("I! [%s] shutdown signal received, aborting restart", component)
+					logx.Infof("[%s] shutdown signal received, aborting restart", component)
 					return
 				}
 			} else {

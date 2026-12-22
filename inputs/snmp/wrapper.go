@@ -1,16 +1,17 @@
 package snmp
 
 import (
-	"flashcat.cloud/categraf/pkg/netx"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"net/netip"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"flashcat.cloud/categraf/pkg/logx"
+	"flashcat.cloud/categraf/pkg/netx"
 
 	"github.com/gosnmp/gosnmp"
 
@@ -58,7 +59,7 @@ func (gs GosnmpWrapper) Walk(oid string, fn gosnmp.WalkFunc) error {
 func NewWrapper(s ClientConfig) (GosnmpWrapper, error) {
 	var logger gosnmp.Logger
 	if coreconfig.Config.Load().DebugLevel > 4 {
-		logger = gosnmp.NewLogger(log.New(os.Stdout, "", 0))
+		logger = gosnmp.NewLogger(logx.NewPrinter(logx.Plugin(inputName), slog.LevelDebug))
 	}
 
 	gs := GosnmpWrapper{&gosnmp.GoSNMP{

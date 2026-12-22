@@ -3,12 +3,12 @@ package nvidia_smi
 // This is a fork of https://github.com/utkuozdemir/nvidia_gpu_exporter
 
 import (
-	"log"
 	"strings"
 	"time"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -102,9 +102,7 @@ func (s *GPUStats) Gather(slist *types.SampleList) {
 
 			num, err := transformRawValue(currentCell.rawValue, metricInfo.valueMultiplier)
 			if err != nil {
-				if s.DebugMod {
-					log.Println("D! failed to transform gpu field:", currentCell.qField, "raw value:", currentCell.rawValue, "error:", err)
-				}
+				logx.Debugf("failed to transform gpu field: %v raw value: %v error: %v", currentCell.qField, currentCell.rawValue, err)
 				continue
 			}
 

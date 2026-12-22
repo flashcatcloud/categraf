@@ -4,11 +4,11 @@ import (
 	"container/heap"
 	"context"
 	"hash/fnv"
-	"log"
 	"runtime/debug"
 	"sync"
 	"time"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -174,7 +174,7 @@ func (s *ItemScheduler) runLoop(ctx context.Context) {
 func (s *ItemScheduler) executeTask(ctx context.Context, agent string, items []MonitorItem) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("E! [CRITICAL] collection goroutine for agent %s panicked: %v\n%s", agent, r, debug.Stack())
+			logx.Errorf("[CRITICAL] collection goroutine for agent %s panicked: %v\n%s", agent, r, debug.Stack())
 		}
 	}()
 
@@ -183,7 +183,7 @@ func (s *ItemScheduler) executeTask(ctx context.Context, agent string, items []M
 	}
 
 	if err := s.collector.CollectItems(ctx, items, s.slist); err != nil {
-		log.Printf("Failed to collect items for agent %s: %v\n", agent, err)
+		logx.Errorf("Failed to collect items for agent %s: %v", agent, err)
 	}
 }
 
@@ -262,7 +262,7 @@ func (s *ItemScheduler) UpdateDiscoveredDiff(ruleKey string, newItems []MonitorI
 				if !sch.IsLost {
 					sch.IsLost = true
 					sch.LostSince = now
-					log.Printf("I! item marked as lost: %s", id)
+					logx.Infof("item marked as lost: %s", id)
 				}
 				sch.DeleteTTL = deleteTTL
 				sch.DisableTTL = disableTTL
@@ -270,7 +270,7 @@ func (s *ItemScheduler) UpdateDiscoveredDiff(ruleKey string, newItems []MonitorI
 				if !sch.IsDisabled && disableTTL == 0 {
 					s.removeItemFromTask(sch)
 					sch.IsDisabled = true
-					log.Printf("I! item disabled immediately: %s", id)
+					logx.Infof("item disabled immediately: %s", id)
 				}
 			}
 		}
@@ -288,7 +288,7 @@ func (s *ItemScheduler) UpdateDiscoveredDiff(ruleKey string, newItems []MonitorI
 			if sch.IsLost {
 				sch.IsLost = false
 				sch.LostSince = time.Time{}
-				log.Printf("I! item recovered: %s", id)
+				logx.Infof("item recovered: %s", id)
 			}
 
 			wasDisabled := sch.IsDisabled

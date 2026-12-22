@@ -5,7 +5,6 @@ package dcgm
 import (
 	"bytes"
 	"fmt"
-	"log"
 	"net/http"
 	"runtime/debug"
 	"strconv"
@@ -17,6 +16,7 @@ import (
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/inputs/dcgm/dcgmexporter"
 	"flashcat.cloud/categraf/parser/prometheus"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -136,7 +136,6 @@ func (ins *Instance) Init() (err error) {
 		// WebConfigFile:              config.String(CLIWebConfigFile),
 		// XIDCountWindowSize:         config.Int(CLIXIDCountWindowSize),
 		ReplaceBlanksInModelName: ins.ReplaceBlanks,
-		Debug:                    ins.DebugMod,
 		// ClockEventsCountWindowSize: config.Int(CLIClockEventsCountWindowSize),
 	}
 
@@ -144,22 +143,17 @@ func (ins *Instance) Init() (err error) {
 	// during initialization and return an error.
 	defer func() {
 		if r := recover(); r != nil {
-			log.Println(string(debug.Stack()))
+			logx.Error(string(debug.Stack()))
 			err = fmt.Errorf("DCGM initialization panic: %T", r)
 		}
 	}()
 
-	if ins.DebugMod {
-		// enable debug logging
-		log.Println("Starting dcgm-exporter")
-	}
+	logx.Debug("Starting dcgm-exporter")
 
-	if ins.DebugMod {
-		log.Printf("%+v", cfg)
-	}
+	logx.Debugf("%+v", cfg)
 
 	if cfg.UseRemoteHE {
-		log.Printf("Attemping to connect to remote hostengine at ", cfg.RemoteHEInfo)
+		logx.Infof("Attemping to connect to remote hostengine at %s", cfg.RemoteHEInfo)
 		ins.dcgmCleanup, err = dcgm.Init(dcgm.Standalone, cfg.RemoteHEInfo, "0")
 		if err != nil {
 			return err
@@ -170,7 +164,7 @@ func (ins *Instance) Init() (err error) {
 			return err
 		}
 	}
-	log.Println("DCGM successfully initialized!")
+	logx.Info("DCGM successfully initialized!")
 
 	dcgm.FieldsInit()
 	defer dcgm.FieldsTerm()
@@ -179,9 +173,9 @@ func (ins *Instance) Init() (err error) {
 	groups, err = dcgm.GetSupportedMetricGroups(0)
 	if err != nil {
 		cfg.CollectDCP = false
-		log.Println("Not collecting DCP metrics: ", err)
+		logx.Infof("Not collecting DCP metrics: %v", err)
 	} else {
-		log.Println("Collecting DCP Metrics")
+		logx.Info("Collecting DCP Metrics")
 		cfg.MetricGroups = groups
 	}
 
@@ -215,7 +209,7 @@ func (ins *Instance) Init() (err error) {
 	for _, egt := range dcgmexporter.FieldEntityGroupTypeToMonitor {
 		err := fieldEntityGroupTypeSystemInfo.Load(egt)
 		if err != nil {
-			log.Printf("Not collecting %s metrics; %s", egt.String(), err)
+			logx.Infof("Not collecting %s metrics; %s", egt.String(), err)
 		}
 	}
 
@@ -248,7 +242,7 @@ func (ins *Instance) Init() (err error) {
 
 		ins.registry.Register(xidCollector)
 
-		log.Printf("%s collector initialized", dcgmexporter.DCGMXIDErrorsCount.String())
+		logx.Infof("%s collector initialized", dcgmexporter.DCGMXIDErrorsCount.String())
 	}
 
 	if dcgmexporter.IsDCGMExpClockEventsCountEnabled(cs.ExporterCounters) {
@@ -264,7 +258,7 @@ func (ins *Instance) Init() (err error) {
 
 		ins.registry.Register(clocksThrottleReasonsCollector)
 
-		log.Printf("%s collector initialized", dcgmexporter.DCGMClockEventsCount.String())
+		logx.Infof("%s collector initialized", dcgmexporter.DCGMClockEventsCount.String())
 	}
 	return nil
 }
@@ -338,25 +332,25 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	labels := ins.GetLabels()
 	out, err := ins.pipeline.Run()
 	if err != nil {
-		log.Println("E! dcgm exporter collects error:", err)
+		logx.Errorf("dcgm exporter collects error: %v", err)
 		return
 	}
 	buf.WriteString(out)
 	metrics, err := ins.registry.Gather()
 	if err != nil {
-		log.Println("E! dcgm exporter collects error:", err)
+		logx.Errorf("dcgm exporter collects error: %v", err)
 		return
 	}
 	err = dcgmexporter.EncodeExpMetrics(buf, metrics)
 	if err != nil {
-		log.Println("E! dcgm exporter collects error:", err)
+		logx.Errorf("dcgm exporter collects error: %v", err)
 		return
 	}
 	parser := prometheus.NewParser("", labels, http.Header{}, false,
 		nil, nil)
 	err = parser.Parse(buf.Bytes(), slist)
 	if err != nil {
-		log.Println("E! dcgm exporter collects error:", err)
+		logx.Errorf("dcgm exporter collects error: %v", err)
 		return
 	}
 }

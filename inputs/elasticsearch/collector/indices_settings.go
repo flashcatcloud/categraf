@@ -17,7 +17,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"path"
@@ -26,6 +25,7 @@ import (
 	"strings"
 
 	"flashcat.cloud/categraf/pkg/filter"
+	"flashcat.cloud/categraf/pkg/logx"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -139,7 +139,7 @@ func (cs *IndicesSettings) getAndParseURL(u *url.URL, data interface{}) error {
 	defer func() {
 		err = res.Body.Close()
 		if err != nil {
-			log.Println("failed to close http.Client, err :", err)
+			logx.Warnf("failed to close http.Client, err : %v", err)
 		}
 	}()
 
@@ -186,7 +186,7 @@ func (cs *IndicesSettings) Collect(ch chan<- prometheus.Metric) {
 	asr, err := cs.fetchAndDecodeIndicesSettings()
 	if err != nil {
 		cs.readOnlyIndices.Set(0)
-		log.Println("failed to fetch and decode cluster settings stats, err :", err)
+		logx.Errorf("failed to fetch and decode cluster settings stats, err : %v", err)
 		return
 	}
 

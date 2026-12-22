@@ -9,7 +9,6 @@ package processor
 
 import (
 	"context"
-	"log"
 	"sync"
 	"time"
 
@@ -18,6 +17,7 @@ import (
 	"flashcat.cloud/categraf/logs/message"
 	"flashcat.cloud/categraf/logs/parser"
 	"flashcat.cloud/categraf/logs/util"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // A Processor updates messages from an inputChan and pushes
@@ -101,11 +101,8 @@ func (p *Processor) processMessage(msg *message.Message) {
 	// Encode the message to its final format
 	content, err := p.encoder.Encode(msg, redactedMsg)
 	if err != nil {
-		log.Println("unable to encode msg ", err)
+		logx.Errorf("unable to encode msg %v", err)
 		return
-	}
-	if util.Debug() {
-		log.Println("D! log item:", string(content))
 	}
 	msg.Content = content
 	p.outputChan <- msg

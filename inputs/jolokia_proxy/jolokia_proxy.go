@@ -2,12 +2,12 @@ package jolokia_proxy
 
 import (
 	"fmt"
-	"log"
 	"time"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/inputs/jolokia"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
 )
@@ -89,7 +89,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	if ins.client == nil {
 		client, err := ins.createClient(ins.URL)
 		if err != nil {
-			log.Println("E! failed to create client:", err)
+			logx.Errorf("failed to create client: %v", err)
 			return
 		}
 		ins.client = client
@@ -97,7 +97,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 
 	err := ins.gatherer.Gather(ins.client, slist)
 	if err != nil {
-		log.Println("E!", fmt.Errorf("unable to gather metrics for %s: %v", ins.client.URL, err))
+		logx.Errorf("%v", fmt.Errorf("unable to gather metrics for %s: %v", ins.client.URL, err))
 	}
 }
 

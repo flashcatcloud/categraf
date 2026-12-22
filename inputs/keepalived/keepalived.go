@@ -2,9 +2,6 @@ package keepalived
 
 import (
 	"io"
-	"log/slog"
-	"os"
-	"path/filepath"
 	"time"
 
 	"flashcat.cloud/categraf/config"
@@ -12,6 +9,7 @@ import (
 	"flashcat.cloud/categraf/inputs/keepalived/collector"
 	"flashcat.cloud/categraf/inputs/keepalived/types/container"
 	"flashcat.cloud/categraf/inputs/keepalived/types/host"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -47,23 +45,6 @@ func (*Keepalived) Name() string {
 }
 
 func (k *Keepalived) Gather(slist *types.SampleList) {
-	if k.DebugMod {
-		opts := &slog.HandlerOptions{
-			Level:     slog.LevelDebug,
-			AddSource: true,
-			ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
-				if a.Key == slog.SourceKey {
-					if source, ok := a.Value.Any().(*slog.Source); ok {
-						source.File = filepath.Base(source.File)
-						return slog.Any(slog.SourceKey, source)
-					}
-				}
-				return a
-			},
-		}
-		logger := slog.New(slog.NewTextHandler(os.Stdout, opts))
-		slog.SetDefault(logger)
-	}
 	// default options
 	if !k.Enable {
 		return
@@ -94,7 +75,7 @@ func (k *Keepalived) Gather(slist *types.SampleList) {
 			k.ContainerPidPath,
 		)
 		if err != nil {
-			slog.Error("failed to create keepalived collector",
+			logx.Error("failed to create keepalived collector",
 				"mode", "container",
 				"container", k.ContainerName,
 				"error", err)
@@ -106,7 +87,7 @@ func (k *Keepalived) Gather(slist *types.SampleList) {
 	} else {
 		coll, err := host.NewKeepalivedHostCollectorHost(k.SigJson, k.PidPath)
 		if err != nil {
-			slog.Error("failed to create keepalived collector",
+			logx.Error("failed to create keepalived collector",
 				"mode", "host",
 				"pidPath", k.PidPath,
 				"error", err)
@@ -120,13 +101,13 @@ func (k *Keepalived) Gather(slist *types.SampleList) {
 	if k.SigJson {
 		jsonSupport, err := c.HasJSONSignalSupport()
 		if err != nil {
-			slog.Error("Error checking JSON signal support", "error", err)
+			logx.Error("Error checking JSON signal support", "error", err)
 			slist.PushSample(inputName, "up", 0)
 			return
 		}
 
 		if !jsonSupport {
-			slog.Error("Keepalived does not support JSON signal. Please use a version that supports it.")
+			logx.Error("Keepalived does not support JSON signal. Please use a version that supports it.")
 			slist.PushSample(inputName, "up", 0)
 			return
 		}
@@ -138,7 +119,7 @@ func (k *Keepalived) Gather(slist *types.SampleList) {
 
 	err := inputs.Collect(kaCollector, slist)
 	if err != nil {
-		slog.Error("Failed to collect keepalived metrics", "error", err)
+		logx.Error("Failed to collect keepalived metrics", "error", err)
 		slist.PushSample(inputName, "up", 0)
 	}
 }

@@ -2,13 +2,13 @@ package net
 
 import (
 	"fmt"
-	"log"
 	"net"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/inputs/system"
 	"flashcat.cloud/categraf/pkg/filter"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -62,13 +62,13 @@ func (s *NetIOStats) Init() error {
 func (s *NetIOStats) Gather(slist *types.SampleList) {
 	netio, err := s.ps.NetIO()
 	if err != nil {
-		log.Println("E! failed to get net io metrics:", err)
+		logx.Errorf("failed to get net io metrics: %v", err)
 		return
 	}
 
 	interfaces, err := net.Interfaces()
 	if err != nil {
-		log.Println("E! failed to list interfaces:", err)
+		logx.Errorf("failed to list interfaces: %v", err)
 		return
 	}
 

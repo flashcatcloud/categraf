@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,6 +16,7 @@ import (
 	"flashcat.cloud/categraf/pkg/cache"
 	"flashcat.cloud/categraf/pkg/filter"
 	"flashcat.cloud/categraf/pkg/kubernetes"
+	"flashcat.cloud/categraf/pkg/logx"
 	util "flashcat.cloud/categraf/pkg/metrics"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
@@ -140,7 +140,7 @@ func (ins *Instance) cache() {
 	podUrl.Path = "/pods"
 	req, err := http.NewRequest("GET", podUrl.String(), nil)
 	if err != nil {
-		log.Println("E! failed to new request for url:", podUrl.String(), "error:", err)
+		logx.Errorf("failed to new request for url: %v error: %v", podUrl.String(), err)
 		return
 	}
 	ins.setHeaders(req)
@@ -151,19 +151,19 @@ func (ins *Instance) cache() {
 		case <-timer.C:
 			resp, err := ins.client.Do(req)
 			if err != nil {
-				log.Println("E! failed to request for url:", podUrl.String(), "error:", err)
+				logx.Errorf("failed to request for url: %v error: %v", podUrl.String(), err)
 				continue
 			}
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
-				log.Println("E! failed to read body for url:", podUrl.String(), "error:", err)
+				logx.Errorf("failed to read body for url: %v error: %v", podUrl.String(), err)
 				continue
 			}
 			resp.Body.Close()
 			pods := kubernetes.PodList{}
 			err = json.Unmarshal(body, &pods)
 			if err != nil {
-				log.Println("E! unmarshal pods info", err)
+				logx.Errorf("unmarshal pods info %v", err)
 				continue
 			}
 			for _, pod := range pods.Items {
@@ -182,7 +182,7 @@ func cacheKey(ns, pod string) string {
 
 func (ins *Instance) Drop() {
 	if ins.stop != nil {
-		log.Println("I! cadvisor instance stop")
+		logx.Info("cadvisor instance stop")
 		close(ins.stop)
 	}
 }
@@ -210,7 +210,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 
 	req, err := http.NewRequest("GET", ins.u.String(), nil)
 	if err != nil {
-		log.Println("E! failed to new request for url:", ins.u.String(), "error:", err)
+		logx.Errorf("failed to new request for url: %v error: %v", ins.u.String(), err)
 		return
 	}
 
@@ -218,20 +218,20 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 
 	labels, err := ins.GenerateLabel(ins.u)
 	if err != nil {
-		log.Println("E! failed to generate url label value:", err)
+		logx.Errorf("failed to generate url label value: %v", err)
 		return
 	}
 
 	res, err := ins.client.Do(req)
 	if err != nil {
 		slist.PushFront(types.NewSample("", "up", 0, labels))
-		log.Println("E! failed to query url:", ins.u.String(), "error:", err)
+		logx.Errorf("failed to query url: %v error: %v", ins.u.String(), err)
 		return
 	}
 
 	if res.StatusCode != http.StatusOK {
 		slist.PushFront(types.NewSample("", "up", 0, labels))
-		log.Println("E! failed to query url:", ins.u.String(), "status code:", res.StatusCode)
+		logx.Errorf("failed to query url: %v status code: %v", ins.u.String(), res.StatusCode)
 		return
 	}
 
@@ -240,7 +240,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	body, err := io.ReadAll(res.Body)
 	if err != nil {
 		slist.PushFront(types.NewSample("", "up", 0, labels))
-		log.Println("E! failed to read response body, url:", ins.u.String(), "error:", err)
+		logx.Errorf("failed to read response body, url: %v error: %v", ins.u.String(), err)
 		return
 	}
 
@@ -253,7 +253,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 func (ins *Instance) gather(buf []byte, header http.Header, defaultLabels map[string]string, slist *types.SampleList) {
 	metricFamilies, err := util.Parse(buf, header)
 	if err != nil {
-		log.Println("E! failed to parse metrics, url:", ins.u.String(), "error:", err)
+		logx.Errorf("failed to parse metrics, url: %v error: %v", ins.u.String(), err)
 		return
 	}
 
@@ -335,9 +335,7 @@ func (ins *Instance) makeLabels(m *dto.Metric, defaultLabels map[string]string) 
 					}
 				}
 			} else {
-				if ins.DebugMod {
-					log.Println(cacheKey(namespace, podName), "not in cache")
-				}
+				logx.Debugf("%v not in cache", cacheKey(namespace, podName))
 			}
 		}
 	}
@@ -357,7 +355,7 @@ func (ins *Instance) setHeaders(req *http.Request) {
 	if ins.BearerTokeFile != "" {
 		content, err := os.ReadFile(ins.BearerTokeFile)
 		if err != nil {
-			log.Println("E! failed to read bearer token file:", ins.BearerTokeFile, "error:", err)
+			logx.Errorf("failed to read bearer token file: %v error: %v", ins.BearerTokeFile, err)
 			return
 		}
 

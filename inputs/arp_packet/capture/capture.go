@@ -4,12 +4,13 @@
 package capture
 
 import (
-	"log"
 	"net"
 	"sync"
 
 	"github.com/google/gopacket"
 	"github.com/google/gopacket/layers"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // Handle is the part of *pcap.Handle the capture uses. Close must make
@@ -61,14 +62,14 @@ func (c *Capture) count(p gopacket.Packet) {
 	dst := net.IP(arp.DstProtAddress).String()
 	switch arp.Operation {
 	case layers.ARPReply:
-		log.Println("I! ARPResp: SourceProtAddress:", sourceAddr, " mac:", macs)
-		log.Println("I! ARPResp: DstProtAddress:", dst, " mac:", macd)
+		logx.Infof("ARPResp: SourceProtAddress: %v  mac: %v", sourceAddr, macs)
+		logx.Infof("ARPResp: DstProtAddress: %v  mac: %v", dst, macd)
 		c.mu.Lock()
 		c.resARP++
 		c.mu.Unlock()
 	case layers.ARPRequest:
-		log.Println("I! ARPReq: SourceProtAddress:", sourceAddr, " mac:", macs)
-		log.Println("I! ARPReq: DstProtAddress:", dst, " mac:", macd)
+		logx.Infof("ARPReq: SourceProtAddress: %v  mac: %v", sourceAddr, macs)
+		logx.Infof("ARPReq: DstProtAddress: %v  mac: %v", dst, macd)
 		c.mu.Lock()
 		c.reqARP++
 		c.mu.Unlock()

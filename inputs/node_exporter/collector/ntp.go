@@ -18,7 +18,6 @@ package collector
 
 import (
 	"fmt"
-	"log"
 	"net"
 	"strconv"
 	"sync"
@@ -26,6 +25,8 @@ import (
 
 	"github.com/beevik/ntp"
 	"github.com/prometheus/client_golang/prometheus"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 const (
@@ -91,7 +92,7 @@ func NewNtpCollector() (Collector, error) {
 		dialer = ntpDialer(policy)
 	}
 
-	log.Println("W! This collector is deprecated and will be removed in the next major version release.")
+	logx.Warn("This collector is deprecated and will be removed in the next major version release.")
 	return &ntpCollector{
 		dialer: dialer,
 		stratum: typedDesc{prometheus.NewDesc(

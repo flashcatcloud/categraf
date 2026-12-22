@@ -4,12 +4,13 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/netx"
 )
 
@@ -40,9 +41,8 @@ remote_url="https://user:hidden-value@provider.example/v1?token=hidden-value"
 reload_interval=30
 `)
 	var buf bytes.Buffer
-	out := log.Writer()
-	defer log.SetOutput(out)
-	log.SetOutput(&buf)
+	defer logx.SetOutput(os.Stderr)
+	logx.SetOutput(&buf)
 	if err := Reload("SIGHUP", prepareNoop); err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ reload_interval=30
 		!c.Prometheus.Enable || c.HTTPProviderConfig.ReloadInterval != 30 {
 		t.Fatalf("sections not published: %+v %+v %+v", c.HTTP, c.Ibex, c.Log)
 	}
-	for _, key := range []string{"field=http.address\n", "field=ibex.enable\n", "field=ibex.servers\n", "field=http_provider.remote_url\n", "I! config reload source=SIGHUP result=success", "deferred=[] degraded=0"} {
+	for _, key := range []string{"field=http.address\n", "field=ibex.enable\n", "field=ibex.servers\n", "field=http_provider.remote_url\n", `level=INFO msg="config reload" source=SIGHUP result=success`, "deferred=[] degraded=0"} {
 		if !strings.Contains(buf.String(), key) {
 			t.Errorf("missing %q in %s", key, buf.String())
 		}

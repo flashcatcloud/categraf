@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	osExec "os/exec"
 	"path/filepath"
@@ -21,6 +20,7 @@ import (
 	"flashcat.cloud/categraf/parser/influx"
 	"flashcat.cloud/categraf/parser/prometheus"
 	"flashcat.cloud/categraf/pkg/cmdx"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -118,7 +118,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 
 		matches, err := filepath.Glob(cmdAndArgs[0])
 		if err != nil {
-			log.Println("E! failed to get filepath glob of commands:", err)
+			logx.Errorf("failed to get filepath glob of commands: %v", err)
 			continue
 		}
 
@@ -141,7 +141,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	}
 
 	if len(commands) == 0 {
-		log.Println("W! no commands after parse")
+		logx.Warn("no commands after parse")
 		return
 	}
 
@@ -159,17 +159,17 @@ func (ins *Instance) ProcessCommand(slist *types.SampleList, command string, wg 
 
 	out, errbuf, runErr := commandRun(command, time.Duration(ins.Timeout), time.Duration(ins.DrainGrace))
 	if runErr != nil || len(errbuf) > 0 {
-		log.Println("E! exec_command:", command, "error:", runErr, "stderr:", string(errbuf))
+		logx.Errorf("exec_command: %v error: %v stderr: %v", command, runErr, string(errbuf))
 		return
 	}
 	if len(out) == 0 {
-		log.Println("E! exec_command:", command, "output is empty?, please check your command:", string(out))
+		logx.Errorf("exec_command: %v output is empty?, please check your command: %v", command, string(out))
 		return
 	}
 
 	err := ins.parser.Parse(out, slist)
 	if err != nil {
-		log.Println("E! failed to parse command stdout:", err)
+		logx.Errorf("failed to parse command stdout: %v", err)
 	}
 }
 
@@ -194,7 +194,7 @@ func commandRun(command string, timeout, drainGrace time.Duration) ([]byte, []by
 		return nil, nil, fmt.Errorf("exec %s timeout", command)
 	}
 	if errors.Is(runError, osExec.ErrWaitDelay) {
-		log.Printf("W! exec_command: %s output drain exceeded %s; stdout/stderr may be truncated", command, drainGrace)
+		logx.Warnf("exec_command: %s output drain exceeded %s; stdout/stderr may be truncated", command, drainGrace)
 		runError = nil
 	}
 

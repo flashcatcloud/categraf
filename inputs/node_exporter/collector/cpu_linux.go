@@ -18,7 +18,6 @@ package collector
 
 import (
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -30,6 +29,8 @@ import (
 	"github.com/prometheus/procfs/sysfs"
 	"golang.org/x/exp/maps"
 	"golang.org/x/exp/slices"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 type cpuCollector struct {
@@ -142,7 +143,7 @@ func NewCPUCollector() (Collector, error) {
 func (c *cpuCollector) compileIncludeFlags(flagsIncludeFlag, bugsIncludeFlag *string) error {
 	if (*flagsIncludeFlag != "" || *bugsIncludeFlag != "") && !*enableCPUInfo {
 		*enableCPUInfo = true
-		log.Println("I! --collector.cpu.info has been set to `true` because you set the following flags, like --collector.cpu.info.flags-include and --collector.cpu.info.bugs-include")
+		logx.Info("--collector.cpu.info has been set to `true` because you set the following flags, like --collector.cpu.info.flags-include and --collector.cpu.info.bugs-include")
 	}
 
 	var err error

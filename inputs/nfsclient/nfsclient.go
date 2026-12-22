@@ -3,7 +3,6 @@ package nfsclient
 import (
 	"bufio"
 	"fmt"
-	"log"
 	"os"
 	"regexp"
 	"strconv"
@@ -11,6 +10,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -177,43 +177,27 @@ func (s *NfsClient) Init() error {
 	s.nfs4Ops = nfs4Ops
 
 	if len(s.IncludeMounts) > 0 {
-		if s.DebugMod {
-			log.Println("D! Including these mount patterns:", s.IncludeMounts)
-		}
+		logx.Debugf("Including these mount patterns: %v", s.IncludeMounts)
 	} else {
-		if s.DebugMod {
-			log.Println("D! Including all mounts.")
-		}
+		logx.Debug("Including all mounts.")
 	}
 
 	if len(s.ExcludeMounts) > 0 {
-		if s.DebugMod {
-			log.Println("D! Excluding these mount patterns:", s.ExcludeMounts)
-		}
+		logx.Debugf("Excluding these mount patterns: %v", s.ExcludeMounts)
 	} else {
-		if s.DebugMod {
-			log.Println("D! Not excluding any mounts.")
-		}
+		logx.Debug("Not excluding any mounts.")
 	}
 
 	if len(s.IncludeOperations) > 0 {
-		if s.DebugMod {
-			log.Println("D! Including these operations:", s.IncludeOperations)
-		}
+		logx.Debugf("Including these operations: %v", s.IncludeOperations)
 	} else {
-		if s.DebugMod {
-			log.Println("D! Including all operations.")
-		}
+		logx.Debug("Including all operations.")
 	}
 
 	if len(s.ExcludeOperations) > 0 {
-		if s.DebugMod {
-			log.Println("D! Excluding these mount patterns:", s.ExcludeOperations)
-		}
+		logx.Debugf("Excluding these mount patterns: %v", s.ExcludeOperations)
 	} else {
-		if s.DebugMod {
-			log.Println("D! Not excluding any operations.")
-		}
+		logx.Debug("Not excluding any operations.")
 	}
 
 	return nil
@@ -222,9 +206,7 @@ func (s *NfsClient) Init() error {
 func (s *NfsClient) Gather(slist *types.SampleList) {
 	file, err := os.Open(s.mountstatsPath)
 	if err != nil {
-		if s.DebugMod {
-			log.Println("D! Failed opening the", file, "file:", err)
-		}
+		logx.Debugf("Failed opening the %v file: %v", file, err)
 		return
 	}
 	defer file.Close()
@@ -235,7 +217,7 @@ func (s *NfsClient) Gather(slist *types.SampleList) {
 	}
 
 	if err := scanner.Err(); err != nil {
-		log.Println("E!", err)
+		logx.Errorf("%v", err)
 	}
 }
 
@@ -279,7 +261,7 @@ func (s *NfsClient) parseStat(mountpoint string, export string, version string, 
 	}
 
 	if len(nline) == 0 {
-		log.Println("W! Parsing Stat line with one field:", line)
+		logx.Warnf("Parsing Stat line with one field: %v", line)
 		return nil
 	}
 
@@ -494,8 +476,6 @@ func (s *NfsClient) getMountStatsPath() string {
 	if os.Getenv("MOUNT_PROC") != "" {
 		path = os.Getenv("MOUNT_PROC")
 	}
-	if s.DebugMod {
-		log.Println("D! using [", path, "] for mountstats")
-	}
+	logx.Debugf("using [ %v ] for mountstats", path)
 	return path
 }

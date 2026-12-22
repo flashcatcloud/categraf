@@ -3,13 +3,13 @@ package inputs
 import (
 	"errors"
 	"fmt"
-	"log"
 	"regexp"
 	"strings"
 
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	util "flashcat.cloud/categraf/pkg/metrics"
 	"flashcat.cloud/categraf/types"
 )
@@ -41,19 +41,19 @@ func Collect(e prometheus.Collector, slist *types.SampleList, constLabels ...map
 		desc := metric.Desc().String()
 		descName, err := DescName(desc)
 		if err != nil {
-			log.Printf("error getting metric name: %s", err)
+			logx.Warnf("error getting metric name: %s", err)
 			continue
 		}
 		ls, err := DescConstLabels(desc)
 		if err != nil {
-			log.Println("E! failed to read labels:", desc)
+			logx.Errorf("failed to read labels: %v", desc)
 			continue
 		}
 
 		dtoMetric := &dto.Metric{}
 		err = metric.Write(dtoMetric)
 		if err != nil {
-			log.Println("E! failed to write metric:", desc)
+			logx.Errorf("failed to write metric: %v", desc)
 			continue
 		}
 

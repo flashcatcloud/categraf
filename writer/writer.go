@@ -8,7 +8,6 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
 	"sort"
@@ -21,6 +20,7 @@ import (
 	"github.com/prometheus/prometheus/prompb"
 
 	"flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 type Writer struct {
@@ -170,7 +170,7 @@ func (w Writer) write(ctx context.Context, items []prompb.TimeSeries) error {
 		err = w.postCtx(ctx, snappy.Encode(nil, data), false)
 	}
 	if err != nil {
-		log.Printf("W! writer %s: %s", writerLabel(w.Opts.Url), describeSendErr(err, writerSecrets(w.Opts.Url, w.Opts)))
+		logx.Warnf("writer %s: %s", writerLabel(w.Opts.Url), describeSendErr(err, writerSecrets(w.Opts.Url, w.Opts)))
 	}
 	return err
 }
@@ -196,7 +196,7 @@ func (w Writer) postCtx(ctx context.Context, req []byte, verbose bool) error {
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", w.Opts.Url, bytes.NewReader(req))
 	if err != nil {
 		if verbose {
-			log.Println("W! create remote write request got error:", err)
+			logx.Warnf("create remote write request got error: %v", err)
 		}
 		return err
 	}
@@ -228,7 +228,7 @@ func (w Writer) postCtx(ctx context.Context, req []byte, verbose bool) error {
 	}
 	if err != nil {
 		if verbose {
-			log.Println("W! push data with remote write request got error:", err, "response body:", string(body))
+			logx.Warnf("push data with remote write request got error: %v response body: %v", err, string(body))
 		}
 		return err
 	}

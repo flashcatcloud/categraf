@@ -2,7 +2,6 @@ package diskio
 
 import (
 	"fmt"
-	"log"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/disk"
@@ -11,6 +10,7 @@ import (
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/inputs/system"
 	"flashcat.cloud/categraf/pkg/filter"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -66,7 +66,7 @@ func (d *DiskIO) Gather(slist *types.SampleList) {
 
 	diskio, err := d.ps.DiskIO(devices)
 	if err != nil {
-		log.Println("E! failed to get disk io:", err)
+		logx.Errorf("failed to get disk io: %v", err)
 		return
 	}
 

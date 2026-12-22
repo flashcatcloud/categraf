@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/url"
 	"strconv"
@@ -14,6 +13,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
 	"github.com/go-redis/redis/v8"
@@ -136,20 +136,20 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 
 			masters, err := client.gatherMasterStats(slist)
 			if err != nil {
-				log.Println("E! failed to gather master stats:", err)
+				logx.Errorf("failed to gather master stats: %v", err)
 			}
 
 			for _, master := range masters {
 				if err := client.gatherReplicaStats(slist, master); err != nil {
-					log.Println("E! failed to gather replica stats:", err)
+					logx.Errorf("failed to gather replica stats: %v", err)
 				}
 				if err := client.gatherSentinelStats(slist, master); err != nil {
-					log.Println("E! failed to gather sentinel stats:", err)
+					logx.Errorf("failed to gather sentinel stats: %v", err)
 				}
 			}
 
 			if err := client.gatherInfoStats(slist); err != nil {
-				log.Println("E! failed to gather info stats:", err)
+				logx.Errorf("failed to gather info stats: %v", err)
 			}
 		}(slist, client)
 	}

@@ -4,7 +4,6 @@ package gnmi
 import (
 	"context"
 	"fmt"
-	"log"
 	"net"
 	"net/netip"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/choice"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
@@ -177,7 +177,7 @@ func (c *Instance) Init() error {
 	// Check options
 	if time.Duration(c.Redial) <= 0 {
 		c.Redial = config.Duration(10 * time.Second)
-		log.Println("W! redial duration must be positive")
+		logx.Warn("redial duration must be positive")
 	}
 
 	// Check vendor_specific options configured by user
@@ -262,7 +262,7 @@ func (c *Instance) Init() error {
 	for alias, encodingPath := range c.Aliases {
 		c.internalAliases[newInfoFromString(encodingPath)] = alias
 	}
-	log.Printf("D! Internal alias mapping: %+v", c.internalAliases)
+	logx.Debugf("Internal alias mapping: %+v", c.internalAliases)
 
 	// Prepare the subscribe request and TLS configuration synchronously so
 	// configuration errors (invalid path/encoding/subscription mode/TLS) are
@@ -324,7 +324,7 @@ func (c *Instance) run(ctx context.Context) {
 			}
 			for ctx.Err() == nil {
 				if err := h.subscribeGNMI(ctx, c.slist, c.tlsConfig, c.request); err != nil && ctx.Err() == nil {
-					log.Println("W! Error in gNMI subscription:", err)
+					logx.Warnf("Error in gNMI subscription: %v", err)
 				}
 
 				select {
@@ -379,7 +379,7 @@ func (s *Subscription) buildSubscription() (*gnmiLib.Subscription, error) {
 	// Redundancy suppression only makes sense together with a heartbeat
 	// interval, otherwise an unchanged value may never be reported again.
 	if s.SuppressRedundant && time.Duration(s.HeartbeatInterval) <= 0 {
-		log.Printf("W! subscription %q has suppress_redundant=true without a positive heartbeat_interval; unchanged values may never be reported", s.Name)
+		logx.Warnf("subscription %q has suppress_redundant=true without a positive heartbeat_interval; unchanged values may never be reported", s.Name)
 	}
 
 	return &gnmiLib.Subscription{

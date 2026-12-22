@@ -3,16 +3,17 @@ package host
 import (
 	"bytes"
 	"fmt"
-	"github.com/hashicorp/go-version"
-	"log/slog"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
 	"syscall"
 
+	"github.com/hashicorp/go-version"
+
 	"flashcat.cloud/categraf/inputs/keepalived/collector"
 	"flashcat.cloud/categraf/inputs/keepalived/types/utils"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // KeepalivedHostCollectorHost implements Collector for when Keepalived and Keepalived Exporter are both on a same host.
@@ -35,7 +36,7 @@ func NewKeepalivedHostCollectorHost(useJSON bool, pidPath string) (*KeepalivedHo
 
 	var err error
 	if k.version, err = k.getKeepalivedVersion(); err != nil {
-		slog.Debug("Version detection failed. Assuming it's the latest one.", "error", err)
+		logx.Debug("Version detection failed. Assuming it's the latest one.", "error", err)
 
 	}
 
@@ -49,7 +50,7 @@ func NewKeepalivedHostCollectorHost(useJSON bool, pidPath string) (*KeepalivedHo
 func (k *KeepalivedHostCollectorHost) Refresh() error {
 	if k.useJSON {
 		if err := k.signal(k.SIGJSON); err != nil {
-			slog.Debug("Failed to send JSON signal to keepalived", "error", err)
+			logx.Debug("Failed to send JSON signal to keepalived", "error", err)
 			return err
 		}
 
@@ -57,13 +58,13 @@ func (k *KeepalivedHostCollectorHost) Refresh() error {
 	}
 
 	if err := k.signal(k.SIGSTATS); err != nil {
-		slog.Debug("Failed to send STATS signal to keepalived", "error", err)
+		logx.Debug("Failed to send STATS signal to keepalived", "error", err)
 
 		return err
 	}
 
 	if err := k.signal(k.SIGDATA); err != nil {
-		slog.Debug("Failed to send DATA signal to keepalived", "error", err)
+		logx.Debug("Failed to send DATA signal to keepalived", "error", err)
 
 		return err
 	}
@@ -96,7 +97,7 @@ func (k *KeepalivedHostCollectorHost) getKeepalivedVersion() (*version.Version, 
 	cmd.Stderr = &stderr
 
 	if err := cmd.Run(); err != nil {
-		slog.Debug("Error getting keepalived version",
+		logx.Debug("Error getting keepalived version",
 			"stderr", stderr.String(),
 			"stdout", stdout.String(),
 			"error", err,
@@ -112,7 +113,7 @@ func (k *KeepalivedHostCollectorHost) HasJSONSignalSupport() (bool, error) {
 	cmd := exec.Command("keepalived", "--version")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
-		slog.Debug("Failed to run keepalived --version command",
+		logx.Debug("Failed to run keepalived --version command",
 			"output", string(output),
 			"error", err,
 		)
@@ -123,7 +124,7 @@ func (k *KeepalivedHostCollectorHost) HasJSONSignalSupport() (bool, error) {
 	if strings.Contains(string(output), "--enable-json") {
 		return true, nil
 	}
-	slog.Debug("Keepalived does not support JSON signal",
+	logx.Debug("Keepalived does not support JSON signal",
 		"version", k.version,
 		"output", string(output),
 	)
@@ -135,7 +136,7 @@ func (k *KeepalivedHostCollectorHost) HasJSONSignalSupport() (bool, error) {
 func (k *KeepalivedHostCollectorHost) signal(signal os.Signal) error {
 	data, err := os.ReadFile(k.pidPath)
 	if err != nil {
-		slog.Debug("Failed to read Keepalived PID file",
+		logx.Debug("Failed to read Keepalived PID file",
 			"path", k.pidPath,
 			"error", err,
 		)
@@ -145,7 +146,7 @@ func (k *KeepalivedHostCollectorHost) signal(signal os.Signal) error {
 
 	pid, err := strconv.Atoi(strings.TrimSuffix(string(data), "\n"))
 	if err != nil {
-		slog.Debug("Failed to parse Keepalived PID",
+		logx.Debug("Failed to parse Keepalived PID",
 			"path", k.pidPath,
 			"pid", string(data),
 			"error", err,
@@ -156,7 +157,7 @@ func (k *KeepalivedHostCollectorHost) signal(signal os.Signal) error {
 
 	proc, err := os.FindProcess(pid)
 	if err != nil {
-		slog.Debug("Failed to find Keepalived process",
+		logx.Debug("Failed to find Keepalived process",
 			"path", k.pidPath,
 			"pid", pid,
 			"error", err,
@@ -167,7 +168,7 @@ func (k *KeepalivedHostCollectorHost) signal(signal os.Signal) error {
 
 	err = proc.Signal(signal)
 	if err != nil {
-		slog.Debug("Failed to send signal to Keepalived process",
+		logx.Debug("Failed to send signal to Keepalived process",
 			"path", k.pidPath,
 			"pid", pid,
 			"signal", signal,
@@ -194,7 +195,7 @@ func (k *KeepalivedHostCollectorHost) sigNum(sigString string) (syscall.Signal, 
 	cmd.Stderr = &stderr
 
 	if err := cmd.Run(); err != nil {
-		slog.Debug("Error executing command to get signal number",
+		logx.Debug("Error executing command to get signal number",
 			"signal", sigString,
 			"command", sigNumCommand,
 			"stdout", stdout.String(),
@@ -215,7 +216,7 @@ func (k *KeepalivedHostCollectorHost) JSONVrrps() ([]collector.VRRP, error) {
 
 	f, err := os.Open(fileName)
 	if err != nil {
-		slog.Debug("Failed to open JSON VRRP file",
+		logx.Debug("Failed to open JSON VRRP file",
 			"fileName", fileName,
 			"error", err,
 		)
@@ -225,7 +226,7 @@ func (k *KeepalivedHostCollectorHost) JSONVrrps() ([]collector.VRRP, error) {
 	defer func() {
 		err := f.Close()
 		if err != nil {
-			slog.Debug("Failed to close file",
+			logx.Debug("Failed to close file",
 				"fileName", fileName,
 				"error", err,
 			)
@@ -241,7 +242,7 @@ func (k *KeepalivedHostCollectorHost) StatsVrrps() (map[string]*collector.VRRPSt
 
 	f, err := os.Open(fileName)
 	if err != nil {
-		slog.Debug("Failed to open Stats VRRP file",
+		logx.Debug("Failed to open Stats VRRP file",
 			"fileName", fileName,
 			"error", err,
 		)
@@ -251,7 +252,7 @@ func (k *KeepalivedHostCollectorHost) StatsVrrps() (map[string]*collector.VRRPSt
 	defer func() {
 		err := f.Close()
 		if err != nil {
-			slog.Debug("Failed to close Stats VRRP file",
+			logx.Debug("Failed to close Stats VRRP file",
 				"fileName", fileName,
 				"error", err,
 			)
@@ -267,7 +268,7 @@ func (k *KeepalivedHostCollectorHost) DataVrrps() (map[string]*collector.VRRPDat
 
 	f, err := os.Open(fileName)
 	if err != nil {
-		slog.Debug("Failed to open Data VRRP file",
+		logx.Debug("Failed to open Data VRRP file",
 			"fileName", fileName,
 			"error", err,
 		)
@@ -277,7 +278,7 @@ func (k *KeepalivedHostCollectorHost) DataVrrps() (map[string]*collector.VRRPDat
 	defer func() {
 		err := f.Close()
 		if err != nil {
-			slog.Debug("Failed to close Data VRRP file",
+			logx.Debug("Failed to close Data VRRP file",
 				"fileName", fileName,
 				"error", err,
 			)
@@ -293,7 +294,7 @@ func (k *KeepalivedHostCollectorHost) ScriptVrrps() ([]collector.VRRPScript, err
 
 	f, err := os.Open(fileName)
 	if err != nil {
-		slog.Debug("Failed to open Script VRRP file",
+		logx.Debug("Failed to open Script VRRP file",
 			"fileName", fileName,
 			"error", err,
 		)
@@ -303,7 +304,7 @@ func (k *KeepalivedHostCollectorHost) ScriptVrrps() ([]collector.VRRPScript, err
 	defer func() {
 		err := f.Close()
 		if err != nil {
-			slog.Debug("Failed to close Script VRRP file",
+			logx.Debug("Failed to close Script VRRP file",
 				"fileName", fileName,
 				"error", err,
 			)

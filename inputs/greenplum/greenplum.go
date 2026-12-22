@@ -1,12 +1,12 @@
 package greenplum
 
 import (
-	"log"
 	"os/exec"
 	"strings"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -48,7 +48,7 @@ func (ins *Greenplum) Gather(slist *types.SampleList) {
 	stateValue = strings.TrimSpace(stateValue)
 	gpstate := strings.Fields(stateValue)
 	if len(gpstate)%7 != 0 {
-		log.Printf("E! failed to parse gpstate -m output: %v", gpstate)
+		logx.Errorf("failed to parse gpstate -m output: %v", gpstate)
 		return
 	}
 	line := len(gpstate) / 7

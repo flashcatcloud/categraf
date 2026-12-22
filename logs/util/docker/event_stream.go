@@ -10,11 +10,12 @@ package docker
 import (
 	"context"
 	"io"
-	"log"
 	"strconv"
 	"time"
 
 	"github.com/moby/moby/client"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // // eventStreamState logic unit tested in event_stream_test.go
@@ -127,10 +128,10 @@ CONNECT: // Outer loop handles re-connecting in case the docker daemon closes th
 				}
 				if err == io.EOF {
 					// Silently ignore io.EOF that happens on http connection reset
-					log.Println("D! Got EOF, re-connecting")
+					logx.Debug("Got EOF, re-connecting")
 				} else {
 					// Else, let's wait 10 seconds and try reconnecting
-					log.Println("W! Got error from docker, waiting for 10 seconds: ", err)
+					logx.Warnf("Got error from docker, waiting for 10 seconds: %v", err)
 					timer := time.NewTimer(10 * time.Second)
 					select {
 					case <-timer.C:
@@ -144,7 +145,7 @@ CONNECT: // Outer loop handles re-connecting in case the docker daemon closes th
 				latestTimestamp = msg.Time
 				event, err := d.processContainerEvent(ctx, msg)
 				if err != nil {
-					log.Println("D! Skipping event: ", err)
+					logx.Debugf("Skipping event: %v", err)
 					continue
 				}
 				if event == nil {

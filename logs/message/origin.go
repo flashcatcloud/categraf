@@ -10,10 +10,10 @@ package message
 import (
 	"encoding/json"
 	"fmt"
-	"log"
 	"strings"
 
 	logsconfig "flashcat.cloud/categraf/config/logs"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // Origin represents the Origin of a message
@@ -80,7 +80,7 @@ func (o *Origin) TagsToJsonString() string {
 	if len(tagsMap) != 0 {
 		data, err := json.Marshal(tagsMap)
 		if err != nil {
-			log.Println("marshal tags error:", err)
+			logx.Warnf("marshal tags error: %v", err)
 			return ret
 		}
 		ret = string(data)

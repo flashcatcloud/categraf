@@ -17,13 +17,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"path"
 	"strings"
 
 	"github.com/prometheus/client_golang/prometheus"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 func getRoles(node NodeStatsNodeResponse) map[string]bool {
@@ -1888,7 +1889,7 @@ func (c *Nodes) fetchAndDecodeNodeStats() (nodeStatsResponse, error) {
 	defer func() {
 		err = res.Body.Close()
 		if err != nil {
-			log.Println("failed to close http.Client, err: ", err)
+			logx.Warnf("failed to close http.Client, err: %v", err)
 		}
 	}()
 
@@ -1911,7 +1912,7 @@ func (c *Nodes) fetchAndDecodeNodeStats() (nodeStatsResponse, error) {
 func (c *Nodes) Collect(ch chan<- prometheus.Metric) {
 	nodeStatsResp, err := c.fetchAndDecodeNodeStats()
 	if err != nil {
-		log.Println("failed to fetch and decode node stats, err: ", err)
+		logx.Errorf("failed to fetch and decode node stats, err: %v", err)
 		return
 	}
 

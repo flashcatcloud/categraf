@@ -9,7 +9,6 @@ package listener
 
 import (
 	"fmt"
-	"log"
 	"net"
 	"sync"
 	"time"
@@ -17,6 +16,7 @@ import (
 	logsconfig "flashcat.cloud/categraf/config/logs"
 	"flashcat.cloud/categraf/logs/pipeline"
 	"flashcat.cloud/categraf/logs/restart"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // A TCPListener listens and accepts TCP connections and delegates the read operations to a tailer.
@@ -39,7 +39,7 @@ func newTCPListener(pipelineProvider pipeline.Provider, source *logsconfig.LogSo
 		var err error
 		idleTimeout, err = time.ParseDuration(source.Config.IdleTimeout)
 		if err != nil {
-			log.Printf("Error parsing log's idle_timeout as a duration: %s\n", err)
+			logx.Warnf("Error parsing log's idle_timeout as a duration: %s", err)
 			idleTimeout = 0
 		}
 	}
@@ -96,7 +96,7 @@ func (l *TCPListener) run() {
 				return
 			case err != nil:
 				// an error occurred, restart the listener.
-				log.Printf("Can't listen on port %d, restarting a listener: %v\n", l.source.Config.Port, err)
+				logx.Warnf("Can't listen on port %d, restarting a listener: %v", l.source.Config.Port, err)
 				l.mu.Lock()
 				select {
 				case <-l.stop:
@@ -108,7 +108,7 @@ func (l *TCPListener) run() {
 				err := l.startListener()
 				l.mu.Unlock()
 				if err != nil {
-					log.Printf("Can't restart listener on port %d: %v\n", l.source.Config.Port, err)
+					logx.Errorf("Can't restart listener on port %d: %v", l.source.Config.Port, err)
 					l.source.Status.Error(err)
 					return
 				}

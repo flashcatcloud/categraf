@@ -2,7 +2,7 @@ package writer
 
 import (
 	"fmt"
-	"log"
+	"log/slog"
 	"sort"
 	"strings"
 	"sync"
@@ -12,6 +12,7 @@ import (
 	"github.com/prometheus/prometheus/prompb"
 
 	"flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -73,7 +74,7 @@ func setupPersist(list []Writer) (*persistState, error) {
 		return nil, nil
 	}
 	if config.Config.Load().TestMode {
-		log.Println("I! test mode: writer_opt.persist is ignored, the writer queues are not opened")
+		logx.Info("test mode: writer_opt.persist is ignored, the writer queues are not opened")
 		return nil, nil
 	}
 	return newPersistState(list, pc, config.Config.Load().WriterOpt.Batch)
@@ -125,8 +126,10 @@ func WriteSamplesWithConfig(samples []*types.Sample, cfg *config.ConfigType) {
 		printTestMetrics(samples)
 		return
 	}
-	if cfg.DebugMode {
-		printTestMetrics(samples)
+	if logx.Enabled(slog.LevelDebug) {
+		for _, sample := range samples {
+			logx.Debug(formatTestMetric(sample))
+		}
 	}
 
 	items := make([]*prompb.TimeSeries, 0, len(samples))
@@ -160,7 +163,7 @@ func WriteSamplesWithConfig(samples []*types.Sample, cfg *config.ConfigType) {
 		}
 	}
 	if !success {
-		log.Printf("E! write %d samples failed, please increase queue size(%d)", len(items), size)
+		logx.Errorf("write %d samples failed, please increase queue size(%d)", len(items), size)
 	}
 	count := uint64(len(items))
 	writers.TotalCount += count
@@ -207,10 +210,7 @@ func WriteTimeSeries(timeSeries []prompb.TimeSeries) {
 	}
 	writers.Unlock()
 	wg.Wait()
-	if config.Config.Load().DebugMode {
-		log.Println("D!, write", len(timeSeries), "time series to all writers, cost:",
-			time.Since(now).Milliseconds(), "ms")
-	}
+	logx.Debugf("write %v time series to all writers, cost: %v ms", len(timeSeries), time.Since(now).Milliseconds())
 }
 
 func printTestMetrics(samples []*types.Sample) {
@@ -219,8 +219,12 @@ func printTestMetrics(samples []*types.Sample) {
 	}
 }
 
-// printTestMetric print metric to stdout, only used in debug/test mode
+// printTestMetric print metric to stdout, only used in test mode
 func printTestMetric(sample *types.Sample) {
+	fmt.Println(formatTestMetric(sample))
+}
+
+func formatTestMetric(sample *types.Sample) string {
 	var sb strings.Builder
 
 	sb.WriteString(fmt.Sprintf("%d", sample.Timestamp.Unix()))
@@ -243,6 +247,5 @@ func printTestMetric(sample *types.Sample) {
 
 	sb.WriteString(" ")
 	sb.WriteString(fmt.Sprint(sample.Value))
-
-	fmt.Println(sb.String())
+	return sb.String()
 }

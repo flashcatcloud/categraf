@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,6 +16,7 @@ import (
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/httpx"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 	"k8s.io/client-go/util/jsonpath"
 )
@@ -197,19 +197,19 @@ func (ins *Instance) gatherTarget(slist *types.SampleList, target string) {
 	data, err := ins.fetch(target)
 	if err != nil {
 		slist.PushSample(inputName, "up", float64(0), labels)
-		log.Printf("E! json_exporter failed to scrape target %s: %v", target, err)
+		logx.Errorf("json_exporter failed to scrape target %s: %v", target, err)
 		return
 	}
 	if !json.Valid(data) {
 		slist.PushSample(inputName, "up", float64(0), labels)
-		log.Printf("E! json_exporter target %s returned invalid JSON", target)
+		logx.Errorf("json_exporter target %s returned invalid JSON", target)
 		return
 	}
 
 	slist.PushSample(inputName, "up", float64(1), labels)
 	for _, metric := range ins.Metrics {
 		if err := collectMetric(slist, data, metric, labels); err != nil {
-			log.Printf("E! json_exporter failed to collect metric %s from %s: %v", metric.Name, target, err)
+			logx.Errorf("json_exporter failed to collect metric %s from %s: %v", metric.Name, target, err)
 		}
 	}
 }
@@ -221,7 +221,7 @@ func (ins *Instance) targetLabels(target string) map[string]string {
 	}
 	labels, err := ins.GenerateLabel(parsed)
 	if err != nil {
-		log.Printf("E! json_exporter failed to generate labels for %s: %v", target, err)
+		logx.Errorf("json_exporter failed to generate labels for %s: %v", target, err)
 		return map[string]string{"target": target}
 	}
 	return labels
@@ -322,7 +322,7 @@ func collectMetric(slist *types.SampleList, data []byte, metric Metric, baseLabe
 			for suffix, valuePath := range metric.Values {
 				name := metric.Name + "_" + suffix
 				if err := collectValueMetric(slist, item, name, valuePath, metric.EpochTimestamp, metric.Labels, metric.AllowMissingKey, baseLabels); err != nil {
-					log.Printf("E! json_exporter failed to collect object metric %s: %v", name, err)
+					logx.Errorf("json_exporter failed to collect object metric %s: %v", name, err)
 				}
 			}
 		}

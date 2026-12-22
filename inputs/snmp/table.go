@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
-	"log"
 	"math"
 	"net"
 	"regexp"
@@ -16,6 +15,7 @@ import (
 	"github.com/Knetic/govaluate"
 	"github.com/gosnmp/gosnmp"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	snmppkg "flashcat.cloud/categraf/pkg/snmp"
 )
 
@@ -67,8 +67,6 @@ type Table struct {
 	ErrorPolicy  string             `toml:"error_policy"`
 
 	dependencyPlan tableDependencyPlan `toml:"-"`
-
-	DebugMode bool
 }
 
 type Filter struct {
@@ -98,7 +96,7 @@ func (t *Table) Init(tr Translator) error {
 		return nil
 	}
 	if len(t.IncludeFilter) != 0 {
-		log.Println("W! include_filter is deprecated, please use filters instead")
+		logx.Warn("include_filter is deprecated, please use filters instead")
 		t.Filters = append(t.Filters, t.IncludeFilter...)
 	}
 
@@ -1002,7 +1000,7 @@ func (t Table) BuildResultWithCache(gs snmpConnection, walk bool, tr Translator,
 								secondaryMappingUnknown = true
 							}
 						}
-						log.Printf("W! snmp get field error:%s, oid:%s", err, oid)
+						logx.Warnf("snmp get field error:%s, oid:%s", err, oid)
 						if len(ifv) == 0 {
 							if dependencyField {
 								stats.recordDependency(f, dependencyTypeForField(opts, f, filterDependency), dependencyState)
@@ -1032,7 +1030,7 @@ func (t Table) BuildResultWithCache(gs snmpConnection, walk bool, tr Translator,
 								secondaryMappingUnknown = true
 							}
 						}
-						log.Printf("W! converting %q (OID %s) for field %s: %s", ent.Value, ent.Name, f.Name, err)
+						logx.Warnf("converting %q (OID %s) for field %s: %s", ent.Value, ent.Name, f.Name, err)
 						if len(ifv) == 0 {
 							if dependencyField {
 								stats.recordDependency(f, dependencyTypeForField(opts, f, filterDependency), dependencyState)
@@ -1047,7 +1045,7 @@ func (t Table) BuildResultWithCache(gs snmpConnection, walk bool, tr Translator,
 					fieldFetchSucceeded = true
 				}
 			} else {
-				log.Println("W! no info for oid:", oid, "target:", gs.Host())
+				logx.Warnf("no info for oid: %v target: %v", oid, gs.Host())
 				fieldFetchSucceeded = true
 			}
 		} else {
@@ -1085,7 +1083,7 @@ func (t Table) BuildResultWithCache(gs snmpConnection, walk bool, tr Translator,
 							// If no error translating, the original value for ent.Value should be replaced
 							ent.Value = oidText
 						} else {
-							log.Printf("E! translate error:%s, entOid:%s, oid:%s", err, entOid, oid)
+							logx.Errorf("translate error:%s, entOid:%s, oid:%s", err, entOid, oid)
 						}
 					}
 				}
@@ -1106,7 +1104,7 @@ func (t Table) BuildResultWithCache(gs snmpConnection, walk bool, tr Translator,
 				var walkErr *walkError
 				if !errors.As(err, &walkErr) {
 					// Underlying SNMP walk error.
-					log.Printf("E! snmp walk error:%s, oid:%s ", err, oid)
+					logx.Errorf("snmp walk error:%s, oid:%s", err, oid)
 					if isFatalSNMPError(err) {
 						err = newFatalSNMPError(fmt.Errorf("performing bulk walk for field %s(%s): %w", f.Name, oid, err))
 						stats.recordFatalFieldError(f, oid, "walk", err, dependencyField)
@@ -1146,12 +1144,12 @@ func (t Table) BuildResultWithCache(gs snmpConnection, walk bool, tr Translator,
 				} else {
 					var ruleErr *convertRuleError
 					if errors.As(walkErr.err, &ruleErr) {
-						log.Printf("E! snmp walk error:%s, oid:%s ", err, oid)
+						logx.Errorf("snmp walk error:%s, oid:%s", err, oid)
 						if !partial {
 							return emptyResult(), fmt.Errorf("performing bulk walk for field %s(%s): %w", f.Name, oid, err)
 						}
 					} else {
-						log.Printf("W! snmp walk error:%s, oid:%s", err, oid)
+						logx.Warnf("snmp walk error:%s, oid:%s", err, oid)
 					}
 					if partial {
 						stats.recordFieldError(f, oid, "walk", err, dependencyField)
@@ -1310,7 +1308,7 @@ func (t Table) BuildResultWithCache(gs snmpConnection, walk bool, tr Translator,
 	if len(t.FilterExpression) != 0 {
 		expr, err = govaluate.NewEvaluableExpression(t.FilterExpression)
 		if err != nil {
-			log.Println("filters_expression err:", err)
+			logx.Errorf("filters_expression err: %v", err)
 			if partial {
 				return &BuildResult{Table: &rt, Dependencies: dependencies, Stats: stats}, nil
 			}
@@ -1328,24 +1326,18 @@ func (t Table) BuildResultWithCache(gs snmpConnection, walk bool, tr Translator,
 				}
 				if v, ok := r.Tags[rv.fieldName]; ok {
 					params[rk] = rv.re.MatchString(v)
-					if t.DebugMode {
-						log.Printf("D! snmp filter tags, k:%s, v:%v, rv.key:%s, express:%s, match:%t", rv.fieldName, v, rv.key, rv.re.String(), params[rk])
-					}
+					logx.Debugf("snmp filter tags, k:%s, v:%v, rv.key:%s, express:%s, match:%t", rv.fieldName, v, rv.key, rv.re.String(), params[rk])
 				}
 
 				if v, ok := r.Fields[rv.fieldName]; ok {
 					params[rk] = rv.re.MatchString(fmt.Sprintf("%v", v))
-					if t.DebugMode {
-						log.Printf("D! snmp filter fields, metric:%s, value:%v, rv.key:%s, express:%+v, match:%t", rv.fieldName, v, rv.key, rv.re.String(), params[rk])
-					}
+					logx.Debugf("snmp filter fields, metric:%s, value:%v, rv.key:%s, express:%+v, match:%t", rv.fieldName, v, rv.key, rv.re.String(), params[rk])
 				}
 				if _, ok := params[rk]; !ok {
 					if cachedFields, ok := cachedFilterValues[idx]; ok {
 						if v, ok := cachedFields[rv.fieldName]; ok {
 							params[rk] = rv.re.MatchString(fmt.Sprintf("%v", v))
-							if t.DebugMode {
-								log.Printf("D! snmp filter cache, metric:%s, value:%v, rv.key:%s, express:%+v, match:%t", rv.fieldName, v, rv.key, rv.re.String(), params[rk])
-							}
+							logx.Debugf("snmp filter cache, metric:%s, value:%v, rv.key:%s, express:%+v, match:%t", rv.fieldName, v, rv.key, rv.re.String(), params[rk])
 						}
 					}
 				}
@@ -1363,16 +1355,14 @@ func (t Table) BuildResultWithCache(gs snmpConnection, walk bool, tr Translator,
 			} else {
 				result, err := expr.Evaluate(params)
 				if err != nil {
-					log.Println("filter expression err:", err)
+					logx.Warnf("filter expression err: %v", err)
 					if partial {
 						decision = filterDecisionUnknown
 					}
 				} else if match, ok := result.(bool); ok && match {
 					decision = filterDecisionAllow
 				} else {
-					if t.DebugMode {
-						log.Printf("D! snmp filter tables, params:%v, table:%+v", params, r)
-					}
+					logx.Debugf("snmp filter tables, params:%v, table:%+v", params, r)
 					decision = filterDecisionDeny
 				}
 			}
@@ -1472,7 +1462,7 @@ func fieldConvertMode(tr Translator, conv string, ent gosnmp.SnmpPDU, strict boo
 				if strict {
 					return 0, err
 				}
-				log.Printf("E! failed to extract float from string: %s, error: %v", vt, err)
+				logx.Errorf("failed to extract float from string: %s, error: %v", vt, err)
 				vf, _ := strconv.ParseFloat(vt, 64)
 				return vf / math.Pow10(d), nil
 			}

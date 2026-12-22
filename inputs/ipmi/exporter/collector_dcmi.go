@@ -17,11 +17,10 @@
 package exporter
 
 import (
-	"log"
-
 	"github.com/prometheus/client_golang/prometheus"
 
 	"flashcat.cloud/categraf/inputs/ipmi/exporter/freeipmi"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 const (
@@ -38,7 +37,6 @@ var (
 )
 
 type DCMICollector struct {
-	debugMod bool
 }
 
 func (c DCMICollector) Name() CollectorName {
@@ -56,7 +54,7 @@ func (c DCMICollector) Args() []string {
 func (c DCMICollector) Collect(result freeipmi.Result, ch chan<- prometheus.Metric, target ipmiTarget) (int, error) {
 	currentPowerConsumption, err := freeipmi.GetCurrentPowerConsumption(result)
 	if err != nil {
-		log.Println("E!", "Failed to collect DCMI data", "target", targetName(target.host), "error", err)
+		logx.Errorf("Failed to collect DCMI data target %v error %v", targetName(target.host), err)
 		return 0, err
 	}
 	// Returned value negative == Power Measurement is not avail

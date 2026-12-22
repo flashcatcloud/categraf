@@ -4,7 +4,6 @@ package kubernetes
 
 import (
 	"context"
-	"log"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"flashcat.cloud/categraf/logs/util/containers"
 	"flashcat.cloud/categraf/logs/util/kubernetes/kubelet"
 	"flashcat.cloud/categraf/pkg/checksum"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/set"
 )
 
@@ -39,7 +39,7 @@ func (s *Scanner) Scan(ctx context.Context) {
 	if s.kubelet == nil {
 		s.kubelet, err = kubelet.GetKubeUtil()
 		if err != nil {
-			log.Printf("connect kubelet error %s", err)
+			logx.Errorf("connect kubelet error %s", err)
 			return
 		}
 	}
@@ -52,7 +52,7 @@ func (s *Scanner) Scan(ctx context.Context) {
 		case <-ticker.C:
 			pods, err := s.kubelet.GetLocalPodList(ctx)
 			if err != nil {
-				log.Printf("get local pod list error %s", err)
+				logx.Warnf("get local pod list error %s", err)
 				continue
 			}
 			fetched := make(map[string]checksum.Checksum)

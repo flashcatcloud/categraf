@@ -62,7 +62,7 @@ type topologyInfo struct {
 // ErrCannotGetTopologyLabels Cannot read topology labels.
 var ErrCannotGetTopologyLabels = fmt.Errorf("cannot get topology labels")
 
-func newTopologyInfo(ctx context.Context, client *mongo.Client) *topologyInfo {
+func newTopologyInfo(ctx context.Context, client *mongo.Client, logger *logrus.Logger) *topologyInfo {
 	ti := &topologyInfo{
 		client: client,
 		labels: make(map[string]string),
@@ -71,7 +71,7 @@ func newTopologyInfo(ctx context.Context, client *mongo.Client) *topologyInfo {
 
 	err := ti.loadLabels(ctx)
 	if err != nil {
-		logrus.Warnf("cannot load topology labels: %s", err)
+		logger.Warnf("cannot load topology labels: %s", err)
 	}
 
 	return ti

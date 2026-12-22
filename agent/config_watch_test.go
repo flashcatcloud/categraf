@@ -3,7 +3,6 @@ package agent
 import (
 	"bytes"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"github.com/fsnotify/fsnotify"
 
 	"flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 func TestWatchRelevant(t *testing.T) {
@@ -77,9 +77,8 @@ func newWatchEnv(t *testing.T, main string) *watchEnv {
 	watchQuiet, watchMaxDelay = 200*time.Millisecond, 2*time.Second
 	t.Cleanup(func() { watchQuiet, watchMaxDelay = quiet, maxDelay })
 	logs := new(logCapture)
-	out, flags := log.Writer(), log.Flags()
-	log.SetOutput(logs)
-	t.Cleanup(func() { log.SetOutput(out); log.SetFlags(flags) })
+	logx.SetOutput(logs)
+	t.Cleanup(func() { logx.SetOutput(os.Stderr) })
 
 	e := &watchEnv{t: t, dir: t.TempDir(), logs: logs}
 	e.write("config.toml", main)
@@ -123,7 +122,7 @@ func (e *watchEnv) replace(name, body string) {
 	}
 }
 
-func (e *watchEnv) reloads() int { return e.logs.count("config reload source=" + watchSource) }
+func (e *watchEnv) reloads() int { return e.logs.count(`msg="config reload" source=` + watchSource) }
 
 // settle waits for exactly want file-triggered reloads and then makes sure no
 // further reload follows.
@@ -265,13 +264,13 @@ func TestWatchPartialInputKeepsRunning(t *testing.T) {
 	e.write("input.mem/mem.toml", "interval =")
 	e.settle(2)
 	if config.ReloadMetrics().Failure != failures+1 || e.reader("mem") != before ||
-		e.logs.count("E! input local.mem: new configuration not applied (cannot decode configuration), previous configuration keeps running") != 1 ||
+		e.logs.count(`level=ERROR msg="input local.mem: new configuration not applied (cannot decode configuration), previous configuration keeps running`) != 1 ||
 		e.logs.count(`result=failure reason="input local.mem: cannot decode configuration"`) != 1 {
 		t.Fatal("half-written input stopped the running input")
 	}
 	// An explicit reload succeeds without the input, and names it the same way.
 	if err := e.a.Reload(); err != nil || e.reader("mem") != before ||
-		e.logs.count("E! input local.mem: new configuration not applied (cannot decode configuration)") != 2 {
+		e.logs.count(`level=ERROR msg="input local.mem: new configuration not applied (cannot decode configuration)`) != 2 {
 		t.Fatalf("explicit reload hid the failed input: %v", err)
 	}
 	e.write("input.mem/mem.toml", "interval = 40")

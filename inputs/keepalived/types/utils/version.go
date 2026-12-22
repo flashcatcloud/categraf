@@ -2,9 +2,9 @@ package utils
 
 import (
 	"errors"
-	"log/slog"
 	"strings"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"github.com/hashicorp/go-version"
 )
 
@@ -13,7 +13,7 @@ func ParseVersion(versionOutput string) (*version.Version, error) {
 	// version is always at first line
 	lines := strings.SplitN(versionOutput, "\n", 2)
 	if len(lines) != 2 {
-		slog.Error("Failed to parse keepalived version output",
+		logx.Error("Failed to parse keepalived version output",
 			"output", versionOutput,
 			"lines", lines,
 		)
@@ -25,7 +25,7 @@ func ParseVersion(versionOutput string) (*version.Version, error) {
 
 	args := strings.Split(versionString, " ")
 	if len(args) < 2 {
-		slog.Error("Failed to parse keepalived version string",
+		logx.Error("Failed to parse keepalived version string",
 			"versionString", versionString,
 			"args", args,
 		)
@@ -35,7 +35,7 @@ func ParseVersion(versionOutput string) (*version.Version, error) {
 
 	version, err := version.NewVersion(args[1][1:])
 	if err != nil {
-		slog.Error("Failed to parse keepalived version",
+		logx.Error("Failed to parse keepalived version",
 			"versionString", args[1][1:],
 			"error", err,
 		)

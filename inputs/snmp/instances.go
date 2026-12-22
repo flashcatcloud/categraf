@@ -1,9 +1,7 @@
 package snmp
 
 import (
-	"flashcat.cloud/categraf/pkg/netx"
 	"fmt"
-	"log"
 	"net"
 	"net/netip"
 	"net/url"
@@ -11,10 +9,13 @@ import (
 	"sync"
 	"time"
 
+	"flashcat.cloud/categraf/pkg/netx"
+
 	"github.com/freedomkk-qfeng/go-fastping"
 	"github.com/gosnmp/gosnmp"
 
 	"flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -92,10 +93,8 @@ func (ins *Instance) Init() error {
 		if err != nil {
 			return err
 		}
-		ins.translator.SetDebugMode(ins.DebugMod)
 	case "", "netsnmp":
 		ins.translator = NewNetsnmpTranslator()
-		ins.translator.SetDebugMode(ins.DebugMod)
 	default:
 		return fmt.Errorf("invalid translator value")
 	}
@@ -245,8 +244,6 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 				Name:        ins.Name,
 				Fields:      ins.Fields,
 				ErrorPolicy: ins.DefaultTableErrorPolicy,
-
-				DebugMode: ins.DebugMod,
 			}
 			for idx, f := range t.Fields {
 				t.Fields[idx].Oid = strings.TrimSpace(f.Oid)
@@ -277,7 +274,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 
 			gs, err := ins.getConnection(i)
 			if err != nil {
-				log.Printf("agent %s get connection error: %s", agent, err)
+				logx.Errorf("agent %s get connection error: %s", agent, err)
 				return
 			}
 
@@ -286,7 +283,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 			}
 
 			if err := ins.gatherTable(slist, gs, rt, t, -1, topTags, extraTags, false); err != nil {
-				log.Printf("agent %s ins: %s", agent, err)
+				logx.Errorf("agent %s ins: %s", agent, err)
 				if isFatalSNMPError(err) || isPermanentSocketError(err) {
 					return
 				}
@@ -295,7 +292,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 			// Now is the real tables.
 			for tableIndex, t := range ins.Tables {
 				if err := ins.gatherTable(slist, gs, rt, t, tableIndex, topTags, extraTags, true); err != nil {
-					log.Printf("agent %s ins: gathering table %s error: %s", agent, t.Name, err)
+					logx.Errorf("agent %s ins: gathering table %s error: %s", agent, t.Name, err)
 					if isFatalSNMPError(err) || isPermanentSocketError(err) {
 						return
 					}
@@ -311,7 +308,7 @@ func (ins *Instance) gatherTable(slist *types.SampleList, gs snmpConnection, rt 
 	if walk && t.ErrorPolicy == ErrorPolicyPartial {
 		for _, k := range plan.InheritTags {
 			if _, ok := topTags[k]; !ok {
-				log.Printf("skip table %s because inherited tag %s is unknown", t.Name, k)
+				logx.Warnf("skip table %s because inherited tag %s is unknown", t.Name, k)
 				return nil
 			}
 		}
@@ -371,15 +368,13 @@ func (ins *Instance) gatherTable(slist *types.SampleList, gs snmpConnection, rt 
 
 func (ins *Instance) logBuildSummary(agent string, stats BuildStats) {
 	if stats.FatalClass != "" {
-		log.Printf("agent=%s table=%s result=fatal fatal_class=%s successful_fields=%d failed_fields=%d",
-			agent, stats.TableName, stats.FatalClass, stats.SuccessfulFields, stats.FailedFields)
+		logx.Errorf("agent=%s table=%s result=fatal fatal_class=%s successful_fields=%d failed_fields=%d", agent, stats.TableName, stats.FatalClass, stats.SuccessfulFields, stats.FailedFields)
 		return
 	}
 	if !stats.isPartialResult() {
 		return
 	}
-	log.Printf("agent=%s table=%s result=partial successful_fields=%d failed_fields=%d skipped_rows=%d cache_events=%d",
-		agent, stats.TableName, stats.SuccessfulFields, stats.FailedFields, totalSkippedRows(stats), len(stats.CacheEvents))
+	logx.Warnf("agent=%s table=%s result=partial successful_fields=%d failed_fields=%d skipped_rows=%d cache_events=%d", agent, stats.TableName, stats.SuccessfulFields, stats.FailedFields, totalSkippedRows(stats), len(stats.CacheEvents))
 }
 
 func (ins *Instance) pushBuildStats(slist *types.SampleList, rt *agentRuntime, agent string, stats BuildStats) {
@@ -593,7 +588,7 @@ func Ping(ip string, timeout int, policy netx.FamilyPolicy, networks ...string) 
 		rtt, err := fastPingRtt(ip, timeout, policy, networks...)
 		if err != nil {
 			lost++
-			log.Printf("W! snmp ping %s error:%s", ip, err)
+			logx.Warnf("snmp ping %s error:%s", ip, err)
 			continue
 		}
 		if rtt == -1 {

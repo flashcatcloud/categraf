@@ -7,13 +7,13 @@ package httpx
 
 import (
 	"crypto/tls"
-	"log"
 	"net"
 	"net/http"
 	"net/url"
 	"sync"
 	"time"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/netx"
 )
 
@@ -64,7 +64,7 @@ func (c *ResetClient) checkReset() {
 		return
 	}
 
-	log.Println("W! Resetting HTTP client's connections")
+	logx.Warn("Resetting HTTP client's connections")
 	c.lastReset = time.Now()
 	// Close idle connections on underlying client. Safe to do while other goroutines use the client.
 	// This is a best effort: if other goroutine(s) are currently using the client,

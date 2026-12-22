@@ -3,14 +3,15 @@ package modbus
 import (
 	"context"
 	"errors"
-	"flashcat.cloud/categraf/pkg/netx"
 	"fmt"
-	"log/slog"
 	"net"
 	"net/url"
 	"path/filepath"
 	"strconv"
 	"time"
+
+	"flashcat.cloud/categraf/pkg/logx"
+	"flashcat.cloud/categraf/pkg/netx"
 
 	mb "github.com/grid-x/modbus"
 
@@ -117,7 +118,7 @@ type Instance struct {
 	Timeout                config.Duration `toml:"timeout"`
 	Retries                int             `toml:"busy_retries"`
 	RetriesWaitTime        config.Duration `toml:"busy_retries_wait"`
-	DebugConnection        bool            `toml:"debug_connection"`
+	DebugConnection        bool            `toml:"debug_connection"` // Deprecated: traces follow the process log level.
 	Workarounds            workarounds     `toml:"workarounds"`
 	ConfigurationType      string          `toml:"configuration_type"`
 	ExcludeRegisterTypeTag bool            `toml:"exclude_register_type_tag"`
@@ -205,10 +206,10 @@ func (ins *Instance) Init() error {
 			nCoilRegs += r.length
 			nCoilFields += len(r.fields)
 		}
-		slog.Info("modbus request info", "holding_reqs", len(rqs.holding), "holding_regs", nHoldingRegs, "holding_fields", nHoldingFields, "slave_id", slaveID, "device", ins.Name)
-		slog.Info("modbus request info", "input_reqs", len(rqs.input), "input_regs", nInputsRegs, "input_fields", nInputsFields, "slave_id", slaveID, "device", ins.Name)
-		slog.Info("modbus request info", "discrete_reqs", len(rqs.discrete), "discrete_regs", nDiscreteRegs, "discrete_fields", nDiscreteFields, "slave_id", slaveID, "device", ins.Name)
-		slog.Info("modbus request info", "coil_reqs", len(rqs.coil), "coil_regs", nCoilRegs, "coil_fields", nCoilFields, "slave_id", slaveID, "device", ins.Name)
+		logx.Info("modbus request info", "holding_reqs", len(rqs.holding), "holding_regs", nHoldingRegs, "holding_fields", nHoldingFields, "slave_id", slaveID, "device", ins.Name)
+		logx.Info("modbus request info", "input_reqs", len(rqs.input), "input_regs", nInputsRegs, "input_fields", nInputsFields, "slave_id", slaveID, "device", ins.Name)
+		logx.Info("modbus request info", "discrete_reqs", len(rqs.discrete), "discrete_regs", nDiscreteRegs, "discrete_fields", nDiscreteFields, "slave_id", slaveID, "device", ins.Name)
+		logx.Info("modbus request info", "coil_reqs", len(rqs.coil), "coil_regs", nCoilRegs, "coil_fields", nCoilFields, "slave_id", slaveID, "device", ins.Name)
 	}
 
 	return nil
@@ -232,10 +233,9 @@ func (ins *Instance) initClient() error {
 		return err
 	}
 
-	var tracelog mb.Logger
-	if ins.DebugConnection || ins.DebugMod {
-		tracelog = ins
-	}
+	// Connection traces are written at debug level, so a reload that only
+	// changes the level turns them on or off for this client.
+	var tracelog mb.Logger = ins
 
 	switch u.Scheme {
 	case "tcp":
@@ -341,28 +341,24 @@ func (ins *Instance) disconnect() error {
 func (ins *Instance) Gather(slist *types.SampleList) {
 	if !ins.isConnected {
 		if err := ins.connect(); err != nil {
-			slog.Error("failed to connect", "error", err, "controller", ins.Controller)
+			logx.Error("failed to connect", "error", err, "controller", ins.Controller)
 			return
 		}
 	}
 
 	for slaveID, requests := range ins.requests {
-		if ins.DebugMod {
-			slog.Debug("reading slave", "slave_id", slaveID, "controller", ins.Controller)
-		}
+		logx.Debug("reading slave", "slave_id", slaveID, "controller", ins.Controller)
 		if err := ins.readSlaveData(slaveID, requests); err != nil {
-			slog.Error("slave read failed", "slave_id", slaveID, "controller", ins.Controller, "error", err)
+			logx.Error("slave read failed", "slave_id", slaveID, "controller", ins.Controller, "error", err)
 			var mbErr *mb.Error
 			if !errors.As(err, &mbErr) || mbErr.ExceptionCode != mb.ExceptionCodeServerDeviceBusy {
-				if ins.DebugMod {
-					slog.Debug("reconnecting", "controller", ins.Controller)
-				}
+				logx.Debug("reconnecting", "controller", ins.Controller)
 				if err := ins.disconnect(); err != nil {
-					slog.Error("disconnecting failed", "controller", ins.Controller, "error", err)
+					logx.Error("disconnecting failed", "controller", ins.Controller, "error", err)
 					return
 				}
 				if err := ins.connect(); err != nil {
-					slog.Error("reconnecting failed", "slave_id", slaveID, "controller", ins.Controller, "error", err)
+					logx.Error("reconnecting failed", "slave_id", slaveID, "controller", ins.Controller, "error", err)
 					return
 				}
 			}
@@ -539,5 +535,5 @@ func (ins *Instance) collectFields(slist *types.SampleList, baseTags map[string]
 }
 
 func (ins *Instance) Printf(format string, v ...interface{}) {
-	slog.Debug(fmt.Sprintf(format, v...))
+	logx.Debugf(format, v...)
 }

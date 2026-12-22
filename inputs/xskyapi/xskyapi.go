@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -16,6 +15,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
 )
@@ -152,9 +152,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 // Gathers data from a particular server
 
 func (ins *Instance) gather(slist *types.SampleList, server string, token string) {
-	if ins.DebugMod {
-		log.Println("D! xskyapi... server:", server)
-	}
+	logx.Debugf("xskyapi... server: %v", server)
 
 	pageSize := 500
 	offset := 0
@@ -172,12 +170,12 @@ func (ins *Instance) gather(slist *types.SampleList, server string, token string
 		for {
 			resp, _, err := ins.sendRequest(currentUrl, token, offset, pageSize)
 			if err != nil {
-				log.Println("E! failed to send request to xskyapi url:", currentUrl, "error:", err)
+				logx.Errorf("failed to send request to xskyapi url: %v error: %v", currentUrl, err)
 			}
 
 			err = json.Unmarshal(resp, &osUsers)
 			if err != nil {
-				fmt.Printf("E! Parsing JSON string exception：%s\n", err)
+				logx.Errorf("Parsing JSON string exception: %s", err)
 			}
 
 			for _, user := range osUsers.OsUser {
@@ -205,11 +203,11 @@ func (ins *Instance) gather(slist *types.SampleList, server string, token string
 		for {
 			resp, _, err := ins.sendRequest(currentUrl, token, offset, pageSize)
 			if err != nil {
-				log.Println("E! failed to send request to xskyapi url:", currentUrl, "error:", err)
+				logx.Errorf("failed to send request to xskyapi url: %v error: %v", currentUrl, err)
 			}
 			err = json.Unmarshal(resp, &osBuckets)
 			if err != nil {
-				fmt.Printf("Parsing JSON string exception：%s\n", err)
+				logx.Errorf("Parsing JSON string exception: %s", err)
 			}
 
 			for _, bucket := range osBuckets.OsBucket {
@@ -238,11 +236,11 @@ func (ins *Instance) gather(slist *types.SampleList, server string, token string
 		for {
 			resp, _, err := ins.sendRequest(currentUrl, token, offset, pageSize)
 			if err != nil {
-				log.Println("E! failed to send request to xskyapi url:", currentUrl, "error:", err)
+				logx.Errorf("failed to send request to xskyapi url: %v error: %v", currentUrl, err)
 			}
 			er := json.Unmarshal(resp, &dfsQuotas)
 			if er != nil {
-				fmt.Printf("Parsing JSON string exception：%s\n", err)
+				logx.Errorf("Parsing JSON string exception: %s", err)
 			}
 
 			for _, dfsQuota := range dfsQuotas.DfsQuota {
@@ -270,11 +268,11 @@ func (ins *Instance) gather(slist *types.SampleList, server string, token string
 		for {
 			resp, _, err := ins.sendRequest(currentUrl, token, offset, pageSize)
 			if err != nil {
-				log.Println("E! failed to send request to xskyapi url:", currentUrl, "error:", err)
+				logx.Errorf("failed to send request to xskyapi url: %v error: %v", currentUrl, err)
 			}
 			er := json.Unmarshal(resp, &blockVolumes)
 			if er != nil {
-				fmt.Printf("Parsing JSON string exception：%s\n", err)
+				logx.Errorf("Parsing JSON string exception: %s", err)
 			}
 
 			for _, blockVolume := range blockVolumes.BlockVolume {
@@ -301,12 +299,12 @@ func (ins *Instance) gather(slist *types.SampleList, server string, token string
 		for {
 			resp, _, err := ins.sendRequest(currentUrl, token, offset, pageSize)
 			if err != nil {
-				log.Println("E! failed to send request to xskyapi url:", currentUrl, "error:", err)
+				logx.Errorf("failed to send request to xskyapi url: %v error: %v", currentUrl, err)
 			}
 
 			er := json.Unmarshal(resp, &fsFolders)
 			if er != nil {
-				fmt.Printf("Parsing JSON string exception：%s\n", err)
+				logx.Errorf("Parsing JSON string exception: %s", err)
 			}
 
 			for _, fsFolder := range fsFolders.FsFolder {
@@ -332,15 +330,15 @@ func (ins *Instance) gather(slist *types.SampleList, server string, token string
 		for {
 			resp, _, err := ins.sendRequest(currentUrl, token, offset, pageSize)
 			if err != nil {
-				log.Println("E! failed to send request to xskyapi url:", currentUrl, "error:", err)
+				logx.Errorf("failed to send request to xskyapi url: %v error: %v", currentUrl, err)
 			}
 
 			err = json.Unmarshal(resp, &blockVolumes)
 			if err != nil {
-				fmt.Printf("Parsing JSON string exception：%s\n", err)
+				logx.Errorf("Parsing JSON string exception: %s", err)
 			}
 
-			// log.Println("D! len(OsUsers):", len(osUsers.OsUser))
+			// logx.Debugf("len(OsUsers): %d", len(osUsers.OsUser))
 
 			for _, blockVolume := range blockVolumes.BlockVolume {
 				labels["name"] = blockVolume.Name
@@ -355,16 +353,14 @@ func (ins *Instance) gather(slist *types.SampleList, server string, token string
 			}
 		}
 	default:
-		log.Printf("E! dss_type %s not suppported, expected oss, gfs or eus", ins.DssType)
+		logx.Errorf("dss_type %s not suppported, expected oss, gfs or eus", ins.DssType)
 	}
 }
 
 func (ins *Instance) sendRequest(serverURL string, token string, offset int, pageSize int) ([]byte, float64, error) {
 	// Prepare URL
 	requestURL, _ := url.Parse(serverURL)
-	if ins.DebugMod {
-		log.Println("D! now parseurl:", requestURL)
-	}
+	logx.Debugf("now parseurl: %v", requestURL)
 
 	// Prepare request query and body
 	data := url.Values{}

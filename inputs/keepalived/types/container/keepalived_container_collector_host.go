@@ -3,7 +3,6 @@ package container
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,6 +14,7 @@ import (
 
 	"flashcat.cloud/categraf/inputs/keepalived/collector"
 	"flashcat.cloud/categraf/inputs/keepalived/types/utils"
+	"flashcat.cloud/categraf/pkg/logx"
 	"github.com/moby/moby/client"
 )
 
@@ -54,7 +54,7 @@ func NewKeepalivedContainerCollectorHost(
 
 	k.version, err = k.getKeepalivedVersion()
 	if err != nil {
-		slog.Debug("Version detection failed. Assuming it's the latest one.", "error", err)
+		logx.Debug("Version detection failed. Assuming it's the latest one.", "error", err)
 
 	}
 
@@ -71,7 +71,7 @@ func NewKeepalivedContainerCollectorHost(
 func (k *KeepalivedContainerCollectorHost) Refresh() error {
 	if k.useJSON {
 		if err := k.signal(k.SIGJSON); err != nil {
-			slog.Debug("Failed to send JSON signal to keepalived", "error", err)
+			logx.Debug("Failed to send JSON signal to keepalived", "error", err)
 
 			return err
 		}
@@ -80,13 +80,13 @@ func (k *KeepalivedContainerCollectorHost) Refresh() error {
 	}
 
 	if err := k.signal(k.SIGSTATS); err != nil {
-		slog.Debug("Failed to send STATS signal to keepalived", "error", err)
+		logx.Debug("Failed to send STATS signal to keepalived", "error", err)
 
 		return err
 	}
 
 	if err := k.signal(k.SIGDATA); err != nil {
-		slog.Debug("Failed to send DATA signal to keepalived", "error", err)
+		logx.Debug("Failed to send DATA signal to keepalived", "error", err)
 
 		return err
 	}
@@ -142,7 +142,7 @@ func (k *KeepalivedContainerCollectorHost) sigNum(sigString string) (syscall.Sig
 
 	stdout, err := k.dockerExecCmd(sigNumCommand)
 	if err != nil {
-		slog.Debug("Error executing command to get signal number",
+		logx.Debug("Error executing command to get signal number",
 			"signal", sigString,
 			"container", k.containerName,
 			"error", err,
@@ -157,7 +157,7 @@ func (k *KeepalivedContainerCollectorHost) sigNum(sigString string) (syscall.Sig
 	signum, err := strconv.ParseInt(strSigNum, 10, 32)
 	if err != nil {
 
-		slog.Debug("Error parsing signal number",
+		logx.Debug("Error parsing signal number",
 			"signal", sigString,
 			"signum", strSigNum,
 			"container", k.containerName,
@@ -173,7 +173,7 @@ func (k *KeepalivedContainerCollectorHost) sigNum(sigString string) (syscall.Sig
 func (k *KeepalivedContainerCollectorHost) dockerExecSignal(signal syscall.Signal) error {
 	pidData, err := os.ReadFile(k.pidPath)
 	if err != nil {
-		slog.Debug("Failed to read keepalived pid file",
+		logx.Debug("Failed to read keepalived pid file",
 			"error", err,
 			"path", k.pidPath,
 		)
@@ -192,7 +192,7 @@ func (k *KeepalivedContainerCollectorHost) dockerExecSignal(signal syscall.Signa
 func (k *KeepalivedContainerCollectorHost) dockerSignal(signal syscall.Signal) error {
 	_, err := k.dockerCli.ContainerKill(context.Background(), k.containerName, client.ContainerKillOptions{Signal: strconv.Itoa(int(signal))})
 	if err != nil {
-		slog.Debug("Failed to send signal to keepalived container",
+		logx.Debug("Failed to send signal to keepalived container",
 			"container", k.containerName,
 			"signal", int(signal),
 			"error", err,
@@ -217,7 +217,7 @@ func (k *KeepalivedContainerCollectorHost) signal(signal syscall.Signal) error {
 func (k *KeepalivedContainerCollectorHost) JSONVrrps() ([]collector.VRRP, error) {
 	f, err := os.Open(k.jsonPath)
 	if err != nil {
-		slog.Debug("Failed to open keepalived.json",
+		logx.Debug("Failed to open keepalived.json",
 			"error", err,
 			"path", k.jsonPath,
 		)
@@ -227,7 +227,7 @@ func (k *KeepalivedContainerCollectorHost) JSONVrrps() ([]collector.VRRP, error)
 	defer func() {
 		err := f.Close()
 		if err != nil {
-			slog.Debug("Failed to close keepalived.json file",
+			logx.Debug("Failed to close keepalived.json file",
 				"error", err,
 				"path", k.jsonPath,
 			)
@@ -242,7 +242,7 @@ func (k *KeepalivedContainerCollectorHost) JSONVrrps() ([]collector.VRRP, error)
 func (k *KeepalivedContainerCollectorHost) StatsVrrps() (map[string]*collector.VRRPStats, error) {
 	f, err := os.Open(k.statsPath)
 	if err != nil {
-		slog.Debug("Failed to open keepalived.stats",
+		logx.Debug("Failed to open keepalived.stats",
 			"error", err,
 			"path", k.statsPath,
 		)
@@ -252,7 +252,7 @@ func (k *KeepalivedContainerCollectorHost) StatsVrrps() (map[string]*collector.V
 	defer func() {
 		err := f.Close()
 		if err != nil {
-			slog.Debug("Failed to close keepalived.stats file",
+			logx.Debug("Failed to close keepalived.stats file",
 				"error", err,
 				"path", k.statsPath,
 			)
@@ -267,7 +267,7 @@ func (k *KeepalivedContainerCollectorHost) StatsVrrps() (map[string]*collector.V
 func (k *KeepalivedContainerCollectorHost) DataVrrps() (map[string]*collector.VRRPData, error) {
 	f, err := os.Open(k.dataPath)
 	if err != nil {
-		slog.Debug("Failed to open keepalived.data",
+		logx.Debug("Failed to open keepalived.data",
 			"error", err,
 			"path", k.dataPath,
 		)
@@ -277,7 +277,7 @@ func (k *KeepalivedContainerCollectorHost) DataVrrps() (map[string]*collector.VR
 	defer func() {
 		err := f.Close()
 		if err != nil {
-			slog.Debug("Failed to close keepalived.data file",
+			logx.Debug("Failed to close keepalived.data file",
 				"error", err,
 				"path", k.dataPath,
 			)
@@ -292,7 +292,7 @@ func (k *KeepalivedContainerCollectorHost) DataVrrps() (map[string]*collector.VR
 func (k *KeepalivedContainerCollectorHost) ScriptVrrps() ([]collector.VRRPScript, error) {
 	f, err := os.Open(k.dataPath)
 	if err != nil {
-		slog.Debug("Failed to open keepalived.data",
+		logx.Debug("Failed to open keepalived.data",
 			"error", err,
 			"path", k.dataPath,
 		)
@@ -302,7 +302,7 @@ func (k *KeepalivedContainerCollectorHost) ScriptVrrps() ([]collector.VRRPScript
 	defer func() {
 		err := f.Close()
 		if err != nil {
-			slog.Debug("Failed to close keepalived.data file",
+			logx.Debug("Failed to close keepalived.data file",
 				"error", err,
 				"path", k.dataPath,
 			)
@@ -329,7 +329,7 @@ func (k *KeepalivedContainerCollectorHost) HasJSONSignalSupport() (bool, error) 
 	if strings.Contains(output.String(), "--enable-json") {
 		return true, nil
 	}
-	slog.Debug("Keepalived does not support JSON signal. Please check if it was compiled with --enable-json option",
+	logx.Debug("Keepalived does not support JSON signal. Please check if it was compiled with --enable-json option",
 		"container", k.containerName,
 		"version", k.version,
 	)

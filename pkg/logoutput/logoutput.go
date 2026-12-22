@@ -1,11 +1,11 @@
-// Package logoutput owns the destination of the process log so that a
-// configuration reload can replace it.
+// Package logoutput owns the destination and the level of the process log so
+// that a configuration reload can replace them.
 package logoutput
 
 import (
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -13,6 +13,7 @@ import (
 	"gopkg.in/natefinch/lumberjack.v2"
 
 	"flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 var state struct {
@@ -31,12 +32,19 @@ func SetFileFallback(name string) {
 	state.fallback = name
 }
 
-// Init directs the process log according to c.
+// Init directs the process log according to c. The level is set at startup
+// by the caller, which knows about --debug.
 func Init(c config.Log) {
 	state.Lock()
 	defer state.Unlock()
 	state.initialized = true
-	apply(c)
+	apply(destination(c))
+}
+
+// destination drops the fields that do not select or rotate the file.
+func destination(c config.Log) config.Log {
+	c.Level = ""
+	return c
 }
 
 func target(c config.Log) string {
@@ -68,7 +76,7 @@ func apply(c config.Log) {
 		}
 		w, closer = l, l
 	}
-	log.SetOutput(w)
+	logx.SetOutput(w)
 	if state.closer != nil {
 		_ = state.closer.Close()
 	}
@@ -76,15 +84,17 @@ func apply(c config.Log) {
 }
 
 // Prepare checks that the log file of next can be created. commit switches the
-// process log to it; an unchanged section keeps the open file. Before Init,
-// for example in tests, the process log is left alone.
-func Prepare(next config.Log) (commit func(), err error) {
+// process log to it and to level; an unchanged destination keeps the open
+// file. Before Init, for example in tests or in a Windows console, only the
+// level changes.
+func Prepare(next config.Log, level slog.Level) (commit func(), err error) {
+	next = destination(next)
 	state.Lock()
-	skip := !state.initialized || state.active == next
+	keep := !state.initialized || state.active == next
 	name := target(next)
 	state.Unlock()
-	if skip {
-		return func() {}, nil
+	if keep {
+		return func() { logx.SetLevel(level) }, nil
 	}
 	if name != "stdout" && name != "stderr" && name != "" {
 		if err := os.MkdirAll(filepath.Dir(name), 0755); err != nil {
@@ -100,8 +110,9 @@ func Prepare(next config.Log) (commit func(), err error) {
 		state.Lock()
 		defer state.Unlock()
 		if prev := target(state.active); prev != name {
-			log.Printf("I! process log continues in %s", name)
+			logx.Infof("process log continues in %s", name)
 		}
 		apply(next)
+		logx.SetLevel(level)
 	}, nil
 }

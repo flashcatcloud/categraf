@@ -7,13 +7,13 @@ package httpx
 
 import (
 	"crypto/tls"
-	"log"
 	"net"
 	"net/http"
 	"net/url"
 	"sync"
 	"time"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/netx"
 )
 
@@ -43,7 +43,7 @@ func warnOnce(warnMap map[string]bool, key string, format string, params ...inte
 	defer NoProxyMapMutex.Unlock()
 	if _, ok := warnMap[key]; !ok {
 		warnMap[key] = true
-		log.Printf(format, params...)
+		logx.Warnf(format, params...)
 	}
 }
 

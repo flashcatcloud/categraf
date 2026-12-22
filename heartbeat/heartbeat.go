@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"os"
@@ -21,13 +20,12 @@ import (
 	"syscall"
 	"time"
 
-	keyset "flashcat.cloud/categraf/set/key"
-
 	cpuUtil "github.com/shirou/gopsutil/v4/cpu"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs/system"
 	"flashcat.cloud/categraf/pkg/cmdx"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 const collinterval = 3
@@ -140,10 +138,6 @@ func version() string {
 	return config.Version
 }
 
-func debug() bool {
-	return config.Config.Load().DebugMode && strings.Contains(config.Config.Load().InputFilters, keyset.HeartbeatAgent)
-}
-
 func (w *Worker) work(ctx context.Context, ps *system.SystemPS) {
 	snapshot := config.Config.Load()
 	cpuUsagePercent := cpuUsage(ctx, ps)
@@ -176,33 +170,31 @@ func (w *Worker) work(ctx context.Context, ps *system.SystemPS) {
 			}
 		}
 	} else {
-		log.Println("E! failed to collect system info:", err)
+		logx.Errorf("failed to collect system info: %v", err)
 	}
 
 	data["unixtime"] = time.Now().UnixMilli()
 	bs, err := json.Marshal(data)
 	if err != nil {
-		log.Println("E! failed to marshal heartbeat request:", err)
+		logx.Errorf("failed to marshal heartbeat request: %v", err)
 		return
 	}
 
 	var buf bytes.Buffer
 	g := gzip.NewWriter(&buf)
 	if _, err = g.Write(bs); err != nil {
-		log.Println("E! failed to write gzip buffer:", err)
+		logx.Errorf("failed to write gzip buffer: %v", err)
 	}
 
 	if err = g.Close(); err != nil {
-		log.Println("E! failed to close gzip buffer:", err)
+		logx.Errorf("failed to close gzip buffer: %v", err)
 		return
 	}
-	if debug() {
-		log.Printf("D! heartbeat request: %s", string(bs))
-	}
+	logx.Debugf("heartbeat request: %s", bs)
 
 	req, err := http.NewRequestWithContext(ctx, "POST", w.conf.Url, &buf)
 	if err != nil {
-		log.Println("E! failed to create heartbeat request")
+		logx.Error("failed to create heartbeat request")
 		return
 	}
 
@@ -224,7 +216,7 @@ func (w *Worker) work(ctx context.Context, ps *system.SystemPS) {
 	res, err := w.client.Do(req)
 	if err != nil {
 		if ctx.Err() == nil {
-			log.Println("E! heartbeat request failed:", requestFailure(err))
+			logx.Errorf("heartbeat request failed: %v", requestFailure(err))
 		}
 		return
 	}
@@ -232,23 +224,21 @@ func (w *Worker) work(ctx context.Context, ps *system.SystemPS) {
 	defer res.Body.Close()
 	bs, err = io.ReadAll(res.Body)
 	if err != nil {
-		log.Println("E! failed to read heartbeat response body:", err, " status code:", res.StatusCode)
+		logx.Errorf("failed to read heartbeat response body: %v  status code: %v", err, res.StatusCode)
 		return
 	}
 
 	if res.StatusCode/100 != 2 {
-		log.Println("E! heartbeat status code:", res.StatusCode)
+		logx.Errorf("heartbeat status code: %v", res.StatusCode)
 		return
 	}
 
-	if debug() {
-		log.Println("D! heartbeat status code:", res.StatusCode)
-	}
+	logx.Debugf("heartbeat status code: %v", res.StatusCode)
 
 	hr := HeartbeatResponse{}
 	err = json.Unmarshal(bs, &hr)
 	if err != nil {
-		log.Println("W! failed to unmarshal heartbeat response")
+		logx.Warn("failed to unmarshal heartbeat response")
 		return
 	}
 	if len(hr.Data.NewVersion) != 0 && len(hr.Data.UpdateURL) != 0 && hr.Data.NewVersion != shortVersion && hr.Data.NewVersion != config.Version {
@@ -279,24 +269,24 @@ func runUpdate(ctx context.Context, run func()) {
 func update(url string) {
 	exe, err := os.Executable()
 	if err != nil {
-		log.Println("E! failed to get current executable:", err)
+		logx.Errorf("failed to get current executable: %v", err)
 		return
 	}
 	cmd := osExec.Command(exe, "-update", "-update_url", url)
 	err, timeout := cmdx.RunTimeout(cmd, 300*time.Second)
 	switch {
 	case timeout:
-		log.Print("E! heartbeat update timeout")
+		logx.Error("heartbeat update timeout")
 	case err != nil:
 		// stderr and command arguments can contain the signed download URL.
 		var exit *osExec.ExitError
 		if errors.As(err, &exit) {
-			log.Printf("E! failed to update categraf: exit code %d", exit.ExitCode())
+			logx.Errorf("failed to update categraf: exit code %d", exit.ExitCode())
 		} else {
-			log.Printf("E! failed to start categraf update: %T", err)
+			logx.Errorf("failed to start categraf update: %T", err)
 		}
 	default:
-		log.Printf("updated categraf(%s) successfully", version())
+		logx.Infof("updated categraf(%s) successfully", version())
 	}
 }
 
@@ -332,7 +322,7 @@ func requestFailure(err error) string {
 func memUsage(ps *system.SystemPS) float64 {
 	vm, err := ps.VMStat()
 	if err != nil {
-		log.Println("E! failed to get vmstat:", err)
+		logx.Errorf("failed to get vmstat: %v", err)
 		return 0
 	}
 
@@ -350,7 +340,7 @@ func cpuUsage(ctx context.Context, ps system.PS) float64 {
 	// first
 	times, err := ps.CPUTimes(false, true)
 	if err != nil {
-		log.Println("E! failed to collect cpu_util:", err)
+		logx.Errorf("failed to collect cpu_util: %v", err)
 		return 0
 	}
 
@@ -370,7 +360,7 @@ func cpuUsage(ctx context.Context, ps system.PS) float64 {
 	// sencond
 	times, err = ps.CPUTimes(false, true)
 	if err != nil {
-		log.Println("E! failed to collect cpu_util:", err)
+		logx.Errorf("failed to collect cpu_util: %v", err)
 		return 0
 	}
 
@@ -383,7 +373,7 @@ func cpuUsage(ctx context.Context, ps system.PS) float64 {
 	// compute
 	totalDelta := total - lastTotal
 	if totalDelta < 0 {
-		log.Println("W! current total CPU time is less than previous total CPU time")
+		logx.Warn("current total CPU time is less than previous total CPU time")
 		return 0
 	}
 

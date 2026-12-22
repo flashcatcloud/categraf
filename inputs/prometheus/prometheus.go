@@ -3,7 +3,6 @@ package prometheus
 import (
 	"context"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,6 +14,7 @@ import (
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/parser/prometheus"
 	"flashcat.cloud/categraf/pkg/filter"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
 )
@@ -173,7 +173,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	for i := 0; i < len(ins.URLs); i++ {
 		u, err := url.Parse(ins.URLs[i])
 		if err != nil {
-			log.Println("E! failed to parse prometheus scrape url:", ins.URLs[i], "error:", err)
+			logx.Errorf("failed to parse prometheus scrape url: %v error: %v", ins.URLs[i], err)
 			continue
 		}
 
@@ -184,7 +184,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 
 	urls, err := ins.UrlsFromConsul()
 	if err != nil {
-		log.Println("E! failed to query urls from consul:", err)
+		logx.Errorf("failed to query urls from consul: %v", err)
 		return
 	}
 
@@ -205,7 +205,7 @@ func (ins *Instance) gatherUrl(urlwg *sync.WaitGroup, slist *types.SampleList, u
 
 	req, err := http.NewRequest("GET", u.String(), nil)
 	if err != nil {
-		log.Println("E! failed to new request for url:", u.String(), "error:", err)
+		logx.Errorf("failed to new request for url: %v error: %v", u.String(), err)
 		return
 	}
 
@@ -213,7 +213,7 @@ func (ins *Instance) gatherUrl(urlwg *sync.WaitGroup, slist *types.SampleList, u
 
 	labels, err := ins.GenerateLabel(u)
 	if err != nil {
-		log.Println("E! failed to generate url label value:", err)
+		logx.Errorf("failed to generate url label value: %v", err)
 		return
 	}
 
@@ -224,13 +224,13 @@ func (ins *Instance) gatherUrl(urlwg *sync.WaitGroup, slist *types.SampleList, u
 	res, err := ins.client.Do(req)
 	if err != nil {
 		slist.PushFront(types.NewSample("", "up", 0, labels))
-		log.Println("E! failed to query url:", u.String(), "error:", err)
+		logx.Errorf("failed to query url: %v error: %v", u.String(), err)
 		return
 	}
 
 	if res.StatusCode != http.StatusOK {
 		slist.PushFront(types.NewSample("", "up", 0, labels))
-		log.Println("E! failed to query url:", u.String(), "status code:", res.StatusCode)
+		logx.Errorf("failed to query url: %v status code: %v", u.String(), res.StatusCode)
 		return
 	}
 
@@ -239,7 +239,7 @@ func (ins *Instance) gatherUrl(urlwg *sync.WaitGroup, slist *types.SampleList, u
 	body, err := io.ReadAll(res.Body)
 	if err != nil {
 		slist.PushFront(types.NewSample("", "up", 0, labels))
-		log.Println("E! failed to read response body, url:", u.String(), "error:", err)
+		logx.Errorf("failed to read response body, url: %v error: %v", u.String(), err)
 		return
 	}
 
@@ -247,7 +247,7 @@ func (ins *Instance) gatherUrl(urlwg *sync.WaitGroup, slist *types.SampleList, u
 
 	parser := prometheus.NewParser(ins.NamePrefix, labels, res.Header, ins.DuplicationAllowed, ins.ignoreMetricsFilter, ins.ignoreLabelKeysFilter)
 	if err = parser.Parse(body, slist); err != nil {
-		log.Println("E! failed to parse response body, url:", u.String(), "error:", err)
+		logx.Errorf("failed to parse response body, url: %v error: %v", u.String(), err)
 	}
 }
 
@@ -259,7 +259,7 @@ func (ins *Instance) setHeaders(req *http.Request) {
 	if ins.BearerTokeFile != "" {
 		content, err := os.ReadFile(ins.BearerTokeFile)
 		if err != nil {
-			log.Println("E! failed to read bearer token file:", ins.BearerTokeFile, "error:", err)
+			logx.Errorf("failed to read bearer token file: %v error: %v", ins.BearerTokeFile, err)
 			return
 		}
 

@@ -3,7 +3,6 @@ package dns_query
 import (
 	"bytes"
 	"fmt"
-	"log"
 	"net"
 	"net/netip"
 	"os"
@@ -15,6 +14,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/types"
 	"github.com/miekg/dns"
@@ -126,7 +126,7 @@ func (ins *Instance) Init() error {
 
 		config, err := dns.ClientConfigFromFile(resolvPath)
 		if err != nil {
-			log.Println("E! failed to detect local dns server:", err)
+			logx.Errorf("failed to detect local dns server: %v", err)
 			return types.ErrInstancesEmpty
 		}
 
@@ -153,7 +153,7 @@ func (ins *Instance) Init() error {
 				if !autoDetected {
 					return fmt.Errorf("server %s conflicts with ip_family %s", server, ins.policy)
 				}
-				log.Printf("W! dns_query: skipping auto-detected server %s, it conflicts with ip_family %s", server, ins.policy)
+				logx.Warnf("dns_query: skipping auto-detected server %s, it conflicts with ip_family %s", server, ins.policy)
 				continue
 			}
 			servers = append(servers, server)
@@ -250,7 +250,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 					setResult(Timeout, fields)
 				} else if err != nil {
 					setResult(Error, fields)
-					log.Println("E!", err)
+					logx.Errorf("%v", err)
 				}
 				if len(ips) > 0 {
 					tags["ips"] = strings.Join(ips, ",")

@@ -1,18 +1,19 @@
 package logoutput
 
 import (
-	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 func reset(t *testing.T) {
 	t.Helper()
-	out := log.Writer()
+	level := logx.GetLevel()
 	t.Cleanup(func() {
 		state.Lock()
 		if state.closer != nil {
@@ -20,7 +21,8 @@ func reset(t *testing.T) {
 		}
 		state.initialized, state.active, state.closer, state.fallback = false, config.Log{}, nil, ""
 		state.Unlock()
-		log.SetOutput(out)
+		logx.SetOutput(os.Stderr)
+		logx.SetLevel(level)
 	})
 }
 
@@ -38,13 +40,13 @@ func TestReloadMovesLogFile(t *testing.T) {
 	dir := t.TempDir()
 	f1, f2 := filepath.Join(dir, "a.log"), filepath.Join(dir, "sub", "b.log")
 	Init(config.Log{FileName: f1, MaxSize: 1})
-	log.Println("before")
-	commit, err := Prepare(config.Log{FileName: f2, MaxSize: 2, MaxBackups: 3})
+	logx.Info("before")
+	commit, err := Prepare(config.Log{FileName: f2, MaxSize: 2, MaxBackups: 3}, slog.LevelInfo)
 	if err != nil {
 		t.Fatal(err)
 	}
 	commit()
-	log.Println("after")
+	logx.Info("after")
 	if s := read(t, f1); !strings.Contains(s, "before") || strings.Contains(s, "after") || !strings.Contains(s, "continues in "+f2) {
 		t.Fatalf("old file: %q", s)
 	}
@@ -68,10 +70,10 @@ func TestReloadRejectsUnwritableFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	Init(config.Log{FileName: f1})
-	if _, err := Prepare(config.Log{FileName: filepath.Join(blocker, "x.log")}); err == nil {
+	if _, err := Prepare(config.Log{FileName: filepath.Join(blocker, "x.log")}, slog.LevelInfo); err == nil {
 		t.Fatal("accepted a log file under a regular file")
 	}
-	log.Println("still here")
+	logx.Info("still here")
 	if s := read(t, f1); !strings.Contains(s, "still here") {
 		t.Fatalf("log output moved: %q", s)
 	}
@@ -79,7 +81,7 @@ func TestReloadRejectsUnwritableFile(t *testing.T) {
 
 func TestPrepareBeforeInitAndUnchanged(t *testing.T) {
 	reset(t)
-	commit, err := Prepare(config.Log{FileName: filepath.Join(t.TempDir(), "x.log")})
+	commit, err := Prepare(config.Log{FileName: filepath.Join(t.TempDir(), "x.log")}, slog.LevelInfo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +100,7 @@ func TestPrepareBeforeInitAndUnchanged(t *testing.T) {
 	if closer == nil {
 		t.Fatal("service fallback not applied")
 	}
-	commit, err = Prepare(config.Log{FileName: "stdout"})
+	commit, err = Prepare(config.Log{FileName: "stdout"}, slog.LevelInfo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,5 +110,57 @@ func TestPrepareBeforeInitAndUnchanged(t *testing.T) {
 	state.Unlock()
 	if !same {
 		t.Fatal("unchanged section reopened the log file")
+	}
+}
+
+func TestReloadSwitchesLevel(t *testing.T) {
+	reset(t)
+	f := filepath.Join(t.TempDir(), "a.log")
+	Init(config.Log{FileName: f})
+	logx.SetLevel(slog.LevelInfo)
+	state.Lock()
+	closer := state.closer
+	state.Unlock()
+	switchTo := func(level string) {
+		t.Helper()
+		c := config.Log{FileName: f, Level: level}
+		l, err := logx.ParseLevel(level)
+		if err != nil {
+			t.Fatal(err)
+		}
+		commit, err := Prepare(c, l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		commit()
+	}
+	logx.Debug("hidden before")
+	switchTo("debug")
+	logx.Debug("shown in debug")
+	switchTo("info")
+	logx.Debug("hidden after")
+	logx.Info("info after")
+	s := read(t, f)
+	if strings.Contains(s, "hidden") || !strings.Contains(s, "shown in debug") || !strings.Contains(s, "info after") {
+		t.Fatalf("level not switched by reload: %q", s)
+	}
+	state.Lock()
+	same := state.closer == closer
+	state.Unlock()
+	if !same {
+		t.Fatal("a level change reopened the log file")
+	}
+}
+
+func TestPrepareBeforeInitSetsLevel(t *testing.T) {
+	reset(t)
+	logx.SetLevel(slog.LevelInfo)
+	commit, err := Prepare(config.Log{Level: "warn"}, slog.LevelWarn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit()
+	if logx.GetLevel() != slog.LevelWarn {
+		t.Fatalf("level %v, want warn", logx.GetLevel())
 	}
 }

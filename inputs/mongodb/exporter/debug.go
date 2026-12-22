@@ -17,14 +17,16 @@ package exporter
 
 import (
 	"encoding/json"
-	"fmt"
-	"os"
+	"log/slog"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"github.com/sirupsen/logrus"
 )
 
+// debugResult writes m at debug level. Both the instance log_level and the
+// process level must allow it before m is serialized.
 func debugResult(log *logrus.Logger, m interface{}) {
-	if !log.IsLevelEnabled(logrus.DebugLevel) {
+	if !log.IsLevelEnabled(logrus.DebugLevel) || !logx.Enabled(slog.LevelDebug) {
 		return
 	}
 
@@ -34,9 +36,5 @@ func debugResult(log *logrus.Logger, m interface{}) {
 		return
 	}
 
-	// don't use logrus because:
-	// 1. It will escape new lines and " making it harder to read and to use
-	// 2. It will add timestamp
-	// 3. This way is easier to copy/paste to put the info in a ticket
-	fmt.Fprintln(os.Stderr, string(debugStr))
+	log.Debug(string(debugStr))
 }

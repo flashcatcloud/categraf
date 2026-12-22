@@ -3,7 +3,6 @@ package gnmi
 import (
 	"context"
 	"fmt"
-	"log"
 	"net"
 	"net/netip"
 	"sort"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/types"
 	"golang.org/x/net/icmp"
@@ -137,7 +137,7 @@ func (c *Instance) initICMP() error {
 	for _, address := range c.Addresses {
 		host, err := healthHost(address)
 		if err != nil {
-			log.Printf("W! gNMI ICMP: skipping target %q: %v", address, err)
+			logx.Warnf("gNMI ICMP: skipping target %q: %v", address, err)
 			continue
 		}
 		host = icmpHost(host)

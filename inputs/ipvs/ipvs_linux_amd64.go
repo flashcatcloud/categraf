@@ -3,7 +3,6 @@ package ipvs
 import (
 	_ "embed"
 	"fmt"
-	"log"
 	"math/bits"
 	"strconv"
 	"syscall"
@@ -12,6 +11,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -42,7 +42,7 @@ func (i *IPVS) Gather(slist *types.SampleList) {
 	if i.handle == nil {
 		h, err := ipvs.New("")
 		if err != nil {
-			log.Printf("E! Unable to open IPVS handle: %v\n", err)
+			logx.Errorf("Unable to open IPVS handle: %v", err)
 			return
 		}
 		i.handle = h
@@ -52,7 +52,7 @@ func (i *IPVS) Gather(slist *types.SampleList) {
 	if err != nil {
 		i.handle.Close()
 		i.handle = nil // trigger a reopen on next call to gather
-		log.Printf("E! Failed to list IPVS services: %v\n", err)
+		logx.Errorf("Failed to list IPVS services: %v", err)
 		return
 	}
 	for _, s := range services {
@@ -70,7 +70,7 @@ func (i *IPVS) Gather(slist *types.SampleList) {
 
 		destinations, err := i.handle.GetDestinations(s)
 		if err != nil {
-			log.Printf("E! Failed to list destinations for a virtual server: %v\n", err)
+			logx.Errorf("Failed to list destinations for a virtual server: %v", err)
 			continue // move on to the next virtual server
 		}
 

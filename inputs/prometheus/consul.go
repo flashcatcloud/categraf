@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"log"
 	"net/url"
 	"strings"
 	"text/template"
 	"time"
 
 	"flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/pkg/logx"
 
 	"github.com/hashicorp/consul/api"
 )
@@ -76,7 +76,7 @@ func (ins *Instance) InitConsulClient(ctx context.Context) error {
 		for tagName, tagTemplateString := range ins.ConsulConfig.Queries[i].ServiceExtraTags {
 			tagTemplate, err := template.New(tagName).Funcs(templateFunctions).Parse(tagTemplateString)
 			if err != nil {
-				log.Printf("failed to parse the Consul query Extra Tag template (%s): %s", tagTemplateString, err)
+				logx.Errorf("failed to parse the Consul query Extra Tag template (%s): %s", tagTemplateString, err)
 				continue
 			}
 			q.serviceExtraTagsTemplate[tagName] = tagTemplate
@@ -101,7 +101,7 @@ func (ins *Instance) InitConsulClient(ctx context.Context) error {
 		err := ins.refreshConsulServices(catalog)
 		if err != nil {
 			refreshFailed = true
-			log.Printf("Unable to refreh Consul services: %v", err)
+			logx.Warnf("Unable to refreh Consul services: %v", err)
 		}
 		for {
 			select {
@@ -112,14 +112,14 @@ func (ins *Instance) InitConsulClient(ctx context.Context) error {
 				if err != nil {
 					message := fmt.Sprintf("Unable to refreh Consul services: %v", err)
 					if refreshFailed {
-						log.Println("E!", message)
+						logx.Errorf("%v", message)
 					} else {
-						log.Println("W!", message)
+						logx.Warnf("%v", message)
 					}
 					refreshFailed = true
 				} else if refreshFailed {
 					refreshFailed = false
-					log.Println("Successfully refreshed Consul services after previous errors")
+					logx.Info("Successfully refreshed Consul services after previous errors")
 				}
 			}
 		}
@@ -143,9 +143,7 @@ func (ins *Instance) UrlsFromConsul() ([]*ScrapeUrl, error) {
 func (ins *Instance) refreshConsulServices(c *api.Catalog) error {
 	consulServiceURLs := make(map[string]*ScrapeUrl)
 
-	if ins.DebugMod {
-		log.Println("Refreshing Consul services")
-	}
+	logx.Debug("Refreshing Consul services")
 
 	for _, q := range ins.ConsulConfig.Queries {
 		queryOptions := api.QueryOptions{}
@@ -159,32 +157,28 @@ func (ins *Instance) refreshConsulServices(c *api.Catalog) error {
 			return err
 		}
 		if len(consulServices) == 0 {
-			if ins.DebugMod {
-				log.Printf("Queried Consul for Service (%s, %s) but did not find any instances\n", q.ServiceName, q.ServiceTag)
-			}
+			logx.Debugf("Queried Consul for Service (%s, %s) but did not find any instances", q.ServiceName, q.ServiceTag)
 			continue
 		}
-		if ins.DebugMod {
-			log.Printf("Queried Consul for Service (%s, %s) and found %d instances\n", q.ServiceName, q.ServiceTag, len(consulServices))
-		}
+		logx.Debugf("Queried Consul for Service (%s, %s) and found %d instances", q.ServiceName, q.ServiceTag, len(consulServices))
 
 		for _, consulService := range consulServices {
 			uaa, err := ins.getConsulServiceURL(q, consulService)
 			if err != nil {
 				message := fmt.Sprintf("Unable to get scrape URLs from Consul for Service (%s, %s): %s", q.ServiceName, q.ServiceTag, err)
 				if q.lastQueryFailed {
-					log.Println("E!", message)
+					logx.Errorf("%v", message)
 				} else {
-					log.Println("W!", message)
+					logx.Warnf("%v", message)
 				}
 				q.lastQueryFailed = true
 				break
 			}
 			if q.lastQueryFailed {
-				log.Printf("Created scrape URLs from Consul for Service (%s, %s)\n", q.ServiceName, q.ServiceTag)
+				logx.Infof("Created scrape URLs from Consul for Service (%s, %s)", q.ServiceName, q.ServiceTag)
 			}
 			q.lastQueryFailed = false
-			log.Printf("Adding scrape URL from Consul for Service (%s, %s): %s\n", q.ServiceName, q.ServiceTag, uaa.URL.String())
+			logx.Debugf("Adding scrape URL from Consul for Service (%s, %s): %s", q.ServiceName, q.ServiceTag, uaa.URL.String())
 			consulServiceURLs[uaa.URL.String()] = uaa
 		}
 	}
@@ -218,9 +212,7 @@ func (ins *Instance) getConsulServiceURL(q *ConsulQuery, s *api.CatalogService) 
 		extraTags[tagName] = buffer.String()
 	}
 
-	if ins.DebugMod {
-		log.Println("D! found consul service:", serviceURL.String())
-	}
+	logx.Debugf("found consul service: %v", serviceURL.String())
 
 	return &ScrapeUrl{
 		URL:  serviceURL,

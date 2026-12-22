@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"path"
 	"sort"
@@ -26,6 +25,7 @@ import (
 
 	jnprHeader "flashcat.cloud/categraf/inputs/gnmi/extensions/jnpr_gnmi_extention"
 	"flashcat.cloud/categraf/pkg/choice"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -92,7 +92,7 @@ func (h *handler) subscribeGNMI(ctx context.Context, slist *types.SampleList, tl
 		return fmt.Errorf("failed to send subscription request: %w", err)
 	}
 
-	log.Printf("Connection to gNMI device %s established", h.address)
+	logx.Infof("Connection to gNMI device %s established", h.address)
 
 	// Used to report the status of the TCP connection to the device. If the
 	// GNMI connection goes down, but TCP is still up this will still report
@@ -100,7 +100,7 @@ func (h *handler) subscribeGNMI(ctx context.Context, slist *types.SampleList, tl
 	// connectStat := selfstat.Register("gnmi", "grpc_connection_status", map[string]string{"source": h.address})
 	// connectStat.Set(1)
 
-	defer log.Printf("Connection to gNMI device %s closed", h.address)
+	defer logx.Infof("Connection to gNMI device %s closed", h.address)
 
 	for ctx.Err() == nil {
 		reply, err := subscribeClient.Recv()
@@ -125,9 +125,9 @@ func (h *handler) subscribeGNMI(ctx context.Context, slist *types.SampleList, tl
 		if h.trace {
 			buf, err := protojson.Marshal(reply)
 			if err != nil {
-				log.Printf("Marshal failed: %v", err)
+				logx.Warnf("Marshal failed: %v", err)
 			} else {
-				log.Printf("Got update_%v: %s", reply.GetUpdate().GetTimestamp(), string(buf))
+				logx.Infof("Got update_%v: %s", reply.GetUpdate().GetTimestamp(), string(buf))
 			}
 		}
 		if response, ok := reply.Response.(*gnmiLib.SubscribeResponse_Update); ok {
@@ -159,7 +159,7 @@ func (h *handler) handleSubscribeResponseUpdate(slist *types.SampleList, respons
 			if choice.Contains("juniper_header", h.vendorExt) {
 				juniperHeader := &jnprHeader.GnmiJuniperTelemetryHeaderExtension{}
 				if err := proto.Unmarshal(currentExt, juniperHeader); err != nil {
-					log.Printf("unmarshal gnmi Juniper Header extension failed: %v", err)
+					logx.Warnf("unmarshal gnmi Juniper Header extension failed: %v", err)
 				} else {
 					// Add only relevant Tags from the Juniper Header extension.
 					// These are required for aggregation
@@ -189,7 +189,7 @@ func (h *handler) handleSubscribeResponseUpdate(slist *types.SampleList, respons
 		fullPath := prefix.append(update.Path)
 		fields, err := newFieldsFromUpdate(fullPath, update)
 		if err != nil {
-			log.Printf("Processing update %v failed: %v", update, err)
+			logx.Warnf("Processing update %v failed: %v", update, err)
 		}
 
 		// Prepare tags from prefix
@@ -205,13 +205,13 @@ func (h *handler) handleSubscribeResponseUpdate(slist *types.SampleList, respons
 		var tagUpdate bool
 		selected, matchErr := h.selectTagSubscription(fullPath)
 		if matchErr != nil {
-			h.tagWarnings.warn("W! gNMI %s: %v", h.address, matchErr)
+			h.tagWarnings.warn("gNMI %s: %v", h.address, matchErr)
 		}
 		if selected >= 0 {
 			tagSub := h.tagsubs[selected]
-			log.Printf("Tag-subscription update for %q: %+v", tagSub.Name, update)
+			logx.Debugf("Tag-subscription update for %q: %+v", tagSub.Name, update)
 			if err := h.tagStore.insert(tagSub, fullPath, fields, tags); err != nil {
-				log.Printf("E! Inserting tag failed: %v", err)
+				logx.Errorf("Inserting tag failed: %v", err)
 			}
 			tagUpdate = true
 		}
@@ -254,9 +254,9 @@ func (h *handler) handleSubscribeResponseUpdate(slist *types.SampleList, respons
 		// Lookup alias for the metric
 		aliasPath, name := h.lookupAlias(field.path)
 		if name == "" {
-			log.Printf("No measurement alias for gNMI path: %s", field.path)
+			logx.Debugf("No measurement alias for gNMI path: %s", field.path)
 			if !h.emptyNameWarnShown {
-				log.Printf(emptyNameWarning, responseUpdate)
+				logx.Warnf(emptyNameWarning, responseUpdate)
 				h.emptyNameWarnShown = true
 			}
 		}
@@ -283,7 +283,7 @@ func (h *handler) handleSubscribeResponseUpdate(slist *types.SampleList, respons
 			key = strings.TrimLeft(key, "/.")
 		}
 		if key == "" {
-			log.Printf("E! Invalid empty path %q with alias %q", fieldPath, aliasPath)
+			logx.Errorf("Invalid empty path %q with alias %q", fieldPath, aliasPath)
 			continue
 		}
 		prefix := inputName
@@ -337,7 +337,7 @@ func (h *handler) handleSubscribeResponseUpdate(slist *types.SampleList, respons
 			}
 		}
 		if conversionErr != nil {
-			log.Printf("E! %v", conversionErr)
+			logx.Errorf("%v", conversionErr)
 			continue
 		}
 		if !disableConcatenating {

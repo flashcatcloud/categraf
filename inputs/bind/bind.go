@@ -2,7 +2,6 @@ package bind
 
 import (
 	"fmt"
-	"log"
 	"net/http"
 	"net/url"
 	"sync"
@@ -10,6 +9,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -85,7 +85,7 @@ func (b *Instance) Gather(slist *types.SampleList) {
 	for _, u := range b.Urls {
 		addr, err := url.Parse(u)
 		if err != nil {
-			log.Printf("unable to parse address %q: %s", u, err)
+			logx.Errorf("unable to parse address %q: %s", u, err)
 			continue
 		}
 
@@ -94,7 +94,7 @@ func (b *Instance) Gather(slist *types.SampleList) {
 			defer wg.Done()
 			err = b.gatherURL(addr, slist)
 			if err != nil {
-				log.Printf("E! gather url:%s error:%s", addr, err)
+				logx.Errorf("gather url:%s error:%s", addr, err)
 			}
 		}(addr)
 	}

@@ -5,11 +5,12 @@ package procstat
 
 import (
 	"fmt"
-	"log"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc/mgr"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 func getService(name string) (*mgr.Service, error) {
@@ -35,7 +36,7 @@ func queryPidWithWinServiceName(winServiceName string) (uint32, error) {
 	defer func(srv *mgr.Service) {
 		err := srv.Close()
 		if err != nil {
-			log.Printf("E! Close srv error: %s", err)
+			logx.Errorf("Close srv error: %s", err)
 		}
 	}(srv)
 

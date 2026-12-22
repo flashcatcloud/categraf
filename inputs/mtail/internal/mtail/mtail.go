@@ -5,7 +5,6 @@ package mtail
 
 import (
 	"context"
-	"log"
 	"net"
 	"sync"
 
@@ -16,6 +15,7 @@ import (
 	"flashcat.cloud/categraf/inputs/mtail/internal/metrics"
 	"flashcat.cloud/categraf/inputs/mtail/internal/runtime"
 	"flashcat.cloud/categraf/inputs/mtail/internal/tailer"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // Server contains the state of the main mtail program.
@@ -150,7 +150,7 @@ func (m *Server) Run() error {
 	m.wg.Wait()
 	m.cancel()
 	if m.compileOnly {
-		log.Println("compile-only is set, exiting")
+		logx.Info("compile-only is set, exiting")
 		return nil
 	}
 	return nil

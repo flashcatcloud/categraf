@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"database/sql"
 	"fmt"
-	"log"
 	"strconv"
 	"strings"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/tagx"
 	"flashcat.cloud/categraf/types"
 )
@@ -42,12 +42,12 @@ func (ins *Instance) gatherSlaveStatus(slist *types.SampleList, db *sql.DB, glob
 
 	rows, err := querySlaveStatus(db)
 	if err != nil {
-		log.Println("E! failed to query slave status:", err)
+		logx.Errorf("failed to query slave status: %v", err)
 		return
 	}
 
 	if rows == nil {
-		log.Println("E! failed to query slave status: rows is nil")
+		logx.Error("failed to query slave status: rows is nil")
 		return
 	}
 
@@ -55,7 +55,7 @@ func (ins *Instance) gatherSlaveStatus(slist *types.SampleList, db *sql.DB, glob
 
 	slaveCols, err := rows.Columns()
 	if err != nil {
-		log.Println("E! failed to get columns of slave rows:", err)
+		logx.Errorf("failed to get columns of slave rows: %v", err)
 		return
 	}
 
@@ -180,7 +180,7 @@ func (ins *Instance) gatherReplicaStatus(slist *types.SampleList, db *sql.DB, gl
 		}
 	}
 
-	log.Println("E! failed to gather replica status:", err)
+	logx.Errorf("failed to gather replica status: %v", err)
 	return err
 }
 
@@ -246,7 +246,7 @@ func (ins *Instance) gatherReplicaStatusOnce(slist *types.SampleList, db *sql.DB
 			value, err := ins.parseValueByDatabaseTypeName(colValue, col.DatabaseTypeName())
 			if err != nil {
 				errString := fmt.Errorf("error parsing mysql slave status %q=%q: %w", colName, string(colValue), err)
-				log.Println(errString)
+				logx.Warnf("%v", errString)
 				continue
 			}
 

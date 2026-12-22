@@ -18,12 +18,11 @@ package dcgmexporter
 
 import (
 	"context"
-	"log/slog"
 	"net/http"
-	"os"
 	"sync"
 	"time"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"github.com/gorilla/mux"
 	"github.com/prometheus/exporter-toolkit/web"
 	"github.com/sirupsen/logrus"
@@ -74,7 +73,7 @@ func NewMetricsServer(c *Config, metrics chan string, registry *Registry) (*Metr
 func (s *MetricsServer) Run(stop chan interface{}, wg *sync.WaitGroup) {
 	defer wg.Done()
 
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger := logx.Plugin("dcgm")
 
 	var httpwg sync.WaitGroup
 	httpwg.Add(1)

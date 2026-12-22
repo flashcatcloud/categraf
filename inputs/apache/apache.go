@@ -2,7 +2,6 @@ package apache
 
 import (
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/go-kit/log"
@@ -11,6 +10,7 @@ import (
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/inputs/apache/exporter"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -91,17 +91,11 @@ func (ins *Instance) Init() error {
 		return types.ErrInstancesEmpty
 	}
 
-	if len(ins.LogLevel) == 0 {
-		ins.LogLevel = "info"
+	// log_level 只在配置时收紧进程级别，未配置时跟随 [log] level
+	logger := logx.GoKit(logx.Plugin(inputName))
+	if ins.LogLevel != "" {
+		logger = level.NewFilter(logger, getLevelFilter(ins.LogLevel))
 	}
-	logger := log.NewLogfmtLogger(os.Stdout)
-	logger = log.With(logger,
-		"ts", log.DefaultTimestampUTC,
-		"caller", log.DefaultCaller,
-	)
-
-	// 使用配置的日志级别
-	logger = level.NewFilter(logger, getLevelFilter(ins.LogLevel))
 	ins.logger = logger
 
 	e, err := exporter.New(logger, &ins.Config, ins.FamilyPolicy())
@@ -119,6 +113,6 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	//  collect
 	err := inputs.Collect(ins.e, slist)
 	if err != nil {
-		ins.logger.Log("E! failed to collect metrics:", err)
+		_ = level.Error(ins.logger).Log("msg", "failed to collect metrics", "err", err)
 	}
 }

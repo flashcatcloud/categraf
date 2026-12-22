@@ -2,8 +2,6 @@ package vsphere
 
 import (
 	"context"
-	"fmt"
-	"log"
 	"math"
 	"math/rand"
 	"net/url"
@@ -20,6 +18,7 @@ import (
 	gtypes "github.com/vmware/govmomi/vim25/types"
 
 	"flashcat.cloud/categraf/pkg/filter"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -119,7 +118,7 @@ func NewEndpoint(ctx context.Context, parent *Instance, address *url.URL) (*Endp
 	e := Endpoint{
 		URL:               address,
 		Parent:            parent,
-		hwMarks:           NewTSCache(hwMarkTTL, parent.DebugMod),
+		hwMarks:           NewTSCache(hwMarkTTL),
 		lun2ds:            make(map[string]string),
 		initialized:       false,
 		clientFactory:     NewClientFactory(address, parent),
@@ -255,7 +254,7 @@ func anythingEnabled(ex []string) bool {
 func newFilterOrPanic(include []string, exclude []string) filter.Filter {
 	f, err := filter.NewIncludeExcludeFilter(include, exclude)
 	if err != nil {
-		log.Println("E! Include/exclude filters are invalid: ", err)
+		logx.Errorf("Include/exclude filters are invalid: %v", err)
 		return nil
 	}
 	return f
@@ -281,10 +280,10 @@ func (e *Endpoint) startDiscovery(ctx context.Context) {
 			case <-e.discoveryTicker.C:
 				err := e.discover(ctx)
 				if err != nil && err != context.Canceled {
-					log.Println(fmt.Sprintf("E! Discovery for %s: %s", e.URL.Host, err.Error()))
+					logx.Errorf("Discovery for %s: %s", e.URL.Host, err.Error())
 				}
 			case <-ctx.Done():
-				log.Println("D! Exiting discovery goroutine for ", e.URL.Host)
+				logx.Debugf("Exiting discovery goroutine for %v", e.URL.Host)
 				e.discoveryTicker.Stop()
 				return
 			}
@@ -295,7 +294,7 @@ func (e *Endpoint) startDiscovery(ctx context.Context) {
 func (e *Endpoint) initalDiscovery(ctx context.Context) {
 	err := e.discover(ctx)
 	if err != nil && err != context.Canceled {
-		log.Println(fmt.Sprintf("E! Discovery for %s: %s", e.URL.Host, err.Error()))
+		logx.Errorf("Discovery for %s: %s", e.URL.Host, err.Error())
 	}
 	e.startDiscovery(ctx)
 }
@@ -310,14 +309,14 @@ func (e *Endpoint) init(ctx context.Context) error {
 	if e.customAttrEnabled {
 		fields, err := client.GetCustomFields(ctx)
 		if err != nil {
-			log.Println("W! Could not load custom field metadata")
+			logx.Warn("Could not load custom field metadata")
 		} else {
 			e.customFields = fields
 		}
 	}
 
 	if time.Duration(e.Parent.ObjectDiscoveryInterval) > 0 {
-		log.Println("D! Running initial discovery")
+		logx.Debug("Running initial discovery")
 		e.initalDiscovery(ctx)
 	}
 	e.initialized = true
@@ -387,7 +386,7 @@ func (e *Endpoint) getAncestorName(ctx context.Context, client *Client, resource
 			defer cancel1()
 			err := o.Properties(ctx1, here, []string{"parent", "name"}, &result)
 			if err != nil {
-				log.Printf("W! Error while resolving parent. Assuming no parent exists. Error: %s", err.Error())
+				logx.Warnf("Error while resolving parent. Assuming no parent exists. Error: %s", err.Error())
 				return true
 			}
 			if result.Reference().Type == resourceType {
@@ -396,9 +395,7 @@ func (e *Endpoint) getAncestorName(ctx context.Context, client *Client, resource
 				return true
 			}
 			if result.Parent == nil {
-				if e.debug() {
-					log.Printf("D! No parent found for %s (ascending from %s)", here.Reference(), r.Reference())
-				}
+				logx.Debugf("No parent found for %s (ascending from %s)", here.Reference(), r.Reference())
 
 				return true
 			}
@@ -410,10 +407,6 @@ func (e *Endpoint) getAncestorName(ctx context.Context, client *Client, resource
 		cache[s] = returnVal
 	}
 	return returnVal, returnVal != ""
-}
-
-func (e *Endpoint) debug() bool {
-	return e.Parent != nil && e.Parent.DebugMod
 }
 
 func (e *Endpoint) discover(ctx context.Context) error {
@@ -432,9 +425,7 @@ func (e *Endpoint) discover(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if e.debug() {
-		log.Printf("D! Discover new objects for %s", e.URL.Host)
-	}
+	logx.Debugf("Discover new objects for %s", e.URL.Host)
 	dcNameCache := make(map[string]string)
 
 	numRes := int64(0)
@@ -442,9 +433,7 @@ func (e *Endpoint) discover(ctx context.Context) error {
 	// Populate resource objects, and endpoint instance info.
 	newObjects := make(map[string]objectMap)
 	for k, res := range e.resourceKinds {
-		if e.debug() {
-			log.Printf("D! Discovering resources for %s", res.name)
-		}
+		logx.Debugf("Discovering resources for %s", res.name)
 		// Need to do this for all resource types even if they are not enabled
 		if res.enabled || k != "vm" {
 			rf := ResourceFilter{
@@ -479,9 +468,7 @@ func (e *Endpoint) discover(ctx context.Context) error {
 				}
 			}
 			newObjects[k] = objects
-			if e.debug() {
-				log.Printf("D! discovered_objects  type is : %s   and number is : %d ", res.name, int64(len(objects)))
-			}
+			logx.Debugf("discovered_objects  type is : %s   and number is : %d", res.name, int64(len(objects)))
 			numRes += int64(len(objects))
 		}
 	}
@@ -502,7 +489,7 @@ func (e *Endpoint) discover(ctx context.Context) error {
 	if e.customAttrEnabled {
 		fields, err = client.GetCustomFields(ctx)
 		if err != nil {
-			log.Printf("W! Could not load custom field metadata ,Error:  %s", err.Error())
+			logx.Warnf("Could not load custom field metadata ,Error: %s", err.Error())
 			fields = nil
 		}
 	}
@@ -519,19 +506,15 @@ func (e *Endpoint) discover(ctx context.Context) error {
 	if fields != nil {
 		e.customFields = fields
 	}
-	if e.debug() {
-		log.Printf("D! discovered_objects  type is : %s   and number is : %d ", "instance-total", numRes)
-	}
+	logx.Debugf("discovered_objects  type is : %s   and number is : %d", "instance-total", numRes)
 	return nil
 }
 
 func (e *Endpoint) simpleMetadataSelect(ctx context.Context, client *Client, res *resourceKind) {
-	if e.debug() {
-		log.Printf("D! Using fast metric metadata selection for %s", res.name)
-	}
+	logx.Debugf("Using fast metric metadata selection for %s", res.name)
 	m, err := client.CounterInfoByName(ctx)
 	if err != nil {
-		log.Printf("E! Getting metric metadata. Discovery will be incomplete. Error: %s", err.Error())
+		logx.Errorf("Getting metric metadata. Discovery will be incomplete. Error: %s", err.Error())
 		return
 	}
 	res.metrics = make(performance.MetricList, 0, len(res.include))
@@ -547,7 +530,7 @@ func (e *Endpoint) simpleMetadataSelect(ctx context.Context, client *Client, res
 			}
 			res.metrics = append(res.metrics, cnt)
 		} else {
-			log.Printf("W! Metric name %s is unknown. Will not be collected", s)
+			logx.Warnf("Metric name %s is unknown. Will not be collected", s)
 		}
 	}
 }
@@ -576,7 +559,7 @@ func (e *Endpoint) complexMetadataSelect(ctx context.Context, res *resourceKind,
 	instInfoMux := sync.Mutex{}
 	te, err := NewThrottledExecutor(e.Parent.DiscoverConcurrency)
 	if err != nil {
-		log.Println("E! NewThrottledExecutor", err.Error())
+		logx.Errorf("NewThrottledExecutor %v", err.Error())
 		return
 	}
 	for _, obj := range sampledObjects {
@@ -584,7 +567,7 @@ func (e *Endpoint) complexMetadataSelect(ctx context.Context, res *resourceKind,
 			te.Run(ctx, func() {
 				metrics, err := e.getMetadata(ctx, obj, res.sampling)
 				if err != nil {
-					log.Printf("E! Getting metric metadata. Discovery will be incomplete. Error: %s", err.Error())
+					logx.Errorf("Getting metric metadata. Discovery will be incomplete. Error: %s", err.Error())
 				}
 				mMap := make(map[string]gtypes.PerfMetricId)
 				for _, m := range metrics {
@@ -597,9 +580,7 @@ func (e *Endpoint) complexMetadataSelect(ctx context.Context, res *resourceKind,
 						mMap[strconv.Itoa(int(m.CounterId))+"|"+m.Instance] = m
 					}
 				}
-				if e.debug() {
-					log.Printf("D!Found %d metrics for %s", len(mMap), obj.name)
-				}
+				logx.Debugf("Found %d metrics for %s", len(mMap), obj.name)
 				instInfoMux.Lock()
 				defer instInfoMux.Unlock()
 				if len(mMap) > len(res.metrics) {
@@ -622,7 +603,7 @@ func getDatacenters(ctx context.Context, e *Endpoint, resourceFilter *ResourceFi
 	defer cancel1()
 	err := resourceFilter.FindAll(ctx1, &resources)
 	if err != nil {
-		log.Println("E! getDatacenters resourceFilter.FindAll Error:", err.Error())
+		logx.Errorf("getDatacenters resourceFilter.FindAll Error: %v", err.Error())
 		return nil, err
 	}
 	m := make(objectMap, len(resources))
@@ -644,7 +625,7 @@ func getClusters(ctx context.Context, e *Endpoint, resourceFilter *ResourceFilte
 	defer cancel1()
 	err := resourceFilter.FindAll(ctx1, &resources)
 	if err != nil {
-		log.Println("E! getClusters resourceFilter.FindAll Error:", err.Error())
+		logx.Errorf("getClusters resourceFilter.FindAll Error: %v", err.Error())
 		return nil, err
 	}
 	cache := make(map[string]*gtypes.ManagedObjectReference)
@@ -667,7 +648,7 @@ func getClusters(ctx context.Context, e *Endpoint, resourceFilter *ResourceFilte
 				defer cancel3()
 				err = o.Properties(ctx3, *r.Parent, []string{"parent"}, &folder)
 				if err != nil {
-					log.Printf("W! Error while getting folder parent: %s", err.Error())
+					logx.Warnf("Error while getting folder parent: %s", err.Error())
 					p = nil
 				} else {
 					pp := folder.Parent.Reference()
@@ -695,7 +676,7 @@ func getResourcePools(ctx context.Context, e *Endpoint, resourceFilter *Resource
 	var resources []mo.ResourcePool
 	err := resourceFilter.FindAll(ctx, &resources)
 	if err != nil {
-		log.Println("E! getResourcePools resourceFilter.FindAll Error:", err.Error())
+		logx.Errorf("getResourcePools resourceFilter.FindAll Error: %v", err.Error())
 		return nil, err
 	}
 	m := make(objectMap)
@@ -725,7 +706,7 @@ func getHosts(ctx context.Context, e *Endpoint, resourceFilter *ResourceFilter) 
 	var resources []mo.HostSystem
 	err := resourceFilter.FindAll(ctx, &resources)
 	if err != nil {
-		log.Println("E! getHosts resourceFilter.FindAll Error:", err.Error())
+		logx.Errorf("getHosts resourceFilter.FindAll Error: %v", err.Error())
 		return nil, err
 	}
 	m := make(objectMap)
@@ -746,7 +727,7 @@ func getVMs(ctx context.Context, e *Endpoint, resourceFilter *ResourceFilter) (o
 	defer cancel1()
 	err := resourceFilter.FindAll(ctx1, &resources)
 	if err != nil {
-		log.Println("E! getVMs resourceFilter.FindAll Error:", err.Error())
+		logx.Errorf("getVMs resourceFilter.FindAll Error: %v", err.Error())
 		return nil, err
 	}
 	m := make(objectMap)
@@ -826,7 +807,7 @@ func getVMs(ctx context.Context, e *Endpoint, resourceFilter *ResourceFilter) (o
 				}
 				key, ok := e.customFields[val.Key]
 				if !ok {
-					log.Printf("W! Metadata for custom field %d not found. Skipping", val.Key)
+					logx.Warnf("Metadata for custom field %d not found. Skipping", val.Key)
 					continue
 				}
 				if e.customAttrFilter.Match(key) {
@@ -854,7 +835,7 @@ func getDatastores(ctx context.Context, e *Endpoint, resourceFilter *ResourceFil
 	defer cancel1()
 	err := resourceFilter.FindAll(ctx1, &resources)
 	if err != nil {
-		log.Println("E! getDatastores resourceFilter.FindAll Error:", err.Error())
+		logx.Errorf("getDatastores resourceFilter.FindAll Error: %v", err.Error())
 		return nil, err
 	}
 	m := make(objectMap)
@@ -885,12 +866,12 @@ func (e *Endpoint) loadCustomAttributes(entity *mo.ManagedEntity) map[string]str
 	for _, v := range entity.CustomValue {
 		cv, ok := v.(*gtypes.CustomFieldStringValue)
 		if !ok {
-			log.Printf("W! Metadata for custom field %d not of string type. Skipping", cv.Key)
+			logx.Warnf("Metadata for custom field %d not of string type. Skipping", cv.Key)
 			continue
 		}
 		key, ok := e.customFields[cv.Key]
 		if !ok {
-			log.Printf("W! Metadata for custom field %d not found. Skipping", cv.Key)
+			logx.Warnf("Metadata for custom field %d not found. Skipping", cv.Key)
 			continue
 		}
 		if e.customAttrFilter.Match(key) {
@@ -958,7 +939,7 @@ func submitChunkJob(ctx context.Context, te *ThrottledExecutor, job queryJob, pq
 func (e *Endpoint) chunkify(ctx context.Context, res *resourceKind, now time.Time, latest time.Time, job queryJob) {
 	te, err := NewThrottledExecutor(e.Parent.CollectConcurrency)
 	if err != nil {
-		log.Println("E! NewThrottledExecutor", err.Error())
+		logx.Errorf("NewThrottledExecutor %v", err.Error())
 		return
 	}
 	defer te.Wait()
@@ -994,9 +975,7 @@ func (e *Endpoint) chunkify(ctx context.Context, res *resourceKind, now time.Tim
 			// Determine time of last successful collection
 			metricName := e.getMetricNameForID(metric.CounterId)
 			if metricName == "" {
-				if e.debug() {
-					log.Printf("D! Unable to find metric name for id %d. Skipping!", metric.CounterId)
-				}
+				logx.Debugf("Unable to find metric name for id %d. Skipping!", metric.CounterId)
 				continue
 			}
 			start, ok := e.hwMarks.Get(obj.ref.Value, metricName)
@@ -1025,10 +1004,7 @@ func (e *Endpoint) chunkify(ctx context.Context, res *resourceKind, now time.Tim
 
 			// Submit full buckets without exceeding the per-query metric limit.
 			if len(bucket.MetricId) >= maxMetrics {
-				if e.debug() {
-					log.Printf("D! Submitting partial query: %d metrics (%d remaining) of type %s for %s. Total objects %d",
-						len(bucket.MetricId), len(res.metrics)-metricIdx, res.name, e.URL.Host, len(res.objects))
-				}
+				logx.Debugf("Submitting partial query: %d metrics (%d remaining) of type %s for %s. Total objects %d", len(bucket.MetricId), len(res.metrics)-metricIdx, res.name, e.URL.Host, len(res.objects))
 
 				// Don't send work items if the context has been cancelled.
 				if ctx.Err() != nil {
@@ -1044,9 +1020,7 @@ func (e *Endpoint) chunkify(ctx context.Context, res *resourceKind, now time.Tim
 		// budget or, for realtime resources, its object (query spec) budget.
 		for _, bucket := range timeBuckets {
 			if len(pqs) > 0 && (numQs+len(bucket.MetricId) > maxMetrics || (res.realTime && len(pqs) >= maxObjects)) {
-				if e.debug() {
-					log.Printf("D! Submitting final bucket job for %s: %d metrics", res.name, numQs)
-				}
+				logx.Debugf("Submitting final bucket job for %s: %d metrics", res.name, numQs)
 				submitChunkJob(ctx, te, job, pqs)
 				pqs = make(queryChunk, 0, maxObjects)
 				numQs = 0
@@ -1057,9 +1031,7 @@ func (e *Endpoint) chunkify(ctx context.Context, res *resourceKind, now time.Tim
 	}
 	// Submit any jobs left in the queue
 	if len(pqs) > 0 {
-		if e.debug() {
-			log.Printf("D! Submitting job for %s: %d objects, %d metrics", res.name, len(pqs), numQs)
-		}
+		logx.Debugf("Submitting job for %s: %d objects, %d metrics", res.name, len(pqs), numQs)
 		submitChunkJob(ctx, te, job, pqs)
 	}
 }
@@ -1067,16 +1039,14 @@ func (e *Endpoint) chunkify(ctx context.Context, res *resourceKind, now time.Tim
 func (e *Endpoint) collectResource(ctx context.Context, resourceType string, slist *types.SampleList) error {
 	res := e.resourceKinds[resourceType]
 	client, err := e.clientFactory.GetClient(ctx)
-	if e.debug() {
-		log.Printf("D! collectResource  %s ", resourceType)
-	}
+	logx.Debugf("collectResource %s", resourceType)
 	if err != nil {
-		log.Println("E! collectResource  Error: ", err.Error())
+		logx.Errorf("collectResource  Error: %v", err.Error())
 		return err
 	}
 	now, err := client.GetServerTime(ctx)
 	if err != nil {
-		log.Println("E! GetServerTime  Error : ", err.Error())
+		logx.Errorf("GetServerTime  Error : %v", err.Error())
 		return err
 	}
 
@@ -1092,36 +1062,24 @@ func (e *Endpoint) collectResource(ctx context.Context, resourceType string, sli
 		if estInterval < s {
 			estInterval = s
 		}
-		if e.debug() {
-			log.Printf("D! resourceType %s Raw interval %s, padded: %s, estimated: %s", resourceType, rawInterval, paddedInterval, estInterval)
-		}
+		logx.Debugf("resourceType %s Raw interval %s, padded: %s, estimated: %s", resourceType, rawInterval, paddedInterval, estInterval)
 	}
-	if e.debug() {
-		log.Printf("D! resourceType %s Interval estimated to %s", resourceType, estInterval)
-	}
+	logx.Debugf("resourceType %s Interval estimated to %s", resourceType, estInterval)
 	res.lastColl = localNow
 
 	latest := res.latestSample
 	if !latest.IsZero() {
 		elapsed := now.Sub(latest).Seconds() + 5.0 // Allow 5 second jitter.
-		if e.debug() {
-			log.Printf("D! Latest: %s, elapsed: %f, resource: %s", latest, elapsed, resourceType)
-		}
+		logx.Debugf("Latest: %s, elapsed: %f, resource: %s", latest, elapsed, resourceType)
 		if !res.realTime && elapsed < float64(res.sampling) {
 			// No new data would be available. We're outta here!
-			if e.debug() {
-				log.Printf("D! Sampling period for %s of %d has not elapsed on %s",
-					resourceType, res.sampling, e.URL.Host)
-			}
+			logx.Debugf("Sampling period for %s of %d has not elapsed on %s", resourceType, res.sampling, e.URL.Host)
 			return nil
 		}
 	} else {
 		latest = now.Add(time.Duration(-res.sampling) * time.Second)
 	}
-	if e.debug() {
-		log.Printf("D! Collecting metrics for %d objects of type %s for %s",
-			len(res.objects), resourceType, e.URL.Host)
-	}
+	logx.Debugf("Collecting metrics for %d objects of type %s for %s", len(res.objects), resourceType, e.URL.Host)
 
 	count := int64(0)
 
@@ -1133,14 +1091,10 @@ func (e *Endpoint) collectResource(ctx context.Context, resourceType string, sli
 		func(chunk queryChunk) {
 			n, localLatest, err := e.collectChunk(ctx, chunk, res, slist, estInterval)
 			if err != nil {
-				if e.debug() {
-					log.Printf("D! CollectChunk for %s returned %d metrics   err: %s ", resourceType, n, err)
-				}
+				logx.Debugf("CollectChunk for %s returned %d metrics   err: %s", resourceType, n, err)
 				return
 			}
-			if e.debug() {
-				log.Printf("D! CollectChunk for %s returned %d metrics", resourceType, n)
-			}
+			logx.Debugf("CollectChunk for %s returned %d metrics", resourceType, n)
 			atomic.AddInt64(&count, int64(n))
 			tsMux.Lock()
 			defer tsMux.Unlock()
@@ -1148,15 +1102,11 @@ func (e *Endpoint) collectResource(ctx context.Context, resourceType string, sli
 				latestSample = localLatest
 			}
 		})
-	if e.debug() {
-		log.Printf("D! Latest sample for %s set to %s", resourceType, latestSample)
-	}
+	logx.Debugf("Latest sample for %s set to %s", resourceType, latestSample)
 	if !latestSample.IsZero() {
 		res.latestSample = latestSample
 	}
-	if e.debug() {
-		log.Printf("discovered_objects  type is : %s   and number is : %d ", resourceType, count)
-	}
+	logx.Debugf("discovered_objects  type is : %s   and number is : %d", resourceType, count)
 
 	return nil
 }
@@ -1170,9 +1120,7 @@ func (e *Endpoint) alignSamples(info []gtypes.PerfSampleInfo, values []int64, in
 		// According to the docs, SampleInfo and Value should have the same length, but we've seen corrupted
 		// data coming back with missing values. Take care of that gracefully!
 		if idx >= len(values) {
-			if e.debug() {
-				log.Printf("D! len(SampleInfo)>len(Value) %d > %d during alignment", len(info), len(values))
-			}
+			logx.Debugf("len(SampleInfo)>len(Value) %d > %d during alignment", len(info), len(values))
 			break
 		}
 		v := float64(values[idx])
@@ -1202,16 +1150,12 @@ func (e *Endpoint) alignSamples(info []gtypes.PerfSampleInfo, values []int64, in
 }
 
 func (e *Endpoint) collectChunk(ctx context.Context, pqs queryChunk, res *resourceKind, slist *types.SampleList, interval time.Duration) (int, time.Time, error) {
-	if e.debug() {
-		log.Printf("D! Query for %s has %d QuerySpecs", res.name, len(pqs))
-	}
+	logx.Debugf("Query for %s has %d QuerySpecs", res.name, len(pqs))
 	latestSample := time.Time{}
 	count := 0
 	resourceType := res.name
 	prefix := resourceType
-	if e.debug() {
-		log.Printf("D! collectChunk for %s", resourceType)
-	}
+	logx.Debugf("collectChunk for %s", resourceType)
 	client, err := e.clientFactory.GetClient(ctx)
 	if err != nil {
 		return count, latestSample, err
@@ -1224,25 +1168,21 @@ func (e *Endpoint) collectChunk(ctx context.Context, pqs queryChunk, res *resour
 
 	ems, err := client.QueryMetrics(ctx, pqs)
 	if err != nil {
-		log.Printf("W! client.QueryMetrics for %s  error is %s", resourceType, err.Error())
+		logx.Warnf("client.QueryMetrics for %s  error is %s", resourceType, err.Error())
 		return count, latestSample, err
 	}
-	if e.debug() {
-		log.Printf("D! Query for %s returned metrics for %d objects\r\n", resourceType, len(ems))
-	}
+	logx.Debugf("Query for %s returned metrics for %d objects", resourceType, len(ems))
 
 	// Iterate through results
 	for _, em := range ems {
 		moid := em.Entity.Reference().Value
 		instInfo, found := res.objects[moid]
 		if !found {
-			log.Printf("E! MOID %s not found in cache. Skipping! (This should not happen!)\r\n", moid)
+			logx.Errorf("MOID %s not found in cache. Skipping! (This should not happen!)", moid)
 			continue
 		}
 		buckets := make(map[string]metricEntry)
-		if e.debug() {
-			log.Printf("D! Query for %s  em.Value len is %d \r\n", resourceType, len(em.Value))
-		}
+		logx.Debugf("Query for %s em.Value len is %d", resourceType, len(em.Value))
 		for _, v := range em.Value {
 			name := v.Name
 			t := map[string]string{
@@ -1254,23 +1194,19 @@ func (e *Endpoint) collectChunk(ctx context.Context, pqs queryChunk, res *resour
 			// Populate tags
 			objectRef, ok := res.objects[moid]
 			if !ok {
-				log.Printf("E! MOID %s not found in cache. Skipping", moid)
+				logx.Errorf("MOID %s not found in cache. Skipping", moid)
 				continue
 			}
 			e.populateTags(objectRef, resourceType, res, t, &v)
 
 			nValues := 0
 			alignedInfo, alignedValues := e.alignSamples(em.SampleInfo, v.Value, interval)
-			if e.debug() {
-				log.Printf("D! Query for %s  alignedInfo len is %d \r\n", resourceType, len(alignedInfo))
-			}
+			logx.Debugf("Query for %s alignedInfo len is %d", resourceType, len(alignedInfo))
 			for idx, sample := range alignedInfo {
 				// According to the docs, SampleInfo and Value should have the same length, but we've seen corrupted
 				// data coming back with missing values. Take care of that gracefully!
 				if idx >= len(alignedValues) {
-					if e.debug() {
-						log.Printf("D! Len(SampleInfo)>len(Value) %d > %d\r\n", len(alignedInfo), len(alignedValues))
-					}
+					logx.Debugf("Len(SampleInfo)>len(Value) %d > %d", len(alignedInfo), len(alignedValues))
 					break
 				}
 				ts := sample.Timestamp
@@ -1281,9 +1217,7 @@ func (e *Endpoint) collectChunk(ctx context.Context, pqs queryChunk, res *resour
 
 				// Organize the metrics into a bucket per measurement.
 				mn, fn := e.makeMetricIdentifier(prefix, name)
-				if e.debug() {
-					log.Printf("D! makeMetricIdentifier: %s   %s\r\n", prefix, name)
-				}
+				logx.Debugf("makeMetricIdentifier: %s %s", prefix, name)
 				bKey := mn + " " + v.Instance + " " + strconv.FormatInt(ts.UnixNano(), 10)
 				bucket, found := buckets[bKey]
 				if !found {
@@ -1294,7 +1228,7 @@ func (e *Endpoint) collectChunk(ctx context.Context, pqs queryChunk, res *resour
 				// Percentage values must be scaled down by 100.
 				info, ok := metricInfo[name]
 				if !ok {
-					log.Printf("E! Could not determine unit for %s. Skipping\r\n", name)
+					logx.Errorf("Could not determine unit for %s. Skipping", name)
 				}
 				v := alignedValues[idx]
 				if info.UnitInfo.GetElementDescription().Key == "percent" {
@@ -1312,9 +1246,7 @@ func (e *Endpoint) collectChunk(ctx context.Context, pqs queryChunk, res *resour
 				e.hwMarks.Put(moid, name, ts)
 			}
 			if nValues == 0 {
-				if e.debug() {
-					log.Printf("D! Missing value for: %s, %s", name, objectRef.name)
-				}
+				logx.Debugf("Missing value for: %s, %s", name, objectRef.name)
 				continue
 			}
 		}

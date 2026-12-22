@@ -9,7 +9,6 @@ package listener
 
 import (
 	"io"
-	"log"
 	"net"
 	"sync"
 
@@ -17,6 +16,7 @@ import (
 	"flashcat.cloud/categraf/logs/decoder"
 	"flashcat.cloud/categraf/logs/message"
 	"flashcat.cloud/categraf/logs/parser"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // Tailer reads data from a connection
@@ -93,7 +93,7 @@ func (t *Tailer) readForever() {
 			}
 			if err != nil {
 				// an error occurred, stop from reading new data
-				log.Printf("Couldn't read message from connection: %v\n", err)
+				logx.Warnf("Couldn't read message from connection: %v", err)
 				return
 			}
 			t.source.BytesRead.Add(int64(len(data)))

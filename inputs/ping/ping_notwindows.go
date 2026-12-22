@@ -5,7 +5,6 @@ package ping
 import (
 	"errors"
 	"fmt"
-	"log"
 	"os/exec"
 	"regexp"
 	"runtime"
@@ -13,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -31,9 +31,7 @@ type statistics struct {
 }
 
 func (ins *Instance) execGather(slist *types.SampleList, target string) {
-	if ins.DebugMod {
-		log.Println("D! ping...", target)
-	}
+	logx.Debugf("ping... %v", target)
 
 	fields := map[string]interface{}{"result_code": 0}
 	labels := map[string]string{"target": target}
@@ -45,7 +43,7 @@ func (ins *Instance) execGather(slist *types.SampleList, target string) {
 
 	dest, err := ins.execTarget(target)
 	if err != nil {
-		log.Println("E! failed to ping:", target, "error:", err)
+		logx.Errorf("failed to ping: %v error: %v", target, err)
 		fields["result_code"] = 2
 		return
 	}
@@ -79,9 +77,9 @@ func (ins *Instance) execGather(slist *types.SampleList, target string) {
 			// Combine go err + stderr output
 			out = strings.TrimSpace(out)
 			if len(out) > 0 {
-				log.Println(target, fmt.Errorf("%w - %s", err, out))
+				logx.Errorf("%v %v", target, fmt.Errorf("%w - %s", err, out))
 			} else {
-				log.Println(target, fmt.Errorf("%w", err))
+				logx.Errorf("%v %v", target, fmt.Errorf("%w", err))
 			}
 			fields["result_code"] = 2
 			return
@@ -91,7 +89,7 @@ func (ins *Instance) execGather(slist *types.SampleList, target string) {
 	stats, err := processPingOutput(out)
 	if err != nil {
 		// fatal error
-		log.Println(target, fmt.Errorf("%w - %s", err, out))
+		logx.Errorf("%v %v", target, fmt.Errorf("%w - %s", err, out))
 		fields["result_code"] = 2
 		return
 	}

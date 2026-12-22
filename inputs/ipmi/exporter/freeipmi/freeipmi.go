@@ -22,7 +22,6 @@ import (
 	"encoding/csv"
 	"encoding/hex"
 	"fmt"
-	"log"
 	"math"
 	"os"
 	"os/exec"
@@ -31,6 +30,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 var (
@@ -126,17 +127,17 @@ func freeipmiConfigPipe(config string) (string, error) {
 	go func(file string, data []byte) {
 		f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_APPEND, os.ModeNamedPipe)
 		if err != nil {
-			log.Println("msg", "Error opening pipe", "error", err)
+			logx.Error("Error opening pipe", "error", err)
 		}
 		if _, err := f.Write(data); err != nil {
-			log.Println("msg", "Error writing config to pipe", "error", err)
+			logx.Error("Error writing config to pipe", "error", err)
 		}
 		f.Close()
 	}(pipe, content)
 	return pipe, nil
 }
 
-func Execute(cmd string, args []string, config string, target string, debugMod bool) Result {
+func Execute(cmd string, args []string, config string, target string) Result {
 	if _, err := exec.LookPath(cmd); err != nil {
 		return Result{nil, fmt.Errorf("executable %s not found in $PATH", cmd)}
 	}
@@ -147,7 +148,7 @@ func Execute(cmd string, args []string, config string, target string, debugMod b
 	}
 	defer func() {
 		if err := os.Remove(pipe); err != nil {
-			log.Println("msg", "Error deleting named pipe", "error", err)
+			logx.Warn("Error deleting named pipe", "error", err)
 		}
 	}()
 
@@ -156,9 +157,7 @@ func Execute(cmd string, args []string, config string, target string, debugMod b
 		args = append(args, "-h", target)
 	}
 
-	if debugMod {
-		log.Println("D!", "Executing", "command", cmd, "args", fmt.Sprintf("%+v", args))
-	}
+	logx.Debugf("Executing command %v args %+v", cmd, args)
 
 	out, err := exec.Command(cmd, args...).CombinedOutput()
 	if err != nil {

@@ -3,7 +3,6 @@ package chrony
 import (
 	"bytes"
 	"fmt"
-	"log"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/cmdx"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -63,24 +63,23 @@ func (c *Chrony) Gather(slist *types.SampleList) {
 
 	err, timeout := cmdx.RunTimeout(cmd, time.Second*5)
 	if timeout {
-		log.Printf("E! run command: %s timeout", strings.Join(cmd.Args, " "))
+		logx.Errorf("run command: %s timeout", strings.Join(cmd.Args, " "))
 		return
 	}
 
 	if err != nil {
-		log.Printf("E! failed to run command: %s | error: %v | stdout: %s | stderr: %s",
-			strings.Join(cmd.Args, " "), err, stdout.String(), stderr.String())
+		logx.Errorf("failed to run command: %s | error: %v | stdout: %s | stderr: %s", strings.Join(cmd.Args, " "), err, stdout.String(), stderr.String())
 		return
 	}
 
 	fields, tags, err := processChronycOutput(stdout.String())
 	if err != nil {
-		log.Println("E! failed to gather chrony processOutput: ", err)
+		logx.Errorf("failed to gather chrony processOutput: %v", err)
 		return
 	}
 
 	if len(fields) == 0 {
-		log.Println("E! Chrony input failed to collect metrics")
+		logx.Error("Chrony input failed to collect metrics")
 	}
 
 	slist.PushSamples("chrony", fields, tags)

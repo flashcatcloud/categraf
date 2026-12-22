@@ -1151,22 +1151,22 @@ JavaScript 语法错误：
 ### 9.2 调试模式使用
 启用调试模式：
 ```
-# 启动时添加 debug 参数
+# 启动时添加 debug 参数，或在 config.toml 的 [log] 中设置 level = "debug" 后重载
 ./categraf --debug --inputs snmp_zabbix
 
 # 查看详细日志
 tail -f /var/log/categraf/categraf.log
 ```
 ### 9.3 日志分析
-关键日志标识：
-- E! - 错误
-- W! - 警告
-- I! - 信息
-- D! - 调试
+关键日志标识（`level` 字段）：
+- `level=ERROR` - 错误
+- `level=WARN` - 警告
+- `level=INFO` - 信息
+- `level=DEBUG` - 调试
 常见日志分析：
 ```bash
-# 查看错误
-grep "E!" /var/log/categraf/categraf.log
+# 查看本插件的错误
+grep "level=ERROR" /var/log/categraf/categraf.log | grep "plugin=snmp_zabbix"
 
 # 查看发现相关
 grep -i discovery /var/log/categraf/categraf.log

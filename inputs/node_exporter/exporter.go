@@ -2,13 +2,13 @@ package node_exporter
 
 import (
 	"fmt"
-	"log"
 
 	"github.com/prometheus/client_golang/prometheus"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/inputs/node_exporter/collector"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -44,7 +44,7 @@ func (e *Exporter) Init() error {
 
 	r := prometheus.NewRegistry()
 	e.exporterMetricsRegistry = r
-	nc, err := collector.NewNodeCollector(e.DebugMod, e.FamilyPolicy(), e.Collectors...)
+	nc, err := collector.NewNodeCollector(e.FamilyPolicy(), e.Collectors...)
 	if err != nil {
 		return fmt.Errorf("couldn't create collector: %s", err)
 	}
@@ -75,6 +75,6 @@ func (e *Exporter) Gather(slist *types.SampleList) {
 	labels := e.GetLabels()
 	err := inputs.Collect(e.nc, slist, labels)
 	if err != nil {
-		log.Println("E! node exporter collects error:", err)
+		logx.Errorf("node exporter collects error: %v", err)
 	}
 }

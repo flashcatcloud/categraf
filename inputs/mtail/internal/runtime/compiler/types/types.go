@@ -6,11 +6,13 @@ package types
 import (
 	"errors"
 	"fmt"
-	"log"
 	"regexp/syntax"
 	"strings"
 	"sync"
+
 	// "github.com/golang/glog"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // Type represents a type in the mtail program.
@@ -289,7 +291,7 @@ func FreshType(t Type) Type {
 			}
 			return &Operator{p1.Name, args}
 		default:
-			log.Printf("Unexpected type p1: %v", p1)
+			logx.Warnf("Unexpected type p1: %v", p1)
 		}
 		return tp
 	}

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -14,6 +13,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -107,9 +107,7 @@ type Data struct {
 }
 
 func (ins *Instance) gather(slist *types.SampleList, target string) {
-	if ins.DebugMod {
-		log.Println("D! traffic_server... target:", target)
-	}
+	logx.Debugf("traffic_server... target: %v", target)
 
 	labels := map[string]string{"target": target}
 
@@ -117,7 +115,7 @@ func (ins *Instance) gather(slist *types.SampleList, target string) {
 
 	err := ins.gatherJSONData(target, data)
 	if err != nil {
-		log.Println("E! failed to gather json data:", err)
+		logx.Errorf("failed to gather json data: %v", err)
 		return
 	}
 	var fields = make(map[string]interface{})

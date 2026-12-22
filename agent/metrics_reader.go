@@ -2,7 +2,6 @@ package agent
 
 import (
 	"crypto/sha256"
-	"log"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -10,6 +9,7 @@ import (
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/cfg"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/runtimex"
 	"flashcat.cloud/categraf/types"
 	"flashcat.cloud/categraf/writer"
@@ -69,7 +69,7 @@ func (r *InputReader) startInput() {
 		slist := types.NewSampleList()
 		err := si.Start(slist)
 		if err != nil {
-			log.Printf("I! startInput err:%v", err)
+			logx.Infof("startInput err:%v", err)
 			return
 		}
 	}
@@ -97,15 +97,11 @@ func (r *InputReader) startInput() {
 		case <-timer.C:
 			start = time.Now()
 			r.lastStart.Store(start.UnixNano())
-			if config.Config.Load().DebugMode {
-				log.Println("D!", r.inputName, ": before gather once")
-			}
+			logx.Debugf("%s: before gather once", r.inputName)
 
 			r.gatherOnce()
 
-			if config.Config.Load().DebugMode {
-				log.Println("D!", r.inputName, ": after gather once,", "duration:", time.Since(start))
-			}
+			logx.Debugf("%s: after gather once, duration: %v", r.inputName, time.Since(start))
 
 			next := interval - time.Since(start)
 			if next < 0 {
@@ -119,7 +115,7 @@ func (r *InputReader) startInput() {
 func (r *InputReader) gatherOnce() {
 	defer func() {
 		if rc := recover(); rc != nil {
-			log.Println("E!", r.inputName, ": gather metrics panic:", r, string(runtimex.Stack(3)))
+			logx.Errorf("%s: gather metrics panic: %v %v", r.inputName, r, string(runtimex.Stack(3)))
 		}
 	}()
 

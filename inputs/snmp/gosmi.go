@@ -9,9 +9,7 @@ import (
 	"github.com/sleepinggenius2/gosmi/models"
 )
 
-type gosmiTranslator struct {
-	DebugMode bool
-}
+type gosmiTranslator struct{}
 
 func NewGosmiTranslator(paths []string) (*gosmiTranslator, error) {
 	err := snmp.LoadMibsFromPath(paths, &snmp.GosmiMibLoader{})
@@ -19,10 +17,6 @@ func NewGosmiTranslator(paths []string) (*gosmiTranslator, error) {
 		return &gosmiTranslator{}, nil
 	}
 	return nil, err
-}
-
-func (g *gosmiTranslator) SetDebugMode(debug bool) {
-	g.DebugMode = debug
 }
 
 type gosmiSnmpTranslateCache struct {

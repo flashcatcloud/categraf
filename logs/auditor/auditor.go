@@ -9,7 +9,6 @@ package auditor
 
 import (
 	"encoding/json"
-	"log"
 	"os"
 	"path/filepath"
 	"sync"
@@ -17,6 +16,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/logs/message"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // DefaultRegistryFilename is the default registry filename
@@ -119,7 +119,7 @@ func (a *RegistryAuditor) Stop() {
 	a.closeChannels()
 	a.cleanupRegistry()
 	if err := a.flushRegistry(); err != nil {
-		log.Println("W!", err)
+		logx.Warnf("%v", err)
 	}
 }
 
@@ -212,10 +212,10 @@ func (a *RegistryAuditor) run() {
 			if err != nil {
 				if os.IsPermission(err) || os.IsNotExist(err) {
 					fileError.Do(func() {
-						log.Println("W!", err)
+						logx.Warnf("%v", err)
 					})
 				} else {
-					log.Println("E!", err)
+					logx.Errorf("%v", err)
 				}
 			}
 		}
@@ -227,15 +227,15 @@ func (a *RegistryAuditor) recoverRegistry() map[string]*RegistryEntry {
 	mr, err := os.ReadFile(a.registryPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			log.Printf("I! Could not find state file at %q, will start with default offsets", a.registryPath)
+			logx.Infof("Could not find state file at %q, will start with default offsets", a.registryPath)
 		} else {
-			log.Println("E!", err)
+			logx.Errorf("%v", err)
 		}
 		return make(map[string]*RegistryEntry)
 	}
 	r, err := a.unmarshalRegistry(mr)
 	if err != nil {
-		log.Println("E!", err)
+		logx.Errorf("%v", err)
 		return make(map[string]*RegistryEntry)
 	}
 	return r

@@ -2,9 +2,9 @@ package utils
 
 import (
 	"fmt"
-	"log/slog"
 	"syscall"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"github.com/hashicorp/go-version"
 )
 
@@ -23,7 +23,7 @@ func HasSigNumSupport(version *version.Version) bool {
 func GetDefaultSignal(sigString string) (syscall.Signal, error) {
 	sig, ok := defaultSignals[sigString]
 	if !ok {
-		slog.Error("Unsupported signal for your keepalived",
+		logx.Error("Unsupported signal for your keepalived",
 			"signal", sigString,
 			"supportedSignals", defaultSignals,
 		)

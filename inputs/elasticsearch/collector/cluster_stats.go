@@ -4,12 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"path"
 
 	"github.com/prometheus/client_golang/prometheus"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 type clusterStatsMetric struct {
@@ -850,7 +851,7 @@ func (c *ClusterStats) fetchAndDecodeClusterStats() (ClusterStatsResponse, error
 	defer func() {
 		err = res.Body.Close()
 		if err != nil {
-			log.Println("failed to close http.Client, err: ", err)
+			logx.Warnf("failed to close http.Client, err: %v", err)
 		}
 	}()
 
@@ -874,7 +875,7 @@ func (c *ClusterStats) fetchAndDecodeClusterStats() (ClusterStatsResponse, error
 func (c *ClusterStats) Collect(ch chan<- prometheus.Metric) {
 	clusterStatsResp, err := c.fetchAndDecodeClusterStats()
 	if err != nil {
-		log.Println("failed to fetch and decode cluster health, err: ", err)
+		logx.Errorf("failed to fetch and decode cluster health, err: %v", err)
 		return
 	}
 

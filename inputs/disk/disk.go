@@ -1,13 +1,13 @@
 package disk
 
 import (
-	"log"
 	"strings"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/inputs/system"
 	"flashcat.cloud/categraf/pkg/choice"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -43,7 +43,7 @@ func (s *DiskStats) Name() string {
 func (s *DiskStats) Gather(slist *types.SampleList) {
 	disks, partitions, err := s.ps.DiskUsage(s.MountPoints, s.IgnoreFS)
 	if err != nil {
-		log.Println("E! failed to get disk usage:", err)
+		logx.Errorf("failed to get disk usage: %v", err)
 		return
 	}
 

@@ -3,7 +3,6 @@ package main
 import (
 	"flag"
 	"fmt"
-	"log"
 	_ "net/http/pprof"
 	"os"
 	"os/signal"
@@ -22,6 +21,7 @@ import (
 	agentUpdate "flashcat.cloud/categraf/agent/update"
 	"flashcat.cloud/categraf/api"
 	"flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/pkg/osx"
 	"flashcat.cloud/categraf/writer"
@@ -51,10 +51,10 @@ func init() {
 	// change to current dir
 	var err error
 	if appPath, err = winsvc.GetAppPath(); err != nil {
-		log.Fatal(err)
+		logx.Fatalf("%v", err)
 	}
 	if err := os.Chdir(filepath.Dir(appPath)); err != nil {
-		log.Fatal(err)
+		logx.Fatalf("%v", err)
 	}
 }
 
@@ -68,7 +68,7 @@ func main() {
 	if *install || *remove || *start || *stop || *status || *update {
 		err := serviceProcess()
 		if err != nil {
-			log.Println("E!", err)
+			logx.Errorf("%v", err)
 		}
 		return
 	}
@@ -79,8 +79,9 @@ func main() {
 
 	// init configs
 	if err := config.InitConfig(*configDir, *debugLevel, *debugMode, *testMode, *interval, *inputFilters); err != nil {
-		log.Fatalln("F! failed to init config:", err)
+		logx.Fatalf("failed to init config: %v", err)
 	}
+	logx.SetLevel(config.Config.Load().LogLevel())
 
 	doOSsvc()
 	printEnv()
@@ -92,7 +93,7 @@ func main() {
 	tcpx.WaitHosts()
 	ag, err := agent.NewAgent()
 	if err != nil {
-		fmt.Println("F! failed to init agent:", err)
+		logx.Errorf("failed to init agent: %v", err)
 		os.Exit(-1)
 	}
 	runAgent(ag)
@@ -113,7 +114,7 @@ const (
 
 func initWriters() {
 	if err := writer.InitWriters(); err != nil {
-		log.Fatalln("F! failed to init writer:", err)
+		logx.Fatalf("failed to init writer: %v", err)
 	}
 }
 
@@ -128,9 +129,9 @@ func handleSignal(ag *agent.Agent) {
 	signal.Notify(pipe, syscall.SIGPIPE)
 	defer signal.Stop(pipe)
 	sig := serveSignals(stop, reloads, ag.Reload)
-	log.Println("I! received signal:", sig.String())
+	logx.Infof("received signal: %v", sig.String())
 	ag.Stop()
-	log.Println("I! exited")
+	logx.Info("exited")
 }
 
 func serveSignals(stop, reload <-chan os.Signal, apply func() error) os.Signal {
@@ -152,10 +153,10 @@ func serveSignals(stop, reload <-chan os.Signal, apply func() error) os.Signal {
 
 func printEnv() {
 	runner.Init()
-	log.Println("I! runner.binarydir:", runner.Cwd)
-	log.Println("I! runner.hostname:", runner.Hostname)
-	log.Println("I! runner.fd_limits:", runner.FdLimits())
-	log.Println("I! runner.vm_limits:", runner.VMLimits())
+	logx.Infof("runner.binarydir: %v", runner.Cwd)
+	logx.Infof("runner.hostname: %v", runner.Hostname)
+	logx.Infof("runner.fd_limits: %v", runner.FdLimits())
+	logx.Infof("runner.vm_limits: %v", runner.VMLimits())
 }
 
 type program struct{}
@@ -179,103 +180,103 @@ func serviceProcess() error {
 
 	if *stop {
 		if sts, err := s.Status(); err != nil {
-			log.Println("W! show categraf service status failed:", err)
+			logx.Warnf("show categraf service status failed: %v", err)
 		} else {
 			switch sts {
 			case service.StatusRunning:
-				log.Println("I! categraf service status: running")
+				logx.Info("categraf service status: running")
 			case service.StatusStopped:
-				log.Println("I! categraf service status: stopped")
+				logx.Info("categraf service status: stopped")
 			default:
-				log.Println("I! categraf service status: unknown")
+				logx.Info("categraf service status: unknown")
 			}
 		}
 		if err := s.Stop(); err != nil {
-			log.Println("E! stop categraf service failed:", err)
+			logx.Errorf("stop categraf service failed: %v", err)
 		} else {
-			log.Println("I! stop categraf service ok")
+			logx.Info("stop categraf service ok")
 		}
 		return nil
 	}
 
 	if *remove {
 		if sts, err := s.Status(); err != nil {
-			log.Println("W! show categraf service status failed:", err)
+			logx.Warnf("show categraf service status failed: %v", err)
 		} else {
 			switch sts {
 			case service.StatusRunning:
-				log.Println("I! categraf service status: running")
+				logx.Info("categraf service status: running")
 			case service.StatusStopped:
-				log.Println("I! categraf service status: stopped")
+				logx.Info("categraf service status: stopped")
 			default:
-				log.Println("I! categraf service status: unknown")
+				logx.Info("categraf service status: unknown")
 			}
 		}
 		if err := s.Stop(); err != nil {
-			log.Println("W! stop categraf service failed:", err)
+			logx.Warnf("stop categraf service failed: %v", err)
 		} else {
-			log.Println("I! stop categraf service ok")
+			logx.Info("stop categraf service ok")
 		}
 		if err := s.Uninstall(); err != nil {
-			log.Println("E! remove categraf service failed:", err)
+			logx.Errorf("remove categraf service failed: %v", err)
 		} else {
-			log.Println("I! remove categraf service ok")
+			logx.Info("remove categraf service ok")
 		}
 		return nil
 	}
 
 	if *install {
 		if sts, err := s.Status(); err != nil {
-			log.Println("W! show categraf service status failed:", err)
+			logx.Warnf("show categraf service status failed: %v", err)
 		} else {
 			switch sts {
 			case service.StatusRunning:
-				log.Println("I! categraf service status: running")
+				logx.Info("categraf service status: running")
 			case service.StatusStopped:
-				log.Println("I! categraf service status: stopped")
+				logx.Info("categraf service status: stopped")
 			default:
-				log.Println("I! categraf service status: unknown")
+				logx.Info("categraf service status: unknown")
 			}
 		}
 		if err := s.Install(); err != nil {
-			log.Println("E! install categraf service failed:", err)
+			logx.Errorf("install categraf service failed: %v", err)
 		} else {
-			log.Println("I! install categraf service ok")
+			logx.Info("install categraf service ok")
 		}
 		return nil
 	}
 
 	if *start {
 		if sts, err := s.Status(); err != nil {
-			log.Println("W! show categraf service status failed:", err)
+			logx.Warnf("show categraf service status failed: %v", err)
 		} else {
 			switch sts {
 			case service.StatusRunning:
-				log.Println("I! categraf service status: running")
+				logx.Info("categraf service status: running")
 			case service.StatusStopped:
-				log.Println("I! categraf service status: stopped")
+				logx.Info("categraf service status: stopped")
 			default:
-				log.Println("I! categraf service status: unknown")
+				logx.Info("categraf service status: unknown")
 			}
 		}
 		if err := s.Start(); err != nil {
-			log.Println("E! start categraf service failed:", err)
+			logx.Errorf("start categraf service failed: %v", err)
 		} else {
-			log.Println("I! start categraf service ok")
+			logx.Info("start categraf service ok")
 		}
 		return nil
 	}
 	if *status {
 		if sts, err := s.Status(); err != nil {
-			log.Println("E! show categraf service status failed:", err)
+			logx.Errorf("show categraf service status failed: %v", err)
 		} else {
 			switch sts {
 			case service.StatusRunning:
-				log.Println("I! show categraf service status: running")
+				logx.Info("show categraf service status: running")
 			case service.StatusStopped:
-				log.Println("I! show categraf service status: stopped")
+				logx.Info("show categraf service status: stopped")
 			default:
-				log.Println("I! show categraf service status: unknown")
+				logx.Info("show categraf service status: unknown")
 			}
 		}
 
@@ -287,17 +288,17 @@ func serviceProcess() error {
 		}
 		if sts, err := s.Status(); err != nil {
 			if strings.Contains(err.Error(), "not installed") {
-				log.Println("E! update only support mode that running in service mode")
+				logx.Error("update only support mode that running in service mode")
 			}
 			return nil
 		} else {
 			switch sts {
 			case service.StatusRunning:
-				log.Println("I! categraf service status: running, version:", config.Version)
+				logx.Infof("categraf service status: running, version: %v", config.Version)
 			case service.StatusStopped:
-				log.Println("I! categraf service status: stopped, version:", config.Version)
+				logx.Infof("categraf service status: stopped, version: %v", config.Version)
 			default:
-				log.Println("I! categraf service status: unknown, version:", config.Version)
+				logx.Infof("categraf service status: unknown, version: %v", config.Version)
 			}
 		}
 		policy, err := updatePolicy()
@@ -306,15 +307,15 @@ func serviceProcess() error {
 		}
 		err = agentUpdate.Update(*updateFile, policy)
 		if err != nil {
-			log.Println("E! update categraf failed:", err)
+			logx.Errorf("update categraf failed: %v", err)
 			return nil
 		}
 		err = s.Restart()
 		if err != nil {
-			log.Println("E! restart categraf failed:", err)
+			logx.Errorf("restart categraf failed: %v", err)
 			return nil
 		}
-		log.Println("I! update categraf success")
+		logx.Info("update categraf success")
 	}
 	return nil
 }

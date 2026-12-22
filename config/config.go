@@ -2,7 +2,7 @@ package config
 
 import (
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"net/url"
 	"os"
@@ -21,6 +21,7 @@ import (
 	"github.com/toolkits/pkg/file"
 
 	"flashcat.cloud/categraf/pkg/cfg"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/tls"
 )
 
@@ -58,6 +59,9 @@ type Global struct {
 }
 
 type Log struct {
+	// Level is the lowest level written: debug, info, warn or error. Empty
+	// means info; --debug overrides it with debug.
+	Level      string `toml:"level"`
 	FileName   string `toml:"file_name"`
 	MaxSize    int    `toml:"max_size"`
 	MaxAge     int    `toml:"max_age"`
@@ -304,7 +308,7 @@ func (o options) readMain(rejectEmpty bool) (*ConfigType, error) {
 	case "":
 		c.Global.Precision = "ms"
 	default:
-		log.Print("W! unrecognized global.precision, using ms")
+		logx.Warn("unrecognized global.precision, using ms")
 		c.Global.Precision = "ms"
 	}
 	c.Global.Hostname = strings.TrimSpace(c.Global.Hostname)
@@ -339,6 +343,9 @@ func validEndpoint(raw string, headers []string) bool {
 
 // Validation has no effects on running modules or the frozen network policy.
 func (c *ConfigType) validate() error {
+	if _, err := logx.ParseLevel(c.Log.Level); err != nil {
+		return fmt.Errorf("invalid log.level %q, valid values are debug, info, warn, error", c.Log.Level)
+	}
 	if err := c.Logs.Validate(); err != nil {
 		return fmt.Errorf("invalid logs.file_close_timeout")
 	}
@@ -371,6 +378,16 @@ func (c *ConfigType) validate() error {
 		}
 	}
 	return nil
+}
+
+// LogLevel returns the level of the process log: debug with --debug,
+// otherwise log.level.
+func (c *ConfigType) LogLevel() slog.Level {
+	if c.DebugMode {
+		return slog.LevelDebug
+	}
+	l, _ := logx.ParseLevel(c.Log.Level)
+	return l
 }
 
 func (c *ConfigType) GetHostname() string {
@@ -440,7 +457,7 @@ func getLocalIP(policy netx.FamilyPolicy) (net.IP, error) {
 			}
 			addrs, err := iface.Addrs()
 			if err != nil {
-				log.Println("W! iface address error", err)
+				logx.Warnf("iface address error %v", err)
 				continue
 			}
 			for _, addr := range addrs {
@@ -490,7 +507,7 @@ func outboundProbeAddr(writers []WriterOption, policy netx.FamilyPolicy) string 
 		addr = defaultProbeAddrIPv6
 	}
 	if len(writers) == 0 {
-		log.Printf("E! writers is not configured, use %s as default probe address", addr)
+		logx.Errorf("writers is not configured, use %s as default probe address", addr)
 	}
 	for _, v := range writers {
 		if len(v.Url) == 0 {
@@ -498,7 +515,7 @@ func outboundProbeAddr(writers []WriterOption, policy netx.FamilyPolicy) string 
 		}
 		u, err := url.Parse(v.Url)
 		if err != nil {
-			log.Printf("W! parse writers url %s error %s", v.Url, err)
+			logx.Warnf("parse writers url %s error %s", v.Url, err)
 			continue
 		}
 		if strings.Contains(u.Host, "localhost") || strings.Contains(u.Host, "127.0.0.1") || u.Hostname() == "::1" {

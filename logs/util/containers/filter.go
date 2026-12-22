@@ -10,12 +10,11 @@ package containers
 import (
 	"errors"
 	"fmt"
-	"log"
 	"regexp"
 	"strings"
 
 	coreconfig "flashcat.cloud/categraf/config"
-	"flashcat.cloud/categraf/logs/util"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 const (
@@ -112,7 +111,7 @@ func parseFilters(filters []string) (imageFilters, nameFilters, namespaceFilters
 			namespaceFilters = append(namespaceFilters, r)
 		default:
 			warnmsg := fmt.Sprintf("Container filter %q is unknown, ignoring it. The supported filters are 'image', 'name' and 'kube_namespace'", filter)
-			log.Println(warnmsg)
+			logx.Warnf("%v", warnmsg)
 			filterWarnings = append(filterWarnings, warnmsg)
 
 		}
@@ -277,9 +276,7 @@ func (cf Filter) IsExcluded(containerName, containerImage, podNamespace string) 
 	// Check if excludeListed
 	for _, r := range cf.ImageExcludeList {
 		match := r.MatchString(containerImage)
-		if util.Debug() {
-			log.Printf("D!, exclude item :%+v, container image:%s, %t\n", r, containerImage, match)
-		}
+		logx.Debugf("exclude item :%+v, container image:%s, %t", r, containerImage, match)
 		if match {
 			return true
 		}

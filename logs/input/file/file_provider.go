@@ -10,7 +10,6 @@ package file
 import (
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -24,6 +23,7 @@ import (
 	logsconfig "flashcat.cloud/categraf/config/logs"
 	"flashcat.cloud/categraf/logs/status"
 	"flashcat.cloud/categraf/logs/util"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // OpenFilesLimitWarningType is the key of the message generated when too many
@@ -42,7 +42,7 @@ var fileProviderPermissionDeniedTotal = prometheus.NewCounter(
 func init() {
 	if err := prometheus.Register(fileProviderPermissionDeniedTotal); err != nil {
 		if _, ok := err.(prometheus.AlreadyRegisteredError); !ok {
-			log.Println("W! failed to register fileProviderPermissionDeniedTotal metric:", err)
+			logx.Warnf("failed to register fileProviderPermissionDeniedTotal metric: %v", err)
 		}
 	}
 }
@@ -122,7 +122,7 @@ func (p *Provider) FilesToTail(sources []*logsconfig.LogSource) []*File {
 				source.Messages.AddMessage(source.Config.Path, fmt.Sprintf("%d files tailed out of %d files matching", tailedFileCounter, len(files)))
 			}
 			if shouldLogErrors {
-				log.Println("W! Could not collect files:", err)
+				logx.Warnf("Could not collect files: %v", err)
 			}
 			continue
 		}
@@ -150,7 +150,7 @@ func (p *Provider) FilesToTail(sources []*logsconfig.LogSource) []*File {
 	}
 
 	if len(filesToTail) == p.filesLimit {
-		log.Println("W! Reached the limit on the maximum number of files in use: ", p.filesLimit)
+		logx.Warnf("Reached the limit on the maximum number of files in use: %v", p.filesLimit)
 		return filesToTail
 	}
 
@@ -163,7 +163,7 @@ func (p *Provider) CollectFiles(source *logsconfig.LogSource) ([]*File, error) {
 	originalPath := path
 	if util.ContainsDatePattern(path) {
 		expandedPath := util.ExpandDatePattern(path, time.Now())
-		log.Printf("D! Expanded date pattern: %s -> %s", originalPath, expandedPath)
+		logx.Debugf("Expanded date pattern: %s -> %s", originalPath, expandedPath)
 		path = expandedPath
 	}
 
@@ -251,12 +251,12 @@ func (p *Provider) searchFiles(pattern string, source *logsconfig.LogSource) ([]
 		for _, excludePattern := range normalizedExcludes {
 			matched, err := doublestar.Match(excludePattern, pathSlash)
 			if err != nil {
-				log.Printf("W! Invalid exclude pattern %q: %v", excludePattern, err)
+				logx.Warnf("Invalid exclude pattern %q: %v", excludePattern, err)
 				continue
 			}
 			if matched {
 				isExcluded = true
-				log.Printf("D! Excluded path: %s", path)
+				logx.Debugf("Excluded path: %s", path)
 				break
 			}
 		}
@@ -297,7 +297,7 @@ func (p *Provider) doublestarWalk(pattern string) ([]string, error) {
 		if err != nil {
 			if errors.Is(err, os.ErrPermission) {
 				fileProviderPermissionDeniedTotal.Inc()
-				log.Printf("D! Permission denied while scanning %s, ignoring", path)
+				logx.Debugf("Permission denied while scanning %s, ignoring", path)
 				return nil // ignore and continue
 			}
 			return err
@@ -309,7 +309,7 @@ func (p *Provider) doublestarWalk(pattern string) ([]string, error) {
 				depth := len(strings.Split(filepath.ToSlash(rel), "/"))
 				// Limit maximum recursion depth
 				if depth > p.maxDepthLimit {
-					log.Printf("D! Skipping directory %s: depth %d exceeds limit %d", path, depth, p.maxDepthLimit)
+					logx.Debugf("Skipping directory %s: depth %d exceeds limit %d", path, depth, p.maxDepthLimit)
 					return filepath.SkipDir
 				}
 			}
@@ -323,12 +323,12 @@ func (p *Provider) doublestarWalk(pattern string) ([]string, error) {
 	})
 
 	if errors.Is(err, ErrMaxTraverseLimit) {
-		log.Printf("W! Max traverse limit (%d) reached while scanning pattern: %s, returning %d partial results", p.maxTraverseLimit, pattern, len(paths))
+		logx.Warnf("Max traverse limit (%d) reached while scanning pattern: %s, returning %d partial results", p.maxTraverseLimit, pattern, len(paths))
 		return paths, nil
 	}
 
 	if err != nil && errors.Is(err, os.ErrNotExist) {
-		log.Printf("D! Base path does not exist for pattern: %s", pattern)
+		logx.Debugf("Base path does not exist for pattern: %s", pattern)
 		return nil, nil
 	}
 

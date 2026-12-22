@@ -12,7 +12,6 @@ import (
 	"expvar"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -25,6 +24,7 @@ import (
 	"flashcat.cloud/categraf/inputs/mtail/internal/metrics"
 	"flashcat.cloud/categraf/inputs/mtail/internal/runtime/compiler"
 	"flashcat.cloud/categraf/inputs/mtail/internal/runtime/vm"
+	"flashcat.cloud/categraf/pkg/logx"
 	"github.com/pkg/errors"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -49,7 +49,7 @@ const (
 // This function returns an error if an internal error occurs.
 func (r *Runtime) LoadAllPrograms() error {
 	if len(r.programPath) == 0 && len(r.progs) == 0 {
-		log.Printf("W! Programpath is empty, loading nothing")
+		logx.Warn("Programpath is empty, loading nothing")
 		return nil
 	}
 	// TODO  load 配置规则
@@ -67,7 +67,7 @@ func (r *Runtime) LoadAllPrograms() error {
 				if r.errorsAbort {
 					return r.programErrors[name]
 				}
-				log.Printf("Compile errors for %s:\n%s", name, r.programErrors[name])
+				logx.Errorf("Compile errors for %s:\n%s", name, r.programErrors[name])
 			}
 		}
 		return nil
@@ -86,7 +86,7 @@ func (r *Runtime) LoadAllPrograms() error {
 		markDeleted := make(map[string]struct{})
 		r.handleMu.RLock()
 		for name := range r.handles {
-			log.Printf("added %s", name)
+			logx.Debugf("added %s", name)
 			markDeleted[name] = struct{}{}
 		}
 		r.handleMu.RUnlock()
@@ -99,13 +99,13 @@ func (r *Runtime) LoadAllPrograms() error {
 				if r.errorsAbort {
 					return err
 				}
-				log.Println(err)
+				logx.Errorf("%v", err)
 			}
-			log.Printf("unmarking %s", filepath.Base(fi.Name()))
+			logx.Debugf("unmarking %s", filepath.Base(fi.Name()))
 			delete(markDeleted, filepath.Base(fi.Name()))
 		}
 		for name := range markDeleted {
-			log.Printf("unloading %s", name)
+			logx.Infof("unloading %s", name)
 			r.UnloadProgram(name)
 		}
 	default:
@@ -114,7 +114,7 @@ func (r *Runtime) LoadAllPrograms() error {
 			if r.errorsAbort {
 				return err
 			}
-			log.Println(err)
+			logx.Errorf("%v", err)
 		}
 	}
 	return nil
@@ -125,11 +125,11 @@ func (r *Runtime) LoadAllPrograms() error {
 func (r *Runtime) LoadProgram(programPath string) error {
 	name := filepath.Base(programPath)
 	if strings.HasPrefix(name, ".") {
-		log.Printf("W! Skipping %s because it is a hidden file.", programPath)
+		logx.Warnf("Skipping %s because it is a hidden file.", programPath)
 		return nil
 	}
 	if filepath.Ext(name) != fileExt {
-		log.Printf("W! Skipping %s due to file extension.", programPath)
+		logx.Warnf("Skipping %s due to file extension.", programPath)
 		return nil
 	}
 	f, err := os.OpenFile(filepath.Clean(programPath), os.O_RDONLY, 0o600)
@@ -139,7 +139,7 @@ func (r *Runtime) LoadProgram(programPath string) error {
 	}
 	defer func() {
 		if err := f.Close(); err != nil {
-			log.Println(err)
+			logx.Warnf("%v", err)
 		}
 	}()
 	r.programErrorMu.Lock()
@@ -149,7 +149,7 @@ func (r *Runtime) LoadProgram(programPath string) error {
 		if r.errorsAbort {
 			return r.programErrors[name]
 		}
-		log.Printf("Compile errors for %s:\n%s", name, r.programErrors[name])
+		logx.Errorf("Compile errors for %s:\n%s", name, r.programErrors[name])
 	}
 	return nil
 }
@@ -188,7 +188,7 @@ func (r *Runtime) CompileAndRun(name string, input io.Reader) error {
 	v := vm.New(name, obj, r.syslogUseCurrentYear, r.overrideLocation, r.logRuntimeErrors, r.trace)
 
 	if r.dumpBytecode {
-		log.Println("Dumping program objects and bytecode\n", v.DumpByteCode())
+		logx.Debugf("Dumping program objects and bytecode\n %v", v.DumpByteCode())
 	}
 
 	// Load the metrics from the compilation into the global metric storage for export.
@@ -205,7 +205,7 @@ func (r *Runtime) CompileAndRun(name string, input io.Reader) error {
 	}
 
 	ProgLoads.Add(name, 1)
-	log.Printf("Loaded program %s", name)
+	logx.Infof("Loaded program %s", name)
 
 	if r.compileOnly {
 		return nil
@@ -315,7 +315,7 @@ func New(lines <-chan *logline.LogLine, wg *sync.WaitGroup, programPath string, 
 			}
 			r.handleMu.RUnlock()
 		}
-		log.Println("END OF LINE")
+		logx.Debug("END OF LINE")
 		close(r.signalQuit)
 		r.handleMu.Lock()
 		for prog := range r.handles {
@@ -325,7 +325,7 @@ func New(lines <-chan *logline.LogLine, wg *sync.WaitGroup, programPath string, 
 		r.handleMu.Unlock()
 	}()
 	if len(r.programPath) == 0 && len(r.progs) == 0 {
-		log.Println("No program path specified, no programs will be loaded.")
+		logx.Warn("No program path specified, no programs will be loaded.")
 		return r, nil
 	}
 
@@ -335,7 +335,7 @@ func New(lines <-chan *logline.LogLine, wg *sync.WaitGroup, programPath string, 
 		defer r.wg.Done()
 		<-initDone
 		if len(r.programPath) == 0 && len(r.progs) == 0 {
-			log.Println("no program reload on SIGHUP without programPath")
+			logx.Debug("no program reload on SIGHUP without programPath")
 			return
 		}
 		n := make(chan os.Signal, 1)
@@ -347,7 +347,7 @@ func New(lines <-chan *logline.LogLine, wg *sync.WaitGroup, programPath string, 
 				return
 			case <-n:
 				if err := r.LoadAllPrograms(); err != nil {
-					log.Println(err)
+					logx.Errorf("%v", err)
 				}
 			}
 		}

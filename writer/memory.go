@@ -2,7 +2,6 @@ package writer
 
 import (
 	"context"
-	"log"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -11,6 +10,7 @@ import (
 	"github.com/prometheus/prometheus/prompb"
 
 	"flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -133,6 +133,6 @@ func (ws *Writers) replaceMemory(list []Writer, opts config.WriterOpt, timeout t
 		ws.Lock()
 		ws.RemovedDropped += n
 		ws.Unlock()
-		log.Printf("I! writer removed destination=%s dropped_series=%d", writerLabel(w.Opts.Url), n)
+		logx.Infof("writer removed destination=%s dropped_series=%d", writerLabel(w.Opts.Url), n)
 	}
 }

@@ -9,12 +9,12 @@ package docker
 
 import (
 	"context"
-	"log"
 	"sync"
 	"time"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/logs/util/containers"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/pkg/retry"
 )
@@ -46,7 +46,7 @@ func GetDockerUtilWithRetrier() (*DockerUtil, *retry.Retrier) {
 		})
 	}
 	if err := globalDockerUtil.initRetry.TriggerRetry(); err != nil {
-		log.Printf("Docker init error: %s", err)
+		logx.Debugf("Docker init error: %s", err)
 		return nil, &globalDockerUtil.initRetry
 	}
 	return globalDockerUtil, nil

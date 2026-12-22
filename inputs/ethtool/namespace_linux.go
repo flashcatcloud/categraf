@@ -4,7 +4,6 @@ package ethtool
 
 import (
 	"errors"
-	"log"
 	"math"
 	"net"
 	"runtime"
@@ -12,6 +11,8 @@ import (
 
 	ethtoolLib "github.com/safchain/ethtool"
 	"github.com/vishvananda/netns"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 type Namespace interface {
@@ -148,13 +149,13 @@ func (n *NamespaceGoroutine) Start() error {
 		// current one.
 		initialNamespace, err := netns.Get()
 		if err != nil {
-			log.Println("E! Could not get initial namespace: ", err)
+			logx.Errorf("Could not get initial namespace: %v", err)
 			started <- err
 			return
 		}
 		if !initialNamespace.Equal(n.handle) {
 			if err := netns.Set(n.handle); err != nil {
-				log.Printf("E! Could not switch to namespace [%q]: [%s]", n.name, err.Error())
+				logx.Errorf("Could not switch to namespace [%q]: [%s]", n.name, err.Error())
 				started <- err
 				return
 			}
@@ -163,7 +164,7 @@ func (n *NamespaceGoroutine) Start() error {
 		// Every namespace needs its own connection to ethtool
 		e, err := ethtoolLib.NewEthtool()
 		if err != nil {
-			log.Printf("E! Could not create ethtool client for namespace [%q]: [%s]", n.name, err.Error())
+			logx.Errorf("Could not create ethtool client for namespace [%q]: [%s]", n.name, err.Error())
 			started <- err
 			return
 		}

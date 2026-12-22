@@ -3,7 +3,6 @@ package vsphere
 import (
 	"context"
 	"fmt"
-	"log"
 	"reflect"
 	"strings"
 
@@ -11,6 +10,8 @@ import (
 	"github.com/vmware/govmomi/view"
 	"github.com/vmware/govmomi/vim25/mo"
 	"github.com/vmware/govmomi/vim25/types"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 var childTypes map[string][]string
@@ -75,7 +76,7 @@ func (f *Finder) findResources(ctx context.Context, resType, path string, objs m
 	if err != nil {
 		return err
 	}
-	log.Printf("I! Find(%s, %s) returned %d objects\r\n", resType, path, len(objs))
+	logx.Infof("Find(%s, %s) returned %d objects", resType, path, len(objs))
 	return nil
 }
 

@@ -5,11 +5,11 @@ package ping
 import (
 	"errors"
 	"fmt"
-	"log"
 	"regexp"
 	"strconv"
 	"strings"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -27,9 +27,7 @@ type statistics struct {
 }
 
 func (ins *Instance) execGather(slist *types.SampleList, target string) {
-	if ins.DebugMod {
-		log.Println("D! ping...", target)
-	}
+	logx.Debugf("ping... %v", target)
 
 	fields := map[string]interface{}{"result_code": 0}
 	labels := map[string]string{"target": target}
@@ -40,7 +38,7 @@ func (ins *Instance) execGather(slist *types.SampleList, target string) {
 	}()
 	dest, err := ins.execTarget(target)
 	if err != nil {
-		log.Println("E! failed to ping:", target, "error:", err)
+		logx.Errorf("failed to ping: %v error: %v", target, err)
 		fields["result_code"] = 2
 		return
 	}
@@ -59,9 +57,9 @@ func (ins *Instance) execGather(slist *types.SampleList, target string) {
 	if err != nil {
 		// fatal error
 		if pendingError != nil {
-			log.Println(target, fmt.Errorf("%s: %w", target, pendingError))
+			logx.Errorf("%v %v", target, fmt.Errorf("%s: %w", target, pendingError))
 		} else {
-			log.Println(target, fmt.Errorf("%s: %w", target, err))
+			logx.Errorf("%v %v", target, fmt.Errorf("%s: %w", target, err))
 		}
 
 		fields["result_code"] = 2

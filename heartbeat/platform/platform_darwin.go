@@ -6,10 +6,11 @@
 package platform
 
 import (
-	"log"
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 var unameOptions = []string{"-s", "-n", "-r", "-m", "-p"}
@@ -36,10 +37,10 @@ func updateArchInfo(archInfo map[string]interface{}, values []string) {
 	archInfo["os"] = values[0]
 
 	if isTranslated, err := processIsTranslated(); err == nil && isTranslated {
-		log.Println("Running under Rosetta translator; overriding architecture values")
+		logx.Debug("Running under Rosetta translator; overriding architecture values")
 		archInfo["processor"] = "arm"
 		archInfo["machine"] = "arm64"
 	} else if err != nil {
-		log.Printf("Error when detecting Rosetta translator: %s", err)
+		logx.Debugf("Error when detecting Rosetta translator: %s", err)
 	}
 }

@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"log/slog"
 	"math"
 	"net"
@@ -45,7 +44,7 @@ import (
 	"github.com/prometheus/prometheus/web"
 
 	coreconfig "flashcat.cloud/categraf/config"
-	keyset "flashcat.cloud/categraf/set/key"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // config toml/yaml
@@ -397,8 +396,6 @@ type flagConfig struct {
 
 	prometheusURL   string
 	corsRegexString string
-
-	promlogConfig promlog.Config
 }
 
 // setFeatureListOptions sets the corresponding options from the featureList.
@@ -769,8 +766,17 @@ func (r *trackingRegisterer) release() {
 	r.registered = nil
 }
 
-func debug() bool {
-	return coreconfig.Config.Load().DebugMode && strings.Contains(coreconfig.Config.Load().InputFilters, keyset.PrometheusAgent)
+// agentLogger returns the logger of the embedded agent: a set
+// prometheus.log_level narrows the process level, an unset one follows it.
+func agentLogger(logLevel string) *slog.Logger {
+	if strings.TrimSpace(logLevel) == "" {
+		return logx.Logger()
+	}
+	level := promlog.NewLevel()
+	if err := level.Set(logLevel); err != nil {
+		_ = level.Set("info")
+	}
+	return logx.WithMinLevel(logx.Logger(), level)
 }
 
 // setup prepares the run group. The group closes ready once the initial
@@ -792,19 +798,6 @@ func setup(stop <-chan struct{}, ready chan<- struct{}) (group *run.Group, logge
 			Registerer: reg,
 			Gatherer:   prometheus.DefaultGatherer,
 		},
-		promlogConfig: promlog.Config{
-			Level: promlog.NewLevel(),
-		},
-	}
-
-	if debug() {
-		cfg.promlogConfig.Level.Set("debug")
-	} else {
-		_ = cfg.promlogConfig.Level.Set(coreconfig.Config.Load().Prometheus.LogLevel)
-	}
-
-	if cfg.promlogConfig.Level.String() == "" {
-		cfg.promlogConfig.Level.Set("info")
 	}
 
 	notifs := notifications.NewNotifications(cfg.maxNotificationsSubscribers, reg)
@@ -812,13 +805,7 @@ func setup(stop <-chan struct{}, ready chan<- struct{}) (group *run.Group, logge
 	cfg.web.NotificationsGetter = notifs.Get
 	notifs.AddNotification(notifications.StartingUp)
 
-	logger = promlog.New(&cfg.promlogConfig)
-	// slog.SetDefault also routes the log package through this handler. Keep
-	// the process log where [log] directs it.
-	output, flags := log.Writer(), log.Flags()
-	slog.SetDefault(logger)
-	log.SetOutput(output)
-	log.SetFlags(flags)
+	logger = agentLogger(coreconfig.Config.Load().Prometheus.LogLevel)
 	if err = cfg.setFeatureListOptions(logger); err != nil {
 		return nil, logger, cleanup, fmt.Errorf("%s Error parsing feature list", err)
 	}

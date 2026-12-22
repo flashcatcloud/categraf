@@ -3,7 +3,6 @@ package persistqueue
 import (
 	"bytes"
 	"fmt"
-	"log"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -12,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 func block(i int, size int) []byte {
@@ -795,9 +796,8 @@ func TestConcurrentPushAndSend(t *testing.T) {
 // log reports it as dropped, not as moved to disk.
 func TestCloseCountsOnlyBlocksWrittenToDisk(t *testing.T) {
 	var buf bytes.Buffer
-	prev := log.Writer()
-	log.SetOutput(&buf)
-	defer log.SetOutput(prev)
+	logx.SetOutput(&buf)
+	defer logx.SetOutput(os.Stderr)
 
 	q := openQ(t, t.TempDir(), 100, 2, 0)
 	if err := q.Push(block(0, 200)); err != nil {

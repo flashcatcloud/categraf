@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"sync"
 	"time"
@@ -12,6 +11,7 @@ import (
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/filter"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
 )
@@ -378,9 +378,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 func (ins *Instance) requestEndpoint(u string) ([]byte, error) {
 	endpoint := ins.URL + u
 
-	if ins.DebugMod {
-		log.Println("D! requesting:", endpoint)
-	}
+	logx.Debugf("requesting: %v", endpoint)
 
 	req, err := http.NewRequest("GET", endpoint, nil)
 	if err != nil {
@@ -429,12 +427,12 @@ func gatherOverview(ins *Instance, slist *types.SampleList) {
 
 	err := ins.requestJSON("/api/overview", &overview)
 	if err != nil {
-		log.Println("E! failed to query rabbitmq /api/overview:", err)
+		logx.Errorf("failed to query rabbitmq /api/overview: %v", err)
 		return
 	}
 
 	if overview.QueueTotals == nil || overview.ObjectTotals == nil || overview.MessageStats == nil || overview.Listeners == nil {
-		log.Println("E! wrong answer from rabbitmq. probably auth issue")
+		logx.Error("wrong answer from rabbitmq. probably auth issue")
 		return
 	}
 
@@ -480,7 +478,7 @@ func gatherExchanges(ins *Instance, slist *types.SampleList) {
 	exchanges := make([]Exchange, 0)
 	err := ins.requestJSON("/api/exchanges", &exchanges)
 	if err != nil {
-		log.Println("E! failed to query rabbitmq /api/exchanges:", err)
+		logx.Errorf("failed to query rabbitmq /api/exchanges: %v", err)
 		return
 	}
 
@@ -528,7 +526,7 @@ func gatherFederationLinks(ins *Instance, slist *types.SampleList) {
 	federationLinks := make([]FederationLink, 0)
 	err := ins.requestJSON("/api/federation-links", &federationLinks)
 	if err != nil {
-		log.Println("E! failed to query rabbitmq /api/federation-links:", err)
+		logx.Errorf("failed to query rabbitmq /api/federation-links: %v", err)
 		return
 	}
 
@@ -587,7 +585,7 @@ func gatherNodes(ins *Instance, slist *types.SampleList) {
 
 	err := ins.requestJSON("/api/nodes", &allNodes)
 	if err != nil {
-		log.Println("E! failed to query rabbitmq /api/nodes:", err)
+		logx.Errorf("failed to query rabbitmq /api/nodes: %v", err)
 		return
 	}
 
@@ -644,7 +642,7 @@ func gatherNodes(ins *Instance, slist *types.SampleList) {
 			var memory MemoryResponse
 			err = ins.requestJSON("/api/nodes/"+node.Name+"/memory", &memory)
 			if err != nil {
-				log.Println("E! failed to query rabbitmq /api/nodes/"+node.Name+"/memory:", err)
+				logx.Errorf("%v %v", "failed to query rabbitmq /api/nodes/"+node.Name+"/memory:", err)
 				return
 			}
 
@@ -682,14 +680,14 @@ func gatherNodes(ins *Instance, slist *types.SampleList) {
 							}
 
 							msg := fmt.Sprintf("unknown type %T for %q total memory", x, estimator)
-							log.Println("E!", msg)
+							logx.Errorf("%v", msg)
 						}
 					}
 					if !foundEstimator {
-						log.Println("E! no known memory estimation in", v)
+						logx.Errorf("no known memory estimation in %v", v)
 					}
 				default:
-					log.Println("E! unknown type", memory.Memory.Total, "for total memory")
+					logx.Errorf("unknown type %v for total memory", memory.Memory.Total)
 				}
 			}
 
@@ -730,7 +728,7 @@ func gatherQueues(ins *Instance, slist *types.SampleList) {
 	queues := make([]Queue, 0)
 	err := ins.requestJSON("/api/queues", &queues)
 	if err != nil {
-		log.Println("E! failed to query rabbitmq /api/queues:", err)
+		logx.Errorf("failed to query rabbitmq /api/queues: %v", err)
 		return
 	}
 

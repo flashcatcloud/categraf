@@ -1,13 +1,12 @@
 package categraf
 
 import (
-	"log"
-
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/metrics"
 	"flashcat.cloud/categraf/types"
 	"flashcat.cloud/categraf/writer"
@@ -39,7 +38,7 @@ func (pt *Categraf) Name() string {
 func (ins *Categraf) Gather(slist *types.SampleList) {
 	mfs, err := prometheus.DefaultGatherer.Gather()
 	if err != nil {
-		log.Println(err)
+		logx.Errorf("%v", err)
 		return
 	}
 	vTag := map[string]string{

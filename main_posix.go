@@ -3,7 +3,6 @@
 package main
 
 import (
-	"log"
 	"os"
 	"os/signal"
 	"syscall"
@@ -11,13 +10,14 @@ import (
 	"flashcat.cloud/categraf/agent"
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/pkg/logoutput"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/pprof"
 )
 
 func runAgent(ag *agent.Agent) {
 	logoutput.Init(config.Config.Load().Log)
 	if os.Getpid() == 1 {
-		log.Println("W! categraf is running as PID 1; use the official image with tini, docker run --init, or an equivalent init process to reap orphaned children")
+		logx.Warn("categraf is running as PID 1; use the official image with tini, docker run --init, or an equivalent init process to reap orphaned children")
 	}
 	ag.Start()
 	go profile()

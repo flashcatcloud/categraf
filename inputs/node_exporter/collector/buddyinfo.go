@@ -17,10 +17,11 @@
 package collector
 
 import (
-	coreconfig "flashcat.cloud/categraf/config"
 	"fmt"
-	"log"
 	"strconv"
+
+	coreconfig "flashcat.cloud/categraf/config"
+	"flashcat.cloud/categraf/pkg/logx"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/procfs"
@@ -61,8 +62,8 @@ func (c *buddyinfoCollector) Update(ch chan<- prometheus.Metric) error {
 		return fmt.Errorf("couldn't get buddyinfo: %w", err)
 	}
 
-	if coreconfig.Config.Load().DebugMode && coreconfig.Config.Load().DebugLevel > 2 {
-		log.Println("D! set node_buddy buddyInfo", buddyInfo)
+	if coreconfig.Config.Load().DebugLevel > 2 {
+		logx.Debugf("set node_buddy buddyInfo %v", buddyInfo)
 	}
 	for _, entry := range buddyInfo {
 		for size, value := range entry.Sizes {

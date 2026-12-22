@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -15,6 +14,7 @@ import (
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/tls"
 	"flashcat.cloud/categraf/types"
 )
@@ -120,14 +120,14 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	for _, u := range ins.Urls {
 		addr, err := url.Parse(u)
 		if err != nil {
-			log.Println("E! failed to parse the url:", u, "error:", err)
+			logx.Errorf("failed to parse the url: %v error: %v", u, err)
 			continue
 		}
 		wg.Add(1)
 		go func(addr *url.URL) {
 			defer wg.Done()
 			if err := ins.gather(addr, slist); err != nil {
-				log.Println("E!", err)
+				logx.Errorf("%v", err)
 			}
 		}(addr)
 	}
@@ -163,9 +163,7 @@ func (ins *Instance) createHTTPClient() (*http.Client, error) {
 }
 
 func (ins *Instance) gather(addr *url.URL, slist *types.SampleList) error {
-	if ins.DebugMod {
-		log.Println("D! nginx... url:", addr)
-	}
+	logx.Debugf("nginx... url: %v", addr)
 
 	var body io.Reader
 	request, err := http.NewRequest("GET", addr.String(), body)
@@ -205,7 +203,7 @@ func (ins *Instance) gather(addr *url.URL, slist *types.SampleList) error {
 	defer func(Body io.ReadCloser) {
 		err := Body.Close()
 		if err != nil {
-			log.Println("E! failed to close the body of client:", err)
+			logx.Errorf("failed to close the body of client: %v", err)
 		}
 	}(resp.Body)
 

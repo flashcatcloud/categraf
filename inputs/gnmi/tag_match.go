@@ -3,9 +3,10 @@ package gnmi
 import (
 	"encoding/json"
 	"fmt"
-	"log"
 	"sync"
 	"time"
+
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // A bounded limiter avoids both log floods and an unbounded map of device paths.
@@ -19,7 +20,7 @@ func (l *tagWarningLimiter) warn(format string, args ...interface{}) {
 	defer l.mu.Unlock()
 	if now := time.Now(); !now.Before(l.next) {
 		l.next = now.Add(time.Minute)
-		log.Printf(format, args...)
+		logx.Warnf(format, args...)
 	}
 }
 

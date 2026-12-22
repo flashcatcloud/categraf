@@ -3,7 +3,6 @@ package mongodb
 import (
 	"context"
 	"fmt"
-	"log"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 )
 
@@ -45,9 +45,9 @@ func (s *Server) ping() error {
 
 func (s *Server) authLog(err error) {
 	if IsAuthorization(err) {
-		log.Printf("W! %s", err.Error())
+		logx.Warnf("%s", err.Error())
 	} else {
-		log.Printf("W! %s", err.Error())
+		logx.Warnf("%s", err.Error())
 	}
 }
 
@@ -241,7 +241,7 @@ func (s *Server) gatherCollectionStats(colStatsDbs []string) (*ColStats, error) 
 			var colls []string
 			colls, err = s.client.Database(dbName).ListCollectionNames(context.Background(), filter)
 			if err != nil {
-				log.Printf("E! Error getting collection names: %s", err.Error())
+				logx.Errorf("Error getting collection names: %s", err.Error())
 				continue
 			}
 			for _, colName := range colls {
@@ -292,7 +292,7 @@ func (s *Server) gatherData(
 	if gatherReplicasetStatus {
 		replSetStatus, err = s.gatherReplSetStatus()
 		if err != nil {
-			log.Printf("W! Unable to gather replica set status: %s", err.Error())
+			logx.Warnf("Unable to gather replica set status: %s", err.Error())
 		}
 
 		// Gather the oplog if we are a member of a replica set.  Non-replica set
@@ -309,7 +309,7 @@ func (s *Server) gatherData(
 	if gatherClusterStatus {
 		status, err := s.gatherClusterStatus()
 		if err != nil {
-			log.Printf("W! Unable to gather cluster status: %s", err.Error())
+			logx.Warnf("Unable to gather cluster status: %s", err.Error())
 		}
 		clusterStatus = status
 	}
@@ -338,7 +338,7 @@ func (s *Server) gatherData(
 		for _, name := range names {
 			db, err := s.gatherDBStats(name)
 			if err != nil {
-				log.Printf("W! Error getting db stats from %q: %s", name, err.Error())
+				logx.Warnf("Error getting db stats from %q: %s", name, err.Error())
 			}
 			dbStats.Dbs = append(dbStats.Dbs, *db)
 		}
@@ -348,7 +348,7 @@ func (s *Server) gatherData(
 	if gatherTopStat {
 		topStats, err := s.gatherTopStatData()
 		if err != nil {
-			log.Printf("W! Unable to gather top stat data: %s", err.Error())
+			logx.Warnf("Unable to gather top stat data: %s", err.Error())
 			return err
 		}
 		topStatData = topStats

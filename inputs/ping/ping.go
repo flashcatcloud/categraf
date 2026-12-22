@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net"
 	"os/exec"
 	"runtime"
@@ -18,6 +17,7 @@ import (
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/cmdx"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/netx"
 	"flashcat.cloud/categraf/types"
 )
@@ -189,9 +189,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 		return
 	}
 
-	if ins.DebugMod {
-		log.Println("D! ping method", ins.Method)
-	}
+	logx.Debugf("ping method %v", ins.Method)
 	wg := new(sync.WaitGroup)
 	ch := make(chan struct{}, ins.Conc)
 	for _, target := range ins.Targets {
@@ -212,9 +210,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 }
 
 func (ins *Instance) nativeGather(slist *types.SampleList, target string) {
-	if ins.DebugMod {
-		log.Println("D! ping...", target)
-	}
+	logx.Debugf("ping... %v", target)
 
 	labels := map[string]string{"target": target}
 
@@ -228,7 +224,7 @@ func (ins *Instance) nativeGather(slist *types.SampleList, target string) {
 
 	stats, err := ins.ping(target)
 	if err != nil {
-		log.Println("E! failed to ping:", target, "error:", err)
+		logx.Errorf("failed to ping: %v error: %v", target, err)
 		if strings.Contains(err.Error(), "unknown") {
 			fields["result_code"] = 1
 		} else {
@@ -240,17 +236,13 @@ func (ins *Instance) nativeGather(slist *types.SampleList, target string) {
 	fields["result_code"] = 0
 
 	if stats.PacketsSent == 0 {
-		if ins.DebugMod {
-			log.Println("D! no packets sent, target:", target)
-		}
+		logx.Debugf("no packets sent, target: %v", target)
 		fields["result_code"] = 2
 		return
 	}
 
 	if stats.PacketsRecv == 0 {
-		if ins.DebugMod {
-			log.Println("D! no packets received, target:", target)
-		}
+		logx.Debugf("no packets received, target: %v", target)
 		fields["result_code"] = 1
 		fields["minimum_response_ms"] = float64(-1)
 		fields["average_response_ms"] = float64(-1)
@@ -336,7 +328,7 @@ func hostPinger(binary string, timeout float64, args ...string) (string, error) 
 
 	err, to := cmdx.RunTimeout(cmd, time.Second*time.Duration(timeout+5))
 	if to {
-		log.Printf("E! run command: %s timeout", strings.Join(cmd.Args, " "))
+		logx.Errorf("run command: %s timeout", strings.Join(cmd.Args, " "))
 		return stderr.String(), errors.New("run command timeout")
 	}
 	return stdout.String(), err

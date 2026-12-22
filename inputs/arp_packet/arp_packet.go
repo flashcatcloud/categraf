@@ -6,7 +6,6 @@ package arp_packet
 import (
 	"errors"
 	"fmt"
-	"log"
 	"net"
 	"sync"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/inputs/arp_packet/capture"
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/types"
 	"github.com/google/gopacket/pcap"
 )
@@ -102,6 +102,7 @@ func (ins *Instance) GetInterfaceIpv4Addr(interfaceName string) (addr string, er
 	}
 	return ipv4Addr.String(), nil
 }
+
 // Init returns types.ErrInstancesEmpty only for an instance without a
 // device. Any other failure is a real error, so that a reload with a broken
 // edit keeps the running instance instead of treating the input as empty.
@@ -112,22 +113,22 @@ func (ins *Instance) Init() error {
 	var err error
 	ins.localIP, err = ins.GetInterfaceIpv4Addr(ins.Ethdevice)
 	if err != nil {
-		log.Println("E!", err)
+		logx.Errorf("%v", err)
 		return err
 	}
 	// Open device
 	handle, err := pcap.OpenLive(ins.Ethdevice, snapshotLen, promiscuous, readTimeout)
 	if err != nil {
-		log.Println("E!", err)
+		logx.Errorf("%v", err)
 		return err
 	}
 	if err = handle.SetBPFFilter("arp"); err != nil {
 		handle.Close()
-		log.Println("E! arp_packet: cannot set filter on", ins.Ethdevice, ":", err)
+		logx.Errorf("arp_packet: cannot set filter on %v : %v", ins.Ethdevice, err)
 		return err
 	}
 	ins.capture = capture.Start(handle, handle.LinkType(), ins.localIP)
-	log.Println("I! start arp stat")
+	logx.Info("start arp stat")
 	return nil
 }
 

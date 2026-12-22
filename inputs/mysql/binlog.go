@@ -2,10 +2,10 @@ package mysql
 
 import (
 	"database/sql"
-	"log"
 	"strconv"
 	"strings"
 
+	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/tagx"
 	"flashcat.cloud/categraf/types"
 )
@@ -17,7 +17,7 @@ func (ins *Instance) gatherBinlog(slist *types.SampleList, db *sql.DB, globalTag
 	var logBin uint8
 	err := db.QueryRow(`SELECT @@log_bin`).Scan(&logBin)
 	if err != nil {
-		log.Println("E! failed to query SELECT @@log_bin:", err)
+		logx.Errorf("failed to query SELECT @@log_bin: %v", err)
 		return
 	}
 
@@ -28,7 +28,7 @@ func (ins *Instance) gatherBinlog(slist *types.SampleList, db *sql.DB, globalTag
 
 	rows, err := db.Query(`SHOW BINARY LOGS`)
 	if err != nil {
-		log.Println("E! failed to query SHOW BINARY LOGS:", err)
+		logx.Errorf("failed to query SHOW BINARY LOGS: %v", err)
 		return
 	}
 
@@ -36,7 +36,7 @@ func (ins *Instance) gatherBinlog(slist *types.SampleList, db *sql.DB, globalTag
 
 	columns, err := rows.Columns()
 	if err != nil {
-		log.Println("E! failed to get columns:", err)
+		logx.Errorf("failed to get columns: %v", err)
 		return
 	}
 
@@ -65,7 +65,7 @@ func (ins *Instance) gatherBinlog(slist *types.SampleList, db *sql.DB, globalTag
 				return
 			}
 		default:
-			log.Println("E! invalid number of columns:", columnCount)
+			logx.Errorf("invalid number of columns: %v", columnCount)
 		}
 
 		size += filesize
