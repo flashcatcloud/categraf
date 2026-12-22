@@ -120,7 +120,7 @@ func (ins *Instance) chainList(table, chain string) (string, error) {
 	return string(out), err
 }
 
-var errParse = errors.New("Cannot parse iptables list information")
+var errParse = errors.New("cannot parse iptables list information")
 var chainNameRe = regexp.MustCompile(`^Chain\s+(\S+)`)
 var fieldsHeaderRe = regexp.MustCompile(`^\s*pkts\s+bytes\s+target`)
 var valuesRe = regexp.MustCompile(`^\s*(\d+)\s+(\d+)\s+(\w+).*?/\*\s*(.+?)\s*\*/\s*`)

@@ -104,7 +104,6 @@ func (p *Processor) processMessage(msg *message.Message) {
 		logx.Errorf("unable to encode msg %v", err)
 		return
 	}
-	logx.Debugf("log item: %s", content)
 	msg.Content = content
 	p.outputChan <- msg
 }

@@ -69,7 +69,7 @@ level = "info"
 
 其他变化：
 
-- `--debug` 原先打开的调试内容，包括 http_response 的请求和响应、snmp_zabbix 报文追踪、心跳请求体，现在 `level = "debug"` 时对所有插件输出，生产环境开启前请评估日志量。http_response 输出请求头和响应头时，`Cookie`、`Set-Cookie` 和名称含 `auth`、`token`、`secret`、`password`、`api-key`、`apikey` 的头（不区分大小写，含 `Authorization`）只记为 `<redacted>`。
-- 原先只在 `--debug` 下输出的日志改为 `DEBUG` 级别，原前缀为 `E!`、`W!`、`I!` 的也一样，例如“no instances for input”、x509_cert 的证书校验明细、procstat 的 md5 失败。`level = "debug"` 时同样输出，不再需要 `--inputs` 中包含 `heartbeat`、`logs-agent` 或 `prometheus`。
+- `--debug` 原先打开的调试内容，包括 http_response 的请求和响应、snmp_zabbix 报文追踪、心跳请求体，现在 `level = "debug"` 时对所有插件输出，生产环境开启前请评估日志量。http_response 的调试输出按以下规则脱敏：名称含 `auth`、`token`、`secret`、`passw`、`key`、`session`、`cookie`、`credential`、`signature` 的请求头和响应头（不区分大小写，含 `Authorization`、`Set-Cookie`、`X-Api-Key`）只记为 `<redacted>`；目标地址的 userinfo 和查询参数值记为 `xxxxx`；请求体只记录字节数。响应体仍会输出。
+- 原先只在 `--debug` 下输出的日志改为 `DEBUG` 级别，原前缀为 `E!`、`W!`、`I!` 的也一样，例如“no instances for input”、x509_cert 的证书校验明细、procstat 的 md5 失败。`level = "debug"` 时同样输出，不再需要 `--inputs` 中包含 `heartbeat`、`logs-agent` 或 `prometheus`。日志采集不再逐条输出采集到的日志内容和 Kafka 发送计数，避免采集 categraf 自身日志时循环写出。
 - 配置重载审计日志改为 `msg="config reload"`，`source`、`result`、`reason`、`changed`、`deferred`、`degraded` 为独立字段。按 `level=ERROR msg="config reload"` 过滤可找到失败的重载。成功的审计行为 `INFO`，`level` 为 `warn` 或 `error` 时不写出，请用 `categraf_config_reload_success_total` 指标确认，见 [重载主配置](config-reload.md)。
 - `cloudwatch` 的 `debug_mode` 追踪在进程级别为 `debug` 时开启，按 `DEBUG` 写出。`snmp_zabbix` 的 SNMP 报文追踪和 `modbus` 的连接追踪按 `DEBUG` 写出，重载切换级别后对已有连接立即生效。`modbus` 的 `debug_connection` 不再起作用。

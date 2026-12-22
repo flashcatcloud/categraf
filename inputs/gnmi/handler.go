@@ -125,9 +125,9 @@ func (h *handler) subscribeGNMI(ctx context.Context, slist *types.SampleList, tl
 		if h.trace {
 			buf, err := protojson.Marshal(reply)
 			if err != nil {
-				logx.Debugf("Marshal failed: %v", err)
+				logx.Warnf("Marshal failed: %v", err)
 			} else {
-				logx.Debugf("Got update_%v: %s", reply.GetUpdate().GetTimestamp(), string(buf))
+				logx.Infof("Got update_%v: %s", reply.GetUpdate().GetTimestamp(), string(buf))
 			}
 		}
 		if response, ok := reply.Response.(*gnmiLib.SubscribeResponse_Update); ok {

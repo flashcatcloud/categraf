@@ -92,7 +92,7 @@ func (ins *Instance) Init() error {
 	}
 
 	// log_level 只在配置时收紧进程级别，未配置时跟随 [log] level
-	var logger log.Logger = logx.GoKit(logx.Plugin(inputName))
+	logger := logx.GoKit(logx.Plugin(inputName))
 	if ins.LogLevel != "" {
 		logger = level.NewFilter(logger, getLevelFilter(ins.LogLevel))
 	}

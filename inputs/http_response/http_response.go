@@ -261,7 +261,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 }
 
 func (ins *Instance) gather(slist *types.SampleList, target string) {
-	logx.Debugf("http_response... target: %v", target)
+	logx.Debugf("http_response... target: %v", redactedURL(target))
 
 	labels := map[string]string{"target": target}
 	fields := map[string]interface{}{}
@@ -301,6 +301,33 @@ func (ins *Instance) gather(slist *types.SampleList, target string) {
 	}
 }
 
+// redactedURL formats a target for the debug log, only when it is written,
+// without the userinfo and query values, which may carry credentials.
+type redactedURL string
+
+func (t redactedURL) String() string {
+	u, err := url.Parse(string(t))
+	if err != nil {
+		return "<invalid url>"
+	}
+	if u.User != nil {
+		u.User = url.User("xxxxx")
+	}
+	if u.RawQuery != "" {
+		params := strings.Split(u.RawQuery, "&")
+		for i, p := range params {
+			if k, _, ok := strings.Cut(p, "="); ok {
+				params[i] = k + "=xxxxx"
+			} else if p != "" {
+				params[i] = "xxxxx"
+			}
+		}
+		u.RawQuery = strings.Join(params, "&")
+	}
+	u.Fragment, u.RawFragment = "", ""
+	return u.String()
+}
+
 // redactedHeader formats a header for the debug log, only when it is written,
 // without the values of credentials such as Authorization, Cookie or API keys.
 type redactedHeader http.Header
@@ -318,10 +345,7 @@ func (h redactedHeader) String() string {
 
 func sensitiveHeader(name string) bool {
 	n := strings.ToLower(name)
-	if n == "cookie" || n == "set-cookie" {
-		return true
-	}
-	for _, s := range []string{"auth", "token", "secret", "password", "api-key", "apikey"} {
+	for _, s := range []string{"auth", "token", "secret", "passw", "key", "session", "cookie", "credential", "signature"} {
 		if strings.Contains(n, s) {
 			return true
 		}
@@ -358,10 +382,10 @@ func (ins *Instance) httpGather(target string) (map[string]string, map[string]in
 	}
 	ins.SetHeaders(request)
 
-	logx.Debugf(">>> %s %s", request.Method, target)
+	logx.Debugf(">>> %s %s", request.Method, redactedURL(target))
 	logx.Debugf(">>> Request Headers: %v", redactedHeader(request.Header))
 	if ins.Body != "" {
-		logx.Debugf(">>> Request Body: %s", ins.Body)
+		logx.Debugf(">>> Request Body: %d bytes", len(ins.Body))
 	}
 
 	timing := &requestTiming{}
@@ -372,7 +396,7 @@ func (ins *Instance) httpGather(target string) (map[string]string, map[string]in
 	timing.reqStart = start
 	if cli, ok := ins.client.(*http.Client); ok {
 		if transport, ok := cli.Transport.(*http.Transport); ok && transport.MaxIdleConnsPerHost <= 2 {
-			logx.Debugf("MaxIdleConnsPerHost is only %d for %s", transport.MaxIdleConnsPerHost, target)
+			logx.Debugf("MaxIdleConnsPerHost is only %d for %s", transport.MaxIdleConnsPerHost, redactedURL(target))
 		}
 	}
 
@@ -428,7 +452,7 @@ func (ins *Instance) httpGather(target string) (map[string]string, map[string]in
 	}
 
 	if duration > 200*time.Millisecond {
-		logx.Debugf("SLOW: %s took %v, connection_reused=%v", target, duration, timing.connReused)
+		logx.Debugf("SLOW: %s took %v, connection_reused=%v", redactedURL(target), duration, timing.connReused)
 	}
 
 	// check tls cert

@@ -26,13 +26,11 @@ type (
 	AsyncProducerWrapper struct {
 		asyncProducer sarama.AsyncProducer
 		stop          chan struct{}
-		counter       int64
 	}
 
 	SyncProducerWrapper struct {
 		syncProducer sarama.SyncProducer
 		stop         chan struct{}
-		counter      int64
 	}
 )
 
@@ -84,8 +82,7 @@ func (p *AsyncProducerWrapper) successWorker() {
 	for {
 		select {
 		case <-p.asyncProducer.Successes():
-			p.counter++
-			logx.Debugf("kafka producer message success, total:%d", p.counter)
+			// Drained so the producer does not block on Return.Successes.
 		case <-p.stop:
 			return
 		}
@@ -94,10 +91,6 @@ func (p *AsyncProducerWrapper) successWorker() {
 
 func (p *SyncProducerWrapper) Send(msg *sarama.ProducerMessage) error {
 	_, _, err := p.syncProducer.SendMessage(msg)
-	if err == nil {
-		p.counter++
-		logx.Debugf("kafka producer message success, total:%d", p.counter)
-	}
 	return err
 }
 
