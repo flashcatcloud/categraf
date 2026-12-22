@@ -113,15 +113,11 @@ func (m *Manager) dataPointConverter(metricName, ns, datapoints string) ([]types
 
 func (m *Manager) requestDebugLog(req *cms20190101.DescribeMetricListRequest, resp *cms20190101.DescribeMetricListResponse, page int, cost time.Duration) {
 	var reqid, token string
-	if resp.Body != nil {
-		if resp.Body.RequestId != nil {
-			reqid = *resp.Body.RequestId
-		}
-		if resp.Body.NextToken != nil {
-			token = *resp.Body.NextToken
-		}
+	if resp != nil && resp.Body != nil {
+		reqid = tea.StringValue(resp.Body.RequestId)
+		token = tea.StringValue(resp.Body.NextToken)
 	}
-	logx.Debugf("cms.DescribeMetricList request took %s, namespace:%s, metric name:%s, page:%d, request id:%s, next token:%s", cost, *req.Namespace, *req.MetricName, page, reqid, token)
+	logx.Debugf("cms.DescribeMetricList request took %s, namespace:%s, metric name:%s, page:%d, request id:%s, next token:%s", cost, tea.StringValue(req.Namespace), tea.StringValue(req.MetricName), page, reqid, token)
 }
 
 func (m *Manager) GetMetric(ctx context.Context, req *cms20190101.DescribeMetricListRequest, lmtr *limiter.RateLimiter) (int, []types.Point, error) {
