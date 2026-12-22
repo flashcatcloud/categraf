@@ -142,12 +142,24 @@ func NewDecoderWithEndLineMatcher(source *config.LogSource, parser parser.Parser
 	}
 
 	if parser.SupportsPartialLine() {
-		lineParser = NewMultiLineParser(config.AggregationTimeout(), parser, lineHandler, lineLimit)
+		p := NewMultiLineParser(config.AggregationTimeout(), parser, lineHandler, lineLimit)
+		p.parseErrors.source = sourceName(source)
+		lineParser = p
 	} else {
-		lineParser = NewSingleLineParser(parser, lineHandler)
+		p := NewSingleLineParser(parser, lineHandler)
+		p.parseErrors.source = sourceName(source)
+		lineParser = p
 	}
 
 	return New(inputChan, outputChan, lineParser, lineLimit, matcher, detectedPattern)
+}
+
+// sourceName identifies a source in the log: file items often have no name.
+func sourceName(source *config.LogSource) string {
+	if source.Name != "" {
+		return source.Name
+	}
+	return source.Config.Path
 }
 
 func buildAutoMultilineHandlerFromConfig(outputChan chan *Message, lineLimit int, source *config.LogSource, detectedPattern *DetectedPattern) *AutoMultilineHandler {

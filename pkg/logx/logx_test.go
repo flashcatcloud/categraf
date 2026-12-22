@@ -152,6 +152,23 @@ func TestStandardLogRouted(t *testing.T) {
 	}
 }
 
+// Lines of the standard log package are written at every process level.
+func TestStandardLogNotFiltered(t *testing.T) {
+	buf := capture(t, slog.LevelInfo)
+	for l, want := range map[slog.Level]string{
+		slog.LevelDebug: "level=INFO", slog.LevelInfo: "level=INFO",
+		slog.LevelWarn: "level=WARN", slog.LevelError: "level=ERROR",
+	} {
+		buf.Reset()
+		SetLevel(l)
+		log.Print("from a dependency")
+		ls := lines(t, buf)
+		if len(ls) != 1 || !strings.Contains(ls[0], want+` msg="from a dependency"`) {
+			t.Fatalf("at %v: unexpected lines: %q", l, ls)
+		}
+	}
+}
+
 func TestLogrusBridge(t *testing.T) {
 	buf := capture(t, slog.LevelInfo)
 	l := Logrus(Plugin("mongodb"), logrus.DebugLevel)

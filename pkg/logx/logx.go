@@ -53,6 +53,10 @@ func ParseLevel(s string) (slog.Level, error) {
 
 // SetLevel sets the lowest level written.
 func SetLevel(l slog.Level) {
+	// The standard log package has no levels and its lines include panics
+	// recovered by net/http and the last words of log.Fatal in dependencies.
+	// Log them at the process level, at least info, so that none is filtered.
+	slog.SetLogLoggerLevel(max(l, slog.LevelInfo))
 	level.Set(l)
 	syncLogrusLevel(l)
 }

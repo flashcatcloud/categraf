@@ -167,6 +167,8 @@ func openFalcon(c *gin.Context) {
 		succ int
 		msg  = "data pushed to queue"
 		ts   = time.Now().Unix()
+		// firstErr is why the first dropped sample was rejected.
+		firstErr error
 	)
 
 	ignoreHostname := settings(c).IgnoreHostname || QueryBoolWithValues("ignore_hostname")(c)
@@ -175,12 +177,18 @@ func openFalcon(c *gin.Context) {
 	series := make([]prompb.TimeSeries, 0, count)
 	for i := 0; i < count; i++ {
 		if err := arr[i].Clean(ts); err != nil {
+			if fail == 0 {
+				firstErr = err
+			}
 			fail++
 			continue
 		}
 
 		pt, _, err := arr[i].ToProm()
 		if err != nil {
+			if fail == 0 {
+				firstErr = err
+			}
 			fail++
 			continue
 		}
@@ -208,6 +216,7 @@ func openFalcon(c *gin.Context) {
 	}
 
 	if fail > 0 {
+		logx.Warnf("falcon push: dropped %d of %d samples, first error: %v", fail, count, firstErr)
 		logx.Debugf("falcon forwarder error, message: %v", string(bytes))
 	}
 
