@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -576,7 +575,7 @@ func (ma *MetricsAgent) trackStopped(r *InputReader, name, key string) {
 		}
 		// An HTTP provider input runs one reader per fragment.
 		if s := ma.schedules[name]; last > s.lastStart {
-			ma.schedules[name] = readerSchedule{lastStart: last, runCounter: atomic.LoadUint64(&r.runCounter)}
+			ma.schedules[name] = readerSchedule{lastStart: last, runCounter: r.runCounter.Load()}
 		}
 	}
 	if ma.stopped == nil {
@@ -782,11 +781,11 @@ func (ma *MetricsAgent) startReader(name, sum string, input inputs.Input, files 
 	running, _ := ma.InputReaders.GetInput(name)
 	for _, r := range running {
 		if last := r.lastStart.Load(); last > s.lastStart {
-			s = readerSchedule{lastStart: last, runCounter: atomic.LoadUint64(&r.runCounter)}
+			s = readerSchedule{lastStart: last, runCounter: r.runCounter.Load()}
 		}
 	}
 	reader.lastStart.Store(s.lastStart)
-	reader.runCounter = s.runCounter
+	reader.runCounter.Store(s.runCounter)
 	if provider, _ := inputs.ParseInputName(name); provider == "local" {
 		reader.checksum = inputChecksum(files)
 		reader.localFiles = slices.Clone(files)
@@ -973,8 +972,7 @@ func inputFailure(name, reason, outcome string) error {
 // quote addresses, DSNs or credentials. System errors such as "address
 // already in use" are kept.
 func initFailureReason(err error) string {
-	var errno syscall.Errno
-	if errors.As(err, &errno) {
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
 		return "initialization failed: " + errno.Error()
 	}
 	return fmt.Sprintf("initialization failed (%T)", err)

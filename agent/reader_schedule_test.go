@@ -4,7 +4,6 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -116,7 +115,7 @@ func TestReplacedInputKeepsSchedule(t *testing.T) {
 func TestRebuiltInputKeepsSchedule(t *testing.T) {
 	a, l, mainPath, _ := startScheduleAgent(t, "tag='v1'")
 	before := localReader(a, scheduleInput)
-	atomic.StoreUint64(&before.runCounter, 7)
+	before.runCounter.Store(7)
 	time.Sleep(200 * time.Millisecond)
 	writeFile(t, mainPath, "[global]\nhostname='h2'")
 	if err := a.Reload(); err != nil {
@@ -127,7 +126,7 @@ func TestRebuiltInputKeepsSchedule(t *testing.T) {
 		t.Fatal("hostname change did not rebuild the input")
 	}
 	// interval_times counts runs across the rebuild, keeping its phase.
-	if got := atomic.LoadUint64(&after.runCounter); got < 7 {
+	if got := after.runCounter.Load(); got < 7 {
 		t.Fatalf("runCounter=%d, want 7 carried over", got)
 	}
 	// The rebuilt reader reads the same files: its first gather is the
@@ -156,12 +155,12 @@ func TestReplacementStartedBeforeStopKeepsSchedule(t *testing.T) {
 	ma := a.agents[metricsModule].(*MetricsAgent)
 	name := "local." + scheduleInput
 	old := localReader(a, scheduleInput)
-	atomic.StoreUint64(&old.runCounter, 7)
+	old.runCounter.Store(7)
 	in := &scheduleTestInput{log: l, Tag: "v2"}
 	in.Interval = config.Duration(scheduleInterval)
 	r := ma.startReader(name, "v2", in, nil)
 	ma.DeregisterInput(name, "default")
-	if got := atomic.LoadUint64(&r.runCounter); got < 7 {
+	if got := r.runCounter.Load(); got < 7 {
 		t.Fatalf("runCounter=%d, want 7 carried over", got)
 	}
 	checkContinuesSchedule(t, l)
@@ -190,7 +189,7 @@ func TestReplacedAgentHandsOverSchedules(t *testing.T) {
 	a, l, _, _ := startScheduleAgent(t, "tag='v1'")
 	ma := a.agents[metricsModule].(*MetricsAgent)
 	old := localReader(a, scheduleInput)
-	atomic.StoreUint64(&old.runCounter, 7)
+	old.runCounter.Store(7)
 	ma.DeregisterInput("local."+scheduleInput, "")
 	next := &MetricsAgent{InputReaders: NewReaders()}
 	next.inheritSchedules(ma)
@@ -201,7 +200,7 @@ func TestReplacedAgentHandsOverSchedules(t *testing.T) {
 		next.DeregisterInput("local."+scheduleInput, "")
 		next.WaitStopped(5 * time.Second)
 	})
-	if got := atomic.LoadUint64(&r.runCounter); got < 7 {
+	if got := r.runCounter.Load(); got < 7 {
 		t.Fatalf("runCounter=%d, want 7 carried over", got)
 	}
 	checkContinuesSchedule(t, l)

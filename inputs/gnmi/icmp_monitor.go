@@ -69,9 +69,7 @@ func (m *icmpMonitor) run(ctx context.Context) {
 	done := make(chan string, workers)
 	var wg sync.WaitGroup
 	for range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for {
 				select {
 				case <-ctx.Done():
@@ -93,7 +91,7 @@ func (m *icmpMonitor) run(ctx context.Context) {
 					}
 				}
 			}
-		}()
+		})
 	}
 	defer func() { close(jobs); wg.Wait() }()
 	due := make(map[string]time.Time)

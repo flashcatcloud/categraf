@@ -111,8 +111,7 @@ func Reload(source string, prepare func(previous, target *ConfigType) (apply fun
 	old := Config.Load()
 	candidate, err := startup.readMain(source == WatchSource)
 	if err != nil {
-		var pathErr *fs.PathError
-		if errors.Is(err, ErrFileRead) || errors.As(err, &pathErr) {
+		if _, ok := errors.AsType[*fs.PathError](err); ok || errors.Is(err, ErrFileRead) {
 			return ErrFileRead
 		}
 		if errors.Is(err, cfg.ErrEmptyMain) {
@@ -198,8 +197,7 @@ func Reload(source string, prepare func(previous, target *ConfigType) (apply fun
 	}
 	apply, err := prepare(old, &next)
 	if err != nil {
-		var reason *PrepareError
-		if errors.As(err, &reason) {
+		if reason, ok := errors.AsType[*PrepareError](err); ok {
 			return reason
 		}
 		return errors.New("module preparation failed, previous configuration retained")

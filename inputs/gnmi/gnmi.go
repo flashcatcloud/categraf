@@ -280,8 +280,7 @@ func (c *Instance) Init() error {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	c.cancel = cancel
-	c.wg.Add(1)
-	go func() { defer c.wg.Done(); c.run(ctx) }()
+	c.wg.Go(func() { c.run(ctx) })
 	return nil
 }
 

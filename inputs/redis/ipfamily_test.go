@@ -74,17 +74,13 @@ func redisServer6(t *testing.T) string {
 		_ = listener.Close()
 		wg.Wait()
 	})
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for {
 			conn, err := listener.Accept()
 			if err != nil {
 				return
 			}
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				defer conn.Close()
 				_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 				command, err := readRESPCommand(bufio.NewReader(conn))
@@ -93,9 +89,9 @@ func redisServer6(t *testing.T) string {
 					return
 				}
 				_, _ = fmt.Fprint(conn, "+PONG\r\n")
-			}()
+			})
 		}
-	}()
+	})
 	return listener.Addr().String()
 }
 

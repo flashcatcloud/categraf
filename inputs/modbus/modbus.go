@@ -351,8 +351,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 		logx.Debug("reading slave", "slave_id", slaveID, "controller", ins.Controller)
 		if err := ins.readSlaveData(slaveID, requests); err != nil {
 			logx.Error("slave read failed", "slave_id", slaveID, "controller", ins.Controller, "error", err)
-			var mbErr *mb.Error
-			if !errors.As(err, &mbErr) || mbErr.ExceptionCode != mb.ExceptionCodeServerDeviceBusy {
+			if mbErr, ok := errors.AsType[*mb.Error](err); !ok || mbErr.ExceptionCode != mb.ExceptionCodeServerDeviceBusy {
 				logx.Debug("reconnecting", "controller", ins.Controller)
 				if err := ins.disconnect(); err != nil {
 					logx.Error("disconnecting failed", "controller", ins.Controller, "error", err)
@@ -406,8 +405,7 @@ func (ins *Instance) readSlaveData(slaveID byte, requests requestSet) error {
 			return nil
 		}
 
-		var mbErr *mb.Error
-		if !errors.As(err, &mbErr) || mbErr.ExceptionCode != mb.ExceptionCodeServerDeviceBusy {
+		if mbErr, ok := errors.AsType[*mb.Error](err); !ok || mbErr.ExceptionCode != mb.ExceptionCodeServerDeviceBusy {
 			return err
 		}
 

@@ -1068,7 +1068,7 @@ func (e *Endpoint) collectResource(ctx context.Context, resourceType string, sli
 	}
 	logx.Debugf("Collecting metrics for %d objects of type %s for %s", len(res.objects), resourceType, e.URL.Host)
 
-	count := int64(0)
+	var count atomic.Int64
 
 	var tsMux sync.Mutex
 	latestSample := time.Time{}
@@ -1082,7 +1082,7 @@ func (e *Endpoint) collectResource(ctx context.Context, resourceType string, sli
 				return
 			}
 			logx.Debugf("CollectChunk for %s returned %d metrics", resourceType, n)
-			atomic.AddInt64(&count, int64(n))
+			count.Add(int64(n))
 			tsMux.Lock()
 			defer tsMux.Unlock()
 			if localLatest.After(latestSample) && !localLatest.IsZero() {
@@ -1093,7 +1093,7 @@ func (e *Endpoint) collectResource(ctx context.Context, resourceType string, sli
 	if !latestSample.IsZero() {
 		res.latestSample = latestSample
 	}
-	logx.Debugf("discovered_objects  type is : %s   and number is : %d", resourceType, count)
+	logx.Debugf("discovered_objects  type is : %s   and number is : %d", resourceType, count.Load())
 
 	return nil
 }

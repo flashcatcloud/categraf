@@ -23,7 +23,7 @@ import (
 )
 
 var (
-	pprofStart          uint32
+	pprofStart          atomic.Uint32
 	flagWinSvcName      = flag.String("win-service-name", "categraf", "Set windows service name")
 	flagWinSvcDesc      = flag.String("win-service-desc", "Categraf", "Set windows service description")
 	flagWinSvcInstall   = flag.Bool("win-service-install", false, "Install windows service")
@@ -214,7 +214,7 @@ func profile() {
 		case <-ticker.C:
 			file := filepath.Join(config.Config.Load().ConfigDir, ".pprof")
 			if _, err := os.Stat(file); err == nil {
-				if !atomic.CompareAndSwapUint32(&pprofStart, 0, 1) {
+				if !pprofStart.CompareAndSwap(0, 1) {
 					return
 				}
 				go pprof.Go()

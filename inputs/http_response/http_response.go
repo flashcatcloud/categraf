@@ -413,22 +413,17 @@ func (ins *Instance) httpGather(target string) (map[string]string, map[string]an
 		// metric: result_code
 		fields["result_code"] = ConnectionFailed
 
-		var netError net.Error
-		if errors.As(err, &netError) && netError.Timeout() {
+		if netError, ok := errors.AsType[net.Error](err); ok && netError.Timeout() {
 			fields["result_code"] = Timeout
 			return tags, fields, nil
 		}
 
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
-			var opErr *net.OpError
-			if errors.As(urlErr, &opErr) {
-				var dnsErr *net.DNSError
-				var parseErr *net.ParseError
-				if errors.As(opErr, &dnsErr) {
+		if urlErr, ok := errors.AsType[*url.Error](err); ok {
+			if opErr, ok := errors.AsType[*net.OpError](urlErr); ok {
+				if _, ok := errors.AsType[*net.DNSError](opErr); ok {
 					fields["result_code"] = DNSError
 					return tags, fields, nil
-				} else if errors.As(opErr, &parseErr) {
+				} else if _, ok := errors.AsType[*net.ParseError](opErr); ok {
 					fields["result_code"] = AddressError
 					return tags, fields, nil
 				}

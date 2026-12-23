@@ -96,14 +96,12 @@ func TestICMPMonitorConcurrentSnapshots(t *testing.T) {
 	m := newICMPMonitor([]string{"a"}, icmpOptions{Count: 3}, time.Second, 1, nil)
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range 100 {
 				m.store("a", icmpResult{Sent: 3, Received: 3}, nil, time.Now())
 				m.snapshot("a")
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }

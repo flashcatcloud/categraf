@@ -46,12 +46,10 @@ func TestCloseCliWaitsForConcurrentCalls(t *testing.T) {
 	errs := make(chan error, callers)
 	var calls sync.WaitGroup
 	for range callers {
-		calls.Add(1)
-		go func() {
-			defer calls.Done()
+		calls.Go(func() {
 			var reply bool
 			errs <- Call("Blocking.Block", struct{}{}, &reply)
-		}()
+		})
 	}
 	for range callers {
 		select {

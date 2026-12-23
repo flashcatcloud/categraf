@@ -240,12 +240,10 @@ func TestStopAndKillAfterWaitDoNotOverrideNaturalCompletion(t *testing.T) {
 		}()
 		var terminators sync.WaitGroup
 		for range 10 {
-			terminators.Add(1)
-			go func() {
-				defer terminators.Done()
+			terminators.Go(func() {
 				task.kill()
 				_ = task.stop()
-			}()
+			})
 		}
 		terminators.Wait()
 		close(finishWaitHandling)
@@ -300,14 +298,12 @@ func TestTaskOutputWriterConcurrentAccess(t *testing.T) {
 	writer := taskOutputWriter{task: task}
 	var wg sync.WaitGroup
 	for range 20 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range 100 {
 				_, _ = writer.Write([]byte("x"))
 				_ = task.GetStdout()
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if got := len(task.GetStdout()); got != 2000 {

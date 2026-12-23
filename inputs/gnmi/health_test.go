@@ -147,16 +147,14 @@ func TestSessionHealthConcurrent(t *testing.T) {
 	var s sessionHealth
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range 100 {
 				g := s.beginAttempt()
 				s.observe(g, time.Unix(10, 0), true)
 				s.snapshot()
 				s.finish(g)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if got := s.snapshot(); got.Reconnects != 799 || got.Up {

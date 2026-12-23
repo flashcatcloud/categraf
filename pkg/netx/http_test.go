@@ -162,9 +162,7 @@ func TestHTTPTransportSharedHTTP2(t *testing.T) {
 	defer original.CloseIdleConnections()
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			transport := HTTPTransportFromEnv(original)
 			transport.TLSClientConfig.RootCAs = roots
 			client := &http.Client{Transport: transport, Timeout: 2 * time.Second}
@@ -178,7 +176,7 @@ func TestHTTPTransportSharedHTTP2(t *testing.T) {
 			if resp.ProtoMajor != 2 {
 				t.Errorf("negotiated %s", resp.Proto)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }

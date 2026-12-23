@@ -42,7 +42,7 @@ type provider struct {
 	endpoints                 *config.Endpoints
 
 	pipelines            []*Pipeline
-	currentPipelineIndex int32
+	currentPipelineIndex atomic.Int32
 	destinationsContext  *client.DestinationsContext
 
 	serverless bool
@@ -122,7 +122,7 @@ func (p *provider) NextPipelineChan() chan *message.Message {
 	if pipelinesLen == 0 {
 		return p.dropChan
 	}
-	index := uint32(atomic.AddInt32(&p.currentPipelineIndex, 1)) % uint32(pipelinesLen)
+	index := uint32(p.currentPipelineIndex.Add(1)) % uint32(pipelinesLen)
 	nextPipeline := p.pipelines[index]
 	return nextPipeline.InputChan
 }

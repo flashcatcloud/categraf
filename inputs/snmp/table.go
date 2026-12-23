@@ -565,8 +565,7 @@ func classifyFieldError(err error) string {
 	if isFatalSNMPError(err) {
 		return "fatal"
 	}
-	var crErr *convertRuleError
-	if errors.As(err, &crErr) {
+	if _, ok := errors.AsType[*convertRuleError](err); ok {
 		return "conversion"
 	}
 	if isPermanentSocketError(err) {
@@ -697,8 +696,7 @@ func isFatalSNMPError(err error) bool {
 	if err == nil {
 		return false
 	}
-	var fatalErr *fatalSNMPError
-	if errors.As(err, &fatalErr) {
+	if _, ok := errors.AsType[*fatalSNMPError](err); ok {
 		return true
 	}
 	return errors.Is(err, gosnmp.ErrUnknownSecurityLevel) ||
@@ -1098,8 +1096,7 @@ func (t Table) BuildResultWithCache(gs snmpConnection, walk bool, tr Translator,
 			fieldFetchSucceeded = err == nil
 			if err != nil {
 				// Our callback always wraps errors in a walkError.
-				var walkErr *walkError
-				if !errors.As(err, &walkErr) {
+				if walkErr, ok := errors.AsType[*walkError](err); !ok {
 					// Underlying SNMP walk error.
 					logx.Errorf("snmp walk error:%s, oid:%s", err, oid)
 					if isFatalSNMPError(err) {
@@ -1139,8 +1136,7 @@ func (t Table) BuildResultWithCache(gs snmpConnection, walk bool, tr Translator,
 					// Empty sentinel used to break the walk normally.
 					fieldFetchSucceeded = true
 				} else {
-					var ruleErr *convertRuleError
-					if errors.As(walkErr.err, &ruleErr) {
+					if _, ok := errors.AsType[*convertRuleError](walkErr.err); ok {
 						logx.Errorf("snmp walk error:%s, oid:%s", err, oid)
 						if !partial {
 							return emptyResult(), fmt.Errorf("performing bulk walk for field %s(%s): %w", f.Name, oid, err)

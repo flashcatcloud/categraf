@@ -383,9 +383,7 @@ func (hrp *HTTPProvider) Refresh() {
 }
 
 func (hrp *HTTPProvider) StartReloader() {
-	hrp.reloader.Add(1)
-	go func() {
-		defer hrp.reloader.Done()
+	hrp.reloader.Go(func() {
 		for {
 			hrp.settingsMu.Lock()
 			interval := time.Duration(hrp.ReloadInterval) * time.Second
@@ -406,7 +404,7 @@ func (hrp *HTTPProvider) StartReloader() {
 				hrp.applyChanges()
 			}
 		}
-	}()
+	})
 }
 
 // applyChanges starts the added configurations and stops the deleted ones

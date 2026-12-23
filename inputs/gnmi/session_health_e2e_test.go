@@ -1,7 +1,6 @@
 package gnmi
 
 import (
-	"context"
 	"flashcat.cloud/categraf/types"
 	"fmt"
 	g "github.com/openconfig/gnmi/proto/gnmi"
@@ -117,8 +116,7 @@ func TestSessionHealthE2E(t *testing.T) {
 			g.RegisterGNMIServer(server, s)
 			go server.Serve(ln)
 			defer server.Stop()
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
+			ctx := t.Context()
 			health := &sessionHealth{}
 			h := &handler{address: ln.Addr().String(), health: health, tagStore: newTagStore(nil)}
 			done := make(chan error, 1)

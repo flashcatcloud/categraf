@@ -451,11 +451,9 @@ func (e *Exporter) collect(ch chan<- prometheus.Metric) {
 
 	if !e.disableCalculateLagRate {
 		level.Info(e.logger).Log("msg", "Calculating consumergroup lag")
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			e.metricsForLag(ch)
-		}()
+		})
 		level.Debug(e.logger).Log("msg", "waiting for consumergroup lag estimation metric generation to complete")
 		wg.Wait()
 	}

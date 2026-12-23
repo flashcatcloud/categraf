@@ -228,9 +228,7 @@ func TestTailerIrreversibleDiscardWhenDownstreamRecoversAtTimeout(t *testing.T) 
 	var late []string
 	var wg sync.WaitGroup
 	stopReader := make(chan struct{})
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for {
 			select {
 			case m := <-outputChan:
@@ -239,7 +237,7 @@ func TestTailerIrreversibleDiscardWhenDownstreamRecoversAtTimeout(t *testing.T) 
 				return
 			}
 		}
-	}()
+	})
 
 	<-tailer.Done()
 	close(stopReader)
@@ -824,9 +822,7 @@ func TestTailerConcurrentSetDecodedOffsetAndForwardRace(t *testing.T) {
 
 	stopReset := make(chan struct{})
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for {
 			select {
 			case <-stopReset:
@@ -835,7 +831,7 @@ func TestTailerConcurrentSetDecodedOffsetAndForwardRace(t *testing.T) {
 				tailer.SetDecodedOffset(0)
 			}
 		}
-	}()
+	})
 
 	var count int
 	waitUntil(t, 2*time.Second, "receive 200 messages", func() bool {

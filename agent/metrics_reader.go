@@ -23,7 +23,7 @@ type InputReader struct {
 	input           inputs.Input
 	quitChan        chan struct{}
 	done            chan struct{} // closed when startInput returns
-	runCounter      uint64
+	runCounter      atomic.Uint64
 	intervalChanged chan struct{}
 	waitGroup       sync.WaitGroup
 	// lastStart is when the latest gather began, in Unix nanoseconds. A
@@ -130,7 +130,7 @@ func (r *InputReader) gatherOnce() {
 	concurrency := snapshot.Concurrency()
 	concurrencyLimiter := make(chan struct{}, concurrency)
 
-	atomic.AddUint64(&r.runCounter, 1)
+	r.runCounter.Add(1)
 
 	for i := range instances {
 		if !instances[i].Initialized() {
@@ -146,7 +146,7 @@ func (r *InputReader) gatherOnce() {
 
 			it := ins.GetIntervalTimes()
 			if it > 0 {
-				counter := atomic.LoadUint64(&r.runCounter)
+				counter := r.runCounter.Load()
 				if counter%uint64(it) != 0 {
 					return
 				}

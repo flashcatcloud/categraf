@@ -52,9 +52,7 @@ func TCPServer(t *testing.T, config *tls.Config, handler func(net.Conn)) string 
 			mu.Lock()
 			connections[conn] = true
 			mu.Unlock()
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				defer func() {
 					_ = conn.Close()
 					mu.Lock()
@@ -63,7 +61,7 @@ func TCPServer(t *testing.T, config *tls.Config, handler func(net.Conn)) string 
 				}()
 				_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 				handler(conn)
-			}()
+			})
 		}
 	}()
 	t.Cleanup(func() {
