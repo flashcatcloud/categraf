@@ -3,6 +3,7 @@ package snmp_zabbix
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"sync"
@@ -528,9 +529,7 @@ func (c *SNMPCollector) buildTags(agent string, item MonitorItem) map[string]str
 
 	if item.IsDiscovered && item.DiscoveryIndex != "" {
 		if cachedLabels := c.labelCache.Get(agent, item.DiscoveryRuleKey, item.DiscoveryIndex); cachedLabels != nil {
-			for key, value := range cachedLabels {
-				tags[key] = value
-			}
+			maps.Copy(tags, cachedLabels)
 		}
 	}
 
@@ -561,16 +560,10 @@ func (c *SNMPCollector) buildTags(agent string, item MonitorItem) map[string]str
 	if item.Name != "" {
 		tags["item"] = item.Name
 	}
-	for k, v := range item.Tags {
-		tags[k] = v
-	}
-	for k, v := range c.labels {
-		tags[k] = v
-	}
+	maps.Copy(tags, item.Tags)
+	maps.Copy(tags, c.labels)
 	if kvs, ok := c.mappings[agent]; ok {
-		for k, v := range kvs {
-			tags[k] = v
-		}
+		maps.Copy(tags, kvs)
 	}
 
 	return tags

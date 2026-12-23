@@ -3,6 +3,7 @@ package bind
 import (
 	"encoding/xml"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -67,9 +68,7 @@ func addXMLv2Counter(slist *types.SampleList, commonTags map[string]string, stat
 		tags := make(map[string]string)
 
 		// Create local copy of tags since maps are reference types
-		for k, v := range commonTags {
-			tags[k] = v
-		}
+		maps.Copy(tags, commonTags)
 
 		slist.PushSample("bind_counter", c.Name, c.Value, tags)
 	}

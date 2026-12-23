@@ -603,9 +603,7 @@ func (ma *MetricsAgent) WaitStopped(timeout time.Duration) {
 	}
 	ma.stoppedMu.Lock()
 	stopped := make(map[*InputReader]string, len(ma.stopped))
-	for r, k := range ma.stopped {
-		stopped[r] = k
-	}
+	maps.Copy(stopped, ma.stopped)
 	ma.stoppedMu.Unlock()
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()

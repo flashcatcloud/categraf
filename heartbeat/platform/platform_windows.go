@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -162,12 +163,12 @@ func GetArchInfo() (systemInfo map[string]any, err error) {
 }
 
 func convert_windows_string(winput []uint16) string {
-	var retstring string
+	var retstring strings.Builder
 	for i := range winput {
 		if winput[i] == 0 {
 			break
 		}
-		retstring += string(rune(winput[i]))
+		retstring.WriteString(string(rune(winput[i])))
 	}
-	return retstring
+	return retstring.String()
 }

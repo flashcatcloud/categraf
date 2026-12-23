@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"strings"
@@ -163,9 +164,7 @@ func (ins *Instance) buildPodMetrics(summaryMetrics *SummaryMetrics, podInfo []M
 					"container": container.Name,
 					"pod":       pod.PodRef.Name,
 				}
-				for k, v := range podLabels {
-					tags[k] = v
-				}
+				maps.Copy(tags, podLabels)
 				fields := make(map[string]any)
 				fields["pod_container_cpu_usage_nanocores"] = container.CPU.UsageNanoCores
 				fields["pod_container_cpu_usage_core_nanoseconds"] = container.CPU.UsageCoreNanoSeconds
@@ -192,9 +191,7 @@ func (ins *Instance) buildPodMetrics(summaryMetrics *SummaryMetrics, podInfo []M
 					"namespace": pod.PodRef.Namespace,
 					"volume":    volume.Name,
 				}
-				for k, v := range podLabels {
-					tags[k] = v
-				}
+				maps.Copy(tags, podLabels)
 				fields := make(map[string]any)
 				fields["pod_volume_available_bytes"] = volume.AvailableBytes
 				fields["pod_volume_capacity_bytes"] = volume.CapacityBytes
@@ -209,9 +206,7 @@ func (ins *Instance) buildPodMetrics(summaryMetrics *SummaryMetrics, podInfo []M
 				"pod":       pod.PodRef.Name,
 				"namespace": pod.PodRef.Namespace,
 			}
-			for k, v := range podLabels {
-				tags[k] = v
-			}
+			maps.Copy(tags, podLabels)
 			fields := make(map[string]any)
 			fields["pod_network_rx_bytes"] = pod.Network.RXBytes
 			fields["pod_network_rx_errors"] = pod.Network.RXErrors

@@ -1,6 +1,7 @@
 package types
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -38,9 +39,7 @@ func NewSample(prefix, metric string, value any, labels ...map[string]string) *S
 	}
 
 	for i := range labels {
-		for k, v := range labels[i] {
-			s.Labels[k] = v
-		}
+		maps.Copy(s.Labels, labels[i])
 	}
 
 	return s

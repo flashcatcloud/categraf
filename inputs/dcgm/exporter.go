@@ -285,8 +285,8 @@ func parseDeviceOptions(devices string) (dcgmexporter.DeviceOptions, error) {
 			// No range means all present devices of the type
 			indices = append(indices, -1)
 		} else {
-			numbers := strings.Split(letterAndRange[1], ",")
-			for _, numberOrRange := range numbers {
+			numbers := strings.SplitSeq(letterAndRange[1], ",")
+			for numberOrRange := range numbers {
 				rangeTokens := strings.Split(numberOrRange, "-")
 				rangeTokenCount := len(rangeTokens)
 				if rangeTokenCount > 2 {

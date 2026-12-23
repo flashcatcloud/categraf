@@ -1,6 +1,7 @@
 package filter
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/gobwas/glob"
@@ -25,13 +26,7 @@ func Compile(filters []string) (Filter, error) {
 	}
 
 	// check if we can compile a non-glob filter
-	noGlob := true
-	for _, filter := range filters {
-		if HasMeta(filter) {
-			noGlob = false
-			break
-		}
-	}
+	noGlob := !slices.ContainsFunc(filters, HasMeta)
 
 	switch {
 	case noGlob:

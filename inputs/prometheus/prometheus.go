@@ -3,6 +3,7 @@ package prometheus
 import (
 	"context"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -217,9 +218,7 @@ func (ins *Instance) gatherUrl(urlwg *sync.WaitGroup, slist *types.SampleList, u
 		return
 	}
 
-	for key, val := range uri.Tags {
-		labels[key] = val
-	}
+	maps.Copy(labels, uri.Tags)
 
 	res, err := ins.client.Do(req)
 	if err != nil {

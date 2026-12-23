@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -512,13 +513,7 @@ func (ins *Instance) shouldGatherExchange(exchangeName string) bool {
 		return true
 	}
 
-	for _, name := range ins.Exchanges {
-		if name == exchangeName {
-			return true
-		}
-	}
-
-	return false
+	return slices.Contains(ins.Exchanges, exchangeName)
 }
 
 func gatherFederationLinks(ins *Instance, slist *types.SampleList) {
@@ -703,13 +698,7 @@ func (ins *Instance) shouldGatherNode(node *Node) bool {
 		return true
 	}
 
-	for _, name := range ins.Nodes {
-		if name == node.Name {
-			return true
-		}
-	}
-
-	return false
+	return slices.Contains(ins.Nodes, node.Name)
 }
 
 func boolToInt(b bool) int64 {

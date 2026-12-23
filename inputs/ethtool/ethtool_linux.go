@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -254,13 +255,7 @@ func camelCase2SnakeCase(value string) string {
 }
 
 func inStringSlice(slice []string, value string) bool {
-	for _, item := range slice {
-		if item == value {
-			return true
-		}
-	}
-
-	return false
+	return slices.Contains(slice, value)
 }
 
 func isLoopback(iface NamespacedInterface) bool {

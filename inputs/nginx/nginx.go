@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -49,12 +50,8 @@ func (ngx *Nginx) GetInstances() []inputs.Instance {
 			ngx.Instances[i].Mappings = ngx.Mappings
 		} else {
 			m := make(map[string]map[string]string)
-			for k, v := range ngx.Mappings {
-				m[k] = v
-			}
-			for k, v := range ngx.Instances[i].Mappings {
-				m[k] = v
-			}
+			maps.Copy(m, ngx.Mappings)
+			maps.Copy(m, ngx.Instances[i].Mappings)
 			ngx.Instances[i].Mappings = m
 		}
 		ret[i] = ngx.Instances[i]
@@ -188,9 +185,7 @@ func (ins *Instance) gather(addr *url.URL, slist *types.SampleList) error {
 	tags := map[string]string{}
 	// Add extra tags in batches
 	if m, ok := ins.Mappings[addr.String()]; ok {
-		for k, v := range m {
-			tags[k] = v
-		}
+		maps.Copy(tags, m)
 	}
 
 	resp, err := ins.client.Do(request)

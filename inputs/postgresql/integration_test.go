@@ -111,7 +111,7 @@ func withConnectionOptions(t *testing.T, address, options string) string {
 			t.Fatal(err)
 		}
 		query := u.Query()
-		for _, option := range strings.Fields(options) {
+		for option := range strings.FieldsSeq(options) {
 			key, value, _ := strings.Cut(option, "=")
 			query.Set(key, value)
 		}

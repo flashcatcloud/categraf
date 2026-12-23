@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"math"
 	"net"
 	"regexp"
@@ -783,9 +784,7 @@ func (t Table) applyCachedDependency(opts tableBuildOptions, f Field, filterDepe
 			stats.recordCache("tag", result)
 		}
 		if ok {
-			for idx, v := range values {
-				ifv[idx] = v
-			}
+			maps.Copy(ifv, values)
 			cacheHit = true
 		}
 	}
@@ -865,9 +864,7 @@ func replaceStringMap(dst map[string]string, src map[string]string) {
 	for k := range dst {
 		delete(dst, k)
 	}
-	for k, v := range src {
-		dst[k] = v
-	}
+	maps.Copy(dst, src)
 }
 
 func dependencyTagString(v any) (string, bool) {
@@ -1259,17 +1256,11 @@ func (t Table) BuildResultWithCache(gs snmpConnection, walk bool, tr Translator,
 					Fields: map[string]any{},
 				}
 			}
-			for k, v := range fieldRow.Tags {
-				rtr.Tags[k] = v
-			}
-			for k, v := range fieldRow.Fields {
-				rtr.Fields[k] = v
-			}
+			maps.Copy(rtr.Tags, fieldRow.Tags)
+			maps.Copy(rtr.Fields, fieldRow.Fields)
 			rows[idx] = rtr
 		}
-		for k, v := range fieldSecIdxTab {
-			secIdxTab[k] = v
-		}
+		maps.Copy(secIdxTab, fieldSecIdxTab)
 		for idx := range fieldCurrentRows {
 			rowStateFor(idx).hasCurrentOrdinaryValue = true
 		}
@@ -1423,8 +1414,8 @@ func fieldNonStandardConvertInt64Strict(v string) (int64, error) {
 		{"mb", 1024 * 1024}, {"m", 1024 * 1024},
 		{"kb", 1024}, {"k", 1024},
 	} {
-		if strings.HasSuffix(lowerV, unit.suffix) {
-			numeric = strings.TrimSuffix(lowerV, unit.suffix)
+		if number, ok := strings.CutSuffix(lowerV, unit.suffix); ok {
+			numeric = number
 			multiplier = unit.multiplier
 			break
 		}
@@ -1735,21 +1726,21 @@ func byteConvert(str string) (any, error) {
 	if na := strings.TrimSpace(str); na == "N/A" || na == "" {
 		return 0, nil
 	}
-	var numericStr string
+	var numericStr strings.Builder
 	for _, char := range str {
 		if char >= '0' && char <= '9' || char == '.' {
-			numericStr += string(char)
+			numericStr.WriteString(string(char))
 		}
 	}
 
 	// 将字符串转换为浮点数
-	value, err := strconv.ParseFloat(numericStr, 64)
+	value, err := strconv.ParseFloat(numericStr.String(), 64)
 	if err != nil {
 		return nil, fmt.Errorf("invalid number part of %s", str)
 	}
 
 	// 解析单位并转换为字节数
-	unit := strings.ToUpper(strings.TrimSpace(strings.Trim(str, numericStr)))
+	unit := strings.ToUpper(strings.TrimSpace(strings.Trim(str, numericStr.String())))
 	var result float64
 	switch unit {
 	case "", "B":

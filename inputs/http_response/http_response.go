@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -231,12 +232,8 @@ func (h *HTTPResponse) GetInstances() []inputs.Instance {
 			h.Instances[i].Mappings = h.Mappings
 		} else {
 			m := make(map[string]map[string]string)
-			for k, v := range h.Mappings {
-				m[k] = v
-			}
-			for k, v := range h.Instances[i].Mappings {
-				m[k] = v
-			}
+			maps.Copy(m, h.Mappings)
+			maps.Copy(m, h.Instances[i].Mappings)
 			h.Instances[i].Mappings = m
 		}
 		ret[i] = h.Instances[i]
@@ -267,9 +264,7 @@ func (ins *Instance) gather(slist *types.SampleList, target string) {
 	fields := map[string]any{}
 	// Add extra tags in batches
 	if m, ok := ins.Mappings[target]; ok {
-		for k, v := range m {
-			labels[k] = v
-		}
+		maps.Copy(labels, m)
 	}
 
 	defer func() {
@@ -296,9 +291,7 @@ func (ins *Instance) gather(slist *types.SampleList, target string) {
 		logx.Errorf("failed to gather http target: %v error: %v", target, err)
 	}
 
-	for k, v := range returnTags {
-		labels[k] = v
-	}
+	maps.Copy(labels, returnTags)
 }
 
 // redactedURL formats a target for the debug log, only when it is written,

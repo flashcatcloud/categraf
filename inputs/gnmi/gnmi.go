@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -192,9 +193,7 @@ func (c *Instance) Init() error {
 
 	// Split the subscriptions into "normal" and "tag" subscription
 	// and prepare them.
-	for i := len(c.Subscriptions) - 1; i >= 0; i-- {
-		subscription := c.Subscriptions[i]
-
+	for i, subscription := range slices.Backward(c.Subscriptions) {
 		// Check the subscription
 		if subscription.Name == "" {
 			return fmt.Errorf("empty 'name' found for subscription %d", i+1)

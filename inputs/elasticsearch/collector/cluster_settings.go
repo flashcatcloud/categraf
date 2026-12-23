@@ -341,9 +341,7 @@ func getValueInBytes(value string) (float64, error) {
 	}
 
 	for _, uv := range unitValues {
-		if strings.HasSuffix(value, uv.unit) {
-			numberStr := strings.TrimSuffix(value, uv.unit)
-
+		if numberStr, ok := strings.CutSuffix(value, uv.unit); ok {
 			number, err := strconv.ParseFloat(numberStr, 64)
 			if err != nil {
 				return 0, err
@@ -356,8 +354,8 @@ func getValueInBytes(value string) (float64, error) {
 }
 
 func getValueAsRatio(value string) (float64, error) {
-	if strings.HasSuffix(value, "%") {
-		percentValue, err := strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(value, "%")))
+	if percentStr, ok := strings.CutSuffix(value, "%"); ok {
+		percentValue, err := strconv.Atoi(strings.TrimSpace(percentStr))
 		if err != nil {
 			return 0, err
 		}

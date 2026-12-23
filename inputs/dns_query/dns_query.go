@@ -3,6 +3,7 @@ package dns_query
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -233,9 +234,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 						status = 1
 
 						diffTags := make(map[string]string)
-						for k, v := range tags {
-							diffTags[k] = v
-						}
+						maps.Copy(diffTags, tags)
 						diffTags["diff"] = strings.Join(minus, ",")
 						diffTags["ips"] = strings.Join(ips, ",")
 						slist.PushSample(inputName, "status_change_detail", status, diffTags)

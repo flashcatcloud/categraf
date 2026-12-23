@@ -1,6 +1,7 @@
 package greenplum
 
 import (
+	"maps"
 	"os/exec"
 	"strings"
 
@@ -58,9 +59,7 @@ func (ins *Greenplum) Gather(slist *types.SampleList) {
 			"Datadir": gpstate[i*7+3],
 			"Port":    gpstate[i*7+4],
 		}
-		for tag, value := range tags {
-			gptags[tag] = value
-		}
+		maps.Copy(gptags, tags)
 		var status int32 = 0
 		var dataStatus int32 = 0
 		if gpstate[i*7+5] == "Passive" {

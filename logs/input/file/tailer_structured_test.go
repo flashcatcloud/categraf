@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -185,12 +186,7 @@ func TestPodSourceChangeWithoutFormatChange(t *testing.T) {
 }
 
 func containsTag(tags []string, want string) bool {
-	for _, tag := range tags {
-		if tag == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(tags, want)
 }
 
 // When a pod annotation becomes invalid the launcher refuses the replacement

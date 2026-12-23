@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -243,12 +244,7 @@ func NewEndpoint(ctx context.Context, parent *Instance, address *url.URL) (*Endp
 }
 
 func anythingEnabled(ex []string) bool {
-	for _, s := range ex {
-		if s == "*" {
-			return false
-		}
-	}
-	return true
+	return !slices.Contains(ex, "*")
 }
 
 func newFilterOrPanic(include []string, exclude []string) filter.Filter {

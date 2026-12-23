@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"path/filepath"
@@ -516,12 +517,8 @@ func (ins *Instance) collectFields(slist *types.SampleList, baseTags map[string]
 	for _, request := range requests {
 		for _, field := range request.fields {
 			finalTags := make(map[string]string, len(baseTags)+len(field.tags))
-			for k, v := range baseTags {
-				finalTags[k] = v
-			}
-			for k, v := range field.tags {
-				finalTags[k] = v
-			}
+			maps.Copy(finalTags, baseTags)
+			maps.Copy(finalTags, field.tags)
 
 			measurement := "modbus"
 			if field.measurement != "" {

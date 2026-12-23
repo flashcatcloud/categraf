@@ -4,6 +4,7 @@ import (
 	"container/heap"
 	"context"
 	"hash/fnv"
+	"maps"
 	"runtime/debug"
 	"sync"
 	"time"
@@ -479,8 +480,6 @@ func (s *ItemScheduler) CollectInternalMetrics(slist *types.SampleList) {
 // Actually it was local in this file.
 func copyTags(src map[string]string) map[string]string {
 	dst := make(map[string]string, len(src)+1)
-	for k, v := range src {
-		dst[k] = v
-	}
+	maps.Copy(dst, src)
 	return dst
 }

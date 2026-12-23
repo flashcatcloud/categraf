@@ -10,6 +10,7 @@ package message
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	logsconfig "flashcat.cloud/categraf/config/logs"
@@ -143,8 +144,8 @@ func (o *Origin) SetSource(source string) {
 
 // tagValue follows the same last-key-wins order as TagsToJsonString.
 func (o *Origin) tagValue(name string) string {
-	for i := len(o.mergedTags) - 1; i >= 0; i-- {
-		if key, value, ok := splitTag(o.mergedTags[i]); ok && key == name {
+	for _, tag := range slices.Backward(o.mergedTags) {
+		if key, value, ok := splitTag(tag); ok && key == name {
 			return value
 		}
 	}

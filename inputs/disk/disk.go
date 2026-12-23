@@ -1,6 +1,7 @@
 package disk
 
 import (
+	"slices"
 	"strings"
 
 	"flashcat.cloud/categraf/config"
@@ -116,10 +117,5 @@ func (opts MountOptions) Mode() string {
 }
 
 func (opts MountOptions) exists(opt string) bool {
-	for _, o := range opts {
-		if o == opt {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(opts, opt)
 }

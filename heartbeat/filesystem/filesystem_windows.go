@@ -7,6 +7,7 @@ package filesystem
 
 import (
 	"strconv"
+	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -39,14 +40,14 @@ func convert_windows_string_list(winput []uint16) []string {
 
 // as would this
 func convert_windows_string(winput []uint16) string {
-	var retstring string
+	var retstring strings.Builder
 	for i := range winput {
 		if winput[i] == 0 {
 			break
 		}
-		retstring += string(rune(winput[i]))
+		retstring.WriteString(string(rune(winput[i])))
 	}
-	return retstring
+	return retstring.String()
 }
 func getDiskSize(vol string) (size uint64, freespace uint64) {
 	var mod = syscall.NewLazyDLL("kernel32.dll")

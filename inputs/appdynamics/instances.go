@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -258,9 +259,7 @@ func (ins *Instance) gather(slist *types.SampleList, link string, labels map[str
 		logx.Errorf("failed to generate url label value: %v", err)
 		return
 	}
-	for k, v := range gTags {
-		labels[k] = v
-	}
+	maps.Copy(labels, gTags)
 
 	res, err := ins.client.Do(req)
 	if err != nil {

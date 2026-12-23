@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/url"
 	"strconv"
@@ -189,9 +190,7 @@ func convertSentinelInfoOutput(
 	rawFields := make(map[string]string)
 
 	tags := make(map[string]string, len(globalTags))
-	for k, v := range globalTags {
-		tags[k] = v
-	}
+	maps.Copy(tags, globalTags)
 
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -277,9 +276,7 @@ func convertSentinelSentinelsOutput(
 	sentinelMaster map[string]string,
 ) (map[string]string, map[string]any, error) {
 	tags := make(map[string]string, len(globalTags))
-	for k, v := range globalTags {
-		tags[k] = v
-	}
+	maps.Copy(tags, globalTags)
 
 	tags["sentinel_ip"] = sentinelMaster["ip"]
 	tags["sentinel_port"] = sentinelMaster["port"]
@@ -332,9 +329,7 @@ func convertSentinelReplicaOutput(
 	replica map[string]string,
 ) (map[string]string, map[string]any, error) {
 	tags := make(map[string]string, len(globalTags))
-	for k, v := range globalTags {
-		tags[k] = v
-	}
+	maps.Copy(tags, globalTags)
 
 	tags["replica_ip"] = replica["ip"]
 	tags["replica_port"] = replica["port"]
@@ -398,9 +393,7 @@ func convertSentinelMastersOutput(
 	quorumErr error,
 ) (map[string]string, map[string]any, error) {
 	tags := make(map[string]string, len(globalTags))
-	for k, v := range globalTags {
-		tags[k] = v
-	}
+	maps.Copy(tags, globalTags)
 
 	tags["master"] = master["name"]
 

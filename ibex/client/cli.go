@@ -106,7 +106,7 @@ func connect(ctx context.Context, s *Settings) *rpcClient {
 		}{conn, bufio.NewReader(conn), bufio.NewWriter(conn)}
 
 		var mh codec.MsgpackHandle
-		mh.MapType = reflect.TypeOf(map[string]any(nil))
+		mh.MapType = reflect.TypeFor[map[string]any]()
 
 		rpcCodec := codec.MsgpackSpecRpc.ClientCodec(bufConn, &mh)
 		c := rpc.NewClientWithCodec(rpcCodec)

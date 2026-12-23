@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 	"net"
 	"time"
 
@@ -336,9 +337,7 @@ func (s *Instance) accRow(query Query, slist *types.SampleList, row scanner, lab
 	// measurement: identified by the header
 	// tags: all other fields of type string
 	tags := map[string]string{}
-	for k, v := range labels {
-		tags[k] = v
-	}
+	maps.Copy(tags, labels)
 
 	var measurement string
 	for header, val := range columnMap {

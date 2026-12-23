@@ -246,8 +246,8 @@ func parseData(data []byte) *Msg {
 	}
 
 	msg.DeviceInfo = make(map[string]string, 2)
-	deviceInfo := bytes.Split(data[textEnd+1:dataLen-1], []byte("\n"))
-	for _, info := range deviceInfo {
+	deviceInfo := bytes.SplitSeq(data[textEnd+1:dataLen-1], []byte("\n"))
+	for info := range deviceInfo {
 		if info[0] != ' ' {
 			continue
 		}

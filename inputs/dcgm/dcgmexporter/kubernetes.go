@@ -184,7 +184,7 @@ func (p *PodMapper) toDeviceToPod(
 					} else if strings.Contains(deviceID, gkeVirtualGPUDeviceIDSeparator) {
 						deviceToPodMap[strings.Split(deviceID, gkeVirtualGPUDeviceIDSeparator)[0]] = podInfo
 					} else if strings.Contains(deviceID, "::") {
-						gpuInstanceID := strings.Split(deviceID, "::")[0]
+						gpuInstanceID, _, _ := strings.Cut(deviceID, "::")
 						deviceToPodMap[gpuInstanceID] = podInfo
 					}
 					// Default mapping between deviceID and pod information

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gogo/protobuf/proto"
@@ -72,10 +73,8 @@ type Option func(c *gin.Context) bool
 func QueryBoolWithValues(k string, vs ...string) Option {
 	return func(c *gin.Context) bool {
 		v := c.Query(k)
-		for _, vv := range vs {
-			if vv == v {
-				return true
-			}
+		if slices.Contains(vs, v) {
+			return true
 		}
 		return v == "true"
 	}

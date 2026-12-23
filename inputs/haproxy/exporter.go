@@ -266,7 +266,7 @@ func NewExporter(uri string, sslVerify, proxyFromEnv bool, selectedServerMetrics
 	}
 
 	excludedServerStatesMap := map[string]struct{}{}
-	for _, f := range strings.Split(excludedServerStates, ",") {
+	for f := range strings.SplitSeq(excludedServerStates, ",") {
 		excludedServerStatesMap[f] = struct{}{}
 	}
 
@@ -534,7 +534,7 @@ func filterServerMetrics(filter string) (map[int]metricInfo, error) {
 		return metrics, nil
 	}
 
-	for _, f := range strings.Split(filter, ",") {
+	for f := range strings.SplitSeq(filter, ",") {
 		field, err := strconv.Atoi(f)
 		if err != nil {
 			return nil, fmt.Errorf("invalid server metric field number: %v", f)

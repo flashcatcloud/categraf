@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"sync"
@@ -108,9 +109,7 @@ func (d *DiscoveryEngine) ExecuteDiscovery(ctx context.Context, agent string, ru
 			for _, item := range discoveryItems {
 				flatItem := make(map[string]string)
 				// 复制所有宏到顶层
-				for k, v := range item.Macros {
-					flatItem[k] = v
-				}
+				maps.Copy(flatItem, item.Macros)
 				flattenedData = append(flattenedData, flatItem)
 			}
 

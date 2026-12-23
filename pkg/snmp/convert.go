@@ -216,8 +216,8 @@ func convertIntString(value string) (int64, error) {
 		{"mb", 1024 * 1024}, {"m", 1024 * 1024},
 		{"kb", 1024}, {"k", 1024},
 	} {
-		if strings.HasSuffix(lower, unit.suffix) {
-			numeric = strings.TrimSuffix(lower, unit.suffix)
+		if number, ok := strings.CutSuffix(lower, unit.suffix); ok {
+			numeric = number
 			multiplier = unit.multiplier
 			break
 		}

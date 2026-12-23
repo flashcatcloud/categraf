@@ -2,6 +2,7 @@ package jolokia
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -65,13 +66,7 @@ func (pb *pointBuilder) extractTags(mbean string) map[string]string {
 }
 
 func (pb *pointBuilder) includeTag(tagName string) bool {
-	for _, t := range pb.metric.TagKeys {
-		if tagName == t {
-			return true
-		}
-	}
-
-	return false
+	return slices.Contains(pb.metric.TagKeys, tagName)
 }
 
 func (pb *pointBuilder) formatTagName(tagName string) string {
@@ -219,7 +214,7 @@ func makePropertyMap(mbean string) map[string]string {
 	if domain != "" && len(object) == 2 {
 		list := object[1]
 
-		for _, keyProperty := range strings.Split(list, ",") {
+		for keyProperty := range strings.SplitSeq(list, ",") {
 			pair := strings.SplitN(keyProperty, "=", 2)
 
 			if len(pair) != 2 {
@@ -249,7 +244,7 @@ func makeSubstitutionList(mbean string) []string {
 		subs = append(subs, domain)
 		list := object[1]
 
-		for _, keyProperty := range strings.Split(list, ",") {
+		for keyProperty := range strings.SplitSeq(list, ",") {
 			pair := strings.SplitN(keyProperty, "=", 2)
 
 			if len(pair) != 2 {

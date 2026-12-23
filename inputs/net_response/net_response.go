@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net"
 	"net/textproto"
@@ -136,20 +137,12 @@ func (n *NetResponse) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(n.Instances))
 	for i := 0; i < len(n.Instances); i++ {
 		m := make(map[string]map[string]string)
-		for k, v := range n.Mappings {
-			m[k] = v
-		}
-		for k, v := range n.Instances[i].Mappings {
-			m[k] = v
-		}
+		maps.Copy(m, n.Mappings)
+		maps.Copy(m, n.Instances[i].Mappings)
 		n.Instances[i].Mappings = m
 		labels := make(map[string]string)
-		for k, v := range n.GetLabels() {
-			labels[k] = v
-		}
-		for k, v := range n.Instances[i].GetLabels() {
-			labels[k] = v
-		}
+		maps.Copy(labels, n.GetLabels())
+		maps.Copy(labels, n.Instances[i].GetLabels())
 		n.Instances[i].Labels = labels
 		ret[i] = n.Instances[i]
 	}
@@ -178,9 +171,7 @@ func (ins *Instance) gather(slist *types.SampleList, target string) {
 	labels := map[string]string{"target": target}
 	fields := map[string]any{}
 	if m, ok := ins.Mappings[target]; ok {
-		for k, v := range m {
-			labels[k] = v
-		}
+		maps.Copy(labels, m)
 	}
 
 	defer func() {
@@ -211,9 +202,7 @@ func (ins *Instance) gather(slist *types.SampleList, target string) {
 		logx.Errorf("bad protocol, target: %v", target)
 	}
 
-	for k, v := range returnTags {
-		labels[k] = v
-	}
+	maps.Copy(labels, returnTags)
 }
 
 func (ins *Instance) TCPGather(address string) (map[string]string, map[string]any, error) {

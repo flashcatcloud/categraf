@@ -1,6 +1,7 @@
 package consul
 
 import (
+	"maps"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -351,7 +352,5 @@ func (ins *Instance) collectKeyValues(slist *types.SampleList) error {
 }
 
 func copyTags(dst, src map[string]string) {
-	for k, v := range src {
-		dst[k] = v
-	}
+	maps.Copy(dst, src)
 }

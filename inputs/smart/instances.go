@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -178,7 +179,7 @@ func (m *Instance) scanDevices(ignoreExcludes bool, scanArgs ...string) ([]strin
 		return []string{}, fmt.Errorf("failed to run command '%s %s': %w - %s", m.PathSmartctl, scanArgs, err, string(out))
 	}
 	var devices []string
-	for _, line := range strings.Split(string(out), "\n") {
+	for line := range strings.SplitSeq(string(out), "\n") {
 		dev := strings.Split(line, " ")
 		if len(dev) <= 1 {
 			continue
@@ -208,10 +209,8 @@ var runCmd = func(timeout config.Duration, sudo bool, command string, args ...st
 func excludedDev(excludes []string, deviceLine string) bool {
 	device := strings.Split(deviceLine, " ")
 	if len(device) != 0 {
-		for _, exclude := range excludes {
-			if device[0] == exclude {
-				return true
-			}
+		if slices.Contains(excludes, device[0]) {
+			return true
 		}
 	}
 	return false
@@ -415,7 +414,7 @@ func (m *Instance) gatherDisk(slist *types.SampleList, device string, wg *sync.W
 	}
 
 	deviceTags := map[string]string{}
-	deviceNode := strings.Split(device, " ")[0]
+	deviceNode, _, _ := strings.Cut(device, " ")
 	deviceTags["device"] = path.Base(deviceNode)
 	deviceFields := make(map[string]any)
 	deviceFields["exit_status"] = exitStatus
@@ -573,12 +572,7 @@ func exitStatus(err error) (int, error) {
 }
 
 func contains(args []string, element string) bool {
-	for _, arg := range args {
-		if arg == element {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(args, element)
 }
 
 func difference(a, b []string) []string {
@@ -726,7 +720,7 @@ func parsePercentageInt(fields, deviceFields map[string]any, metric, str string)
 
 func parseDataUnits(fields, deviceFields map[string]any, metric, str string) error {
 	// Remove everything after '['
-	units := strings.Split(str, "[")[0]
+	units, _, _ := strings.Cut(str, "[")
 	return parseCommaSeparatedInt(fields, deviceFields, metric, units)
 }
 

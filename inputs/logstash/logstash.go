@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -369,9 +370,7 @@ func (ins *Instance) gatherQueueStats(
 	queueTags := map[string]string{
 		"queue_type": queue.Type,
 	}
-	for tag, value := range tags {
-		queueTags[tag] = value
-	}
+	maps.Copy(queueTags, tags)
 
 	events := queue.Events
 	if queue.EventsCount != nil {
@@ -392,9 +391,7 @@ func (ins *Instance) gatherQueueStats(
 		if err != nil {
 			return err
 		}
-		for field, value := range jsonParser.Fields {
-			queueFields[field] = value
-		}
+		maps.Copy(queueFields, jsonParser.Fields)
 
 		if queue.MaxQueueSizeInBytes != nil {
 			queueFields["max_queue_size_in_bytes"] = *queue.MaxQueueSizeInBytes
@@ -474,9 +471,7 @@ func (ins *Instance) gatherPluginsStats(
 			"plugin_id":   plugin.ID,
 			"plugin_type": pluginType,
 		}
-		for tag, value := range tags {
-			pluginTags[tag] = value
-		}
+		maps.Copy(pluginTags, tags)
 		jsonParser := jsonx.JSONFlattener{}
 		err := jsonParser.FlattenJSON("", plugin.Events)
 		if err != nil {

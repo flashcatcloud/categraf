@@ -55,8 +55,7 @@ func findDockerNetworks(containerID string, pid int, container container.Summary
 	} else if netMode == containers.NoneNetworkMode {
 		logx.Debugf("Container %s is in network mode 'none', we will collect metrics for the whole host", containerID)
 		return []dockerNetwork{hostNetwork}
-	} else if strings.HasPrefix(netMode, "container:") {
-		netContainerID := strings.TrimPrefix(netMode, "container:")
+	} else if netContainerID, ok := strings.CutPrefix(netMode, "container:"); ok {
 		logx.Debugf("Container %s uses the network namespace of container:%s", containerID, netContainerID)
 		return []dockerNetwork{{routingContainerID: netContainerID}}
 	}

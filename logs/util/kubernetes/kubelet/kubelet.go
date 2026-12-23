@@ -383,8 +383,7 @@ func (ku *KubeUtil) GetPodFromUID(ctx context.Context, podUID string) (*kubernet
 // GetPodForEntityID returns a pointer to the pod that corresponds to an entity ID.
 // If the pod is not found it returns nil and an error.
 func (ku *KubeUtil) GetPodForEntityID(ctx context.Context, entityID string) (*kubernetes.Pod, error) {
-	if strings.HasPrefix(entityID, KubePodPrefix) {
-		uid := strings.TrimPrefix(entityID, KubePodPrefix)
+	if uid, ok := strings.CutPrefix(entityID, KubePodPrefix); ok {
 		return ku.GetPodFromUID(ctx, uid)
 	}
 	return ku.GetPodForContainerID(ctx, entityID)

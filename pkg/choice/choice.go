@@ -4,17 +4,13 @@ package choice
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
 // Contains return true if the choice in the list of choices.
 func Contains(choice string, choices []string) bool {
-	for _, item := range choices {
-		if item == choice {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(choices, choice)
 }
 
 // Contains return true if the choice in the list of choices.

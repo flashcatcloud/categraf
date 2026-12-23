@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"path"
 	"sort"
@@ -194,12 +195,8 @@ func (h *handler) handleSubscribeResponseUpdate(slist *types.SampleList, respons
 
 		// Prepare tags from prefix
 		tags := make(map[string]string, len(headerTags))
-		for key, val := range headerTags {
-			tags[key] = val
-		}
-		for key, val := range fullPath.Tags() {
-			tags[key] = val
-		}
+		maps.Copy(tags, headerTags)
+		maps.Copy(tags, fullPath.Tags())
 
 		// TODO: Handle each field individually to allow in-JSON tags
 		var tagUpdate bool
@@ -233,18 +230,12 @@ func (h *handler) handleSubscribeResponseUpdate(slist *types.SampleList, respons
 		// Prepare tags from prefix
 		fieldTags := field.path.Tags()
 		tags := make(map[string]string, len(headerTags)+len(fieldTags))
-		for key, val := range headerTags {
-			tags[key] = val
-		}
-		for key, val := range fieldTags {
-			tags[key] = val
-		}
+		maps.Copy(tags, headerTags)
+		maps.Copy(tags, fieldTags)
 
 		// Add the tags derived via tag-subscriptions
 		derivedTags, sourceKeys := h.tagStore.lookupWithSourceKeys(field.path, tags)
-		for k, v := range derivedTags {
-			tags[k] = v
-		}
+		maps.Copy(tags, derivedTags)
 		// Lookup uses the original keys. Only remove keys with a successful,
 		// unambiguous replacement after all tag subscriptions have been resolved.
 		for key := range sourceKeys {

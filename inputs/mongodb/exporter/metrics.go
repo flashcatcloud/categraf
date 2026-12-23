@@ -16,6 +16,7 @@
 package exporter
 
 import (
+	"maps"
 	"strings"
 	"time"
 
@@ -329,9 +330,7 @@ func makeMetrics(prefix string, m bson.M, labels map[string]string, compatibleMo
 func processSlice(prefix, k string, v []any, commonLabels map[string]string, compatibleMode bool) []prometheus.Metric {
 	metrics := make([]prometheus.Metric, 0)
 	labels := make(map[string]string)
-	for name, value := range commonLabels {
-		labels[name] = value
-	}
+	maps.Copy(labels, commonLabels)
 
 	for _, item := range v {
 		var s map[string]any

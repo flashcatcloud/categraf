@@ -3,6 +3,7 @@ package snmp_zabbix
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"sync"
@@ -62,12 +63,8 @@ func (s *SnmpZabbix) GetInstances() []inputs.Instance {
 			s.Instances[i].Mappings = s.Mappings
 		} else {
 			m := make(map[string]map[string]string)
-			for k, v := range s.Mappings {
-				m[k] = v
-			}
-			for k, v := range s.Instances[i].Mappings {
-				m[k] = v
-			}
+			maps.Copy(m, s.Mappings)
+			maps.Copy(m, s.Instances[i].Mappings)
 			s.Instances[i].Mappings = m
 		}
 		ret[i] = s.Instances[i]
@@ -575,9 +572,7 @@ func (s *Instance) getTemplateStaticItems() []MonitorItem {
 			for _, childKey := range childrenKeys {
 				// Copy visited map to allow shared dependencies (DAG) while preventing cycles in the current path.
 				childVisited := make(map[string]bool, len(visited))
-				for k, v := range visited {
-					childVisited[k] = v
-				}
+				maps.Copy(childVisited, visited)
 
 				childItem := buildTree(childKey, childVisited)
 				if childItem.Key != "" {

@@ -1,6 +1,8 @@
 package snmp
 
 import (
+	"maps"
+
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 )
@@ -93,12 +95,8 @@ func (s *Snmp) GetInstances() []inputs.Instance {
 			s.Instances[i].Mappings = s.Mappings
 		} else {
 			m := make(map[string]map[string]string)
-			for k, v := range s.Mappings {
-				m[k] = v
-			}
-			for k, v := range s.Instances[i].Mappings {
-				m[k] = v
-			}
+			maps.Copy(m, s.Mappings)
+			maps.Copy(m, s.Instances[i].Mappings)
 			s.Instances[i].Mappings = m
 		}
 		ret[i] = s.Instances[i]

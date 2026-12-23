@@ -184,10 +184,8 @@ func LinkIdExists(sysInfo *SystemInfo, linkId int) bool {
 
 func CPUCoreIdExists(sysInfo *SystemInfo, coreId int) bool {
 	for _, cpu := range sysInfo.CPUs {
-		for _, core := range cpu.Cores {
-			if core == uint(coreId) {
-				return true
-			}
+		if slices.Contains(cpu.Cores, uint(coreId)) {
+			return true
 		}
 	}
 	return false

@@ -627,8 +627,8 @@ func (m *SNMPClientManager) setPrivProtocol(client *gosnmp.GoSNMP, config *Agent
 
 func getHostFromAgentStr(agentStr string) string {
 	hostPort := agentStr
-	if idx := strings.Index(agentStr, "://"); idx != -1 {
-		hostPort = agentStr[idx+3:]
+	if _, rest, ok := strings.Cut(agentStr, "://"); ok {
+		hostPort = rest
 	}
 	host, _, err := net.SplitHostPort(hostPort)
 	if err != nil {

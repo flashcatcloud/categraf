@@ -4,6 +4,7 @@ package message
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -77,12 +78,7 @@ func TestOriginSourceAndServiceDoNotFallbackToTags(t *testing.T) {
 }
 
 func containsTag(tags []string, want string) bool {
-	for _, tag := range tags {
-		if tag == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(tags, want)
 }
 
 func TestOriginTagsPayloadAndHelpers(t *testing.T) {

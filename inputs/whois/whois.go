@@ -2,6 +2,7 @@ package whois
 
 import (
 	"fmt"
+	"maps"
 	"net"
 	"sync"
 	"time"
@@ -55,12 +56,8 @@ func (wh *Whois) GetInstances() []inputs.Instance {
 			wh.Instances[i].Mappings = wh.Mappings
 		} else {
 			m := make(map[string]map[string]string)
-			for k, v := range wh.Mappings {
-				m[k] = v
-			}
-			for k, v := range wh.Instances[i].Mappings {
-				m[k] = v
-			}
+			maps.Copy(m, wh.Mappings)
+			maps.Copy(m, wh.Instances[i].Mappings)
 			wh.Instances[i].Mappings = m
 		}
 		ret[i] = wh.Instances[i]

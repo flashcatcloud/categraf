@@ -3,6 +3,7 @@ package bind
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -50,9 +51,7 @@ func addJSONCounter(slist *types.SampleList, commonTags map[string]string, stats
 		tags := make(map[string]string)
 
 		// Create local copy of tags since maps are reference types
-		for k, v := range commonTags {
-			tags[k] = v
-		}
+		maps.Copy(tags, commonTags)
 		slist.PushSample("bind_counter", name, value, tags)
 	}
 }

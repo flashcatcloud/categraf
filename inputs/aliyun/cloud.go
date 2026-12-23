@@ -3,6 +3,7 @@ package aliyun
 import (
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
 	"sync"
 	"time"
@@ -339,13 +340,9 @@ func (ins *Instance) sendMetrics(metric internalTypes.Metric, wg *sync.WaitGroup
 
 func (ins *Instance) makeLabels(point internalTypes.Point, labels ...map[string]string) map[string]string {
 	result := map[string]string{}
-	for key, value := range ins.Labels {
-		result[key] = value
-	}
+	maps.Copy(result, ins.Labels)
 	for _, lv := range labels {
-		for k, v := range lv {
-			result[k] = v
-		}
+		maps.Copy(result, lv)
 	}
 	addLabel := func(instance any) {
 		if meta, ok := instance.(*cms20190101.DescribeMonitoringAgentHostsResponseBodyHostsHost); ok {

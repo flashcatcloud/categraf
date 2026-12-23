@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -401,8 +402,8 @@ type flagConfig struct {
 // setFeatureListOptions sets the corresponding options from the featureList.
 func (c *flagConfig) setFeatureListOptions(logger *slog.Logger) error {
 	for _, f := range c.featureList {
-		opts := strings.Split(f, ",")
-		for _, o := range opts {
+		opts := strings.SplitSeq(f, ",")
+		for o := range opts {
 			switch o {
 			case "expand-external-labels":
 				c.enableExpandExternalLabels = true
@@ -784,8 +785,8 @@ func agentLogger(logLevel string) *slog.Logger {
 func setup(stop <-chan struct{}, ready chan<- struct{}) (group *run.Group, logger *slog.Logger, cleanup func(), err error) {
 	var cleanups []func()
 	cleanup = func() {
-		for i := len(cleanups) - 1; i >= 0; i-- {
-			cleanups[i]()
+		for _, fn := range slices.Backward(cleanups) {
+			fn()
 		}
 	}
 	reg := &trackingRegisterer{}

@@ -16,6 +16,7 @@ package collector
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/url"
 	"path"
@@ -1441,9 +1442,7 @@ func (i *Indices) mergeIndexStatsResponse(dst, src *indexStatsResponse) {
 	if dst.Indices == nil {
 		dst.Indices = make(map[string]IndexStatsIndexResponse)
 	}
-	for key, srcVal := range src.Indices {
-		// If the key already exists, overwrite it (it can also be designed as a deep merge)
-		dst.Indices[key] = srcVal
-	}
+	// If the key already exists, overwrite it (it can also be designed as a deep merge)
+	maps.Copy(dst.Indices, src.Indices)
 
 }

@@ -325,8 +325,8 @@ func buildTags(pod *kubernetes.Pod, container kubernetes.ContainerStatus) []stri
 	if !ok {
 		return tags
 	}
-	prefixes := strings.Split(prefixStr, ",")
-	for _, prefix := range prefixes {
+	prefixes := strings.SplitSeq(prefixStr, ",")
+	for prefix := range prefixes {
 		for k, v := range pod.Metadata.Labels {
 			if strings.HasPrefix(k, prefix) {
 				tags = append(tags, fmt.Sprintf("kubernetes.labels.%s:%s", k, v))

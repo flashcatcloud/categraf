@@ -3,6 +3,7 @@ package prometheus
 import (
 	"bytes"
 	"io"
+	"maps"
 	"math"
 	"mime"
 	"net/http"
@@ -179,9 +180,7 @@ func (p *Parser) makeLabels(m *dto.Metric) map[string]string {
 		result[lp.GetName()] = lp.GetValue()
 	}
 
-	for key, value := range p.DefaultTags {
-		result[key] = value
-	}
+	maps.Copy(result, p.DefaultTags)
 
 	return result
 }

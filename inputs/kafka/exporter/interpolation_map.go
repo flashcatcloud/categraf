@@ -1,7 +1,7 @@
 package exporter
 
 import (
-	"sort"
+	"slices"
 	"sync"
 	"time"
 
@@ -69,7 +69,7 @@ func (i *interpolationMap) Prune(logger log.Logger, client sarama.Client, maxOff
 					for offset := range offsets {
 						offsetKeys = append(offsetKeys, offset)
 					}
-					sort.Slice(offsetKeys, func(i, j int) bool { return offsetKeys[i] < offsetKeys[j] })
+					slices.Sort(offsetKeys)
 					offsetKeys = offsetKeys[0 : len(offsetKeys)-maxOffsets]
 					level.Debug(logger).Log("msg", "pruning offsets", "count", len(offsetKeys), "group", group, "topic", topic, "partition", partition)
 					for _, offsetToRemove := range offsetKeys {
@@ -106,10 +106,5 @@ func (i *interpolationMap) createOrUpdate(group, topic string, partition int32, 
 }
 
 func contains(keys []string, v string) bool {
-	for _, k := range keys {
-		if k == v {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(keys, v)
 }

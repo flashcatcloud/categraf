@@ -1,9 +1,9 @@
 package tagx
 
+import "maps"
+
 func Copy(raw map[string]string) map[string]string {
 	ret := make(map[string]string)
-	for k, v := range raw {
-		ret[k] = v
-	}
+	maps.Copy(ret, raw)
 	return ret
 }

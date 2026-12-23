@@ -1,6 +1,7 @@
 package snmp
 
 import (
+	"maps"
 	"sync"
 	"time"
 
@@ -319,16 +320,12 @@ func (c *dependencyCache) entryCountLocked() int {
 
 func cloneInterfaceMap(in map[string]any) map[string]any {
 	out := make(map[string]any, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
+	maps.Copy(out, in)
 	return out
 }
 
 func cloneStringMap(in map[string]string) map[string]string {
 	out := make(map[string]string, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
+	maps.Copy(out, in)
 	return out
 }

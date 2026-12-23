@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -767,7 +767,7 @@ func (e *Exporter) metricsForLag(ch chan<- prometheus.Metric) {
 					for offsetKey := range offsets {
 						producedOffsets = append(producedOffsets, offsetKey)
 					}
-					sort.Slice(producedOffsets, func(i, j int) bool { return producedOffsets[i] < producedOffsets[j] })
+					slices.Sort(producedOffsets)
 					if latestConsumedOffset.Offset < producedOffsets[0] {
 						level.Debug(e.logger).Log("msg", "estimating lag for group/topic/partition", "group", group, "topic", topic, "partition", partition, "method", "extrapolation")
 						// Because we do not have data points that bound the latestConsumedOffset we must use extrapolation
@@ -877,7 +877,7 @@ func (e *Exporter) initializeMetrics() {
 
 	// Protect against empty labels
 	if e.kafkaOpts.Labels != "" {
-		for _, label := range strings.Split(e.kafkaOpts.Labels, ",") {
+		for label := range strings.SplitSeq(e.kafkaOpts.Labels, ",") {
 			splitLabels := strings.Split(label, "=")
 			if len(splitLabels) >= 2 {
 				labels[splitLabels[0]] = splitLabels[1]

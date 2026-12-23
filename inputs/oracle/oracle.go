@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"regexp"
 	"strconv"
 	"strings"
@@ -252,9 +253,7 @@ func (ins *Instance) scrapeMetric(waitMetrics *sync.WaitGroup, slist *types.Samp
 
 func (ins *Instance) parseRow(row map[string]string, metricConf MetricConfig, slist *types.SampleList, tags map[string]string) error {
 	labels := make(map[string]string)
-	for k, v := range tags {
-		labels[k] = v
-	}
+	maps.Copy(labels, tags)
 
 	for _, label := range metricConf.LabelFields {
 		labelValue, has := row[label]

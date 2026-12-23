@@ -4,6 +4,7 @@ package kubernetes
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -112,9 +113,7 @@ func (s *Scanner) GetActives() map[string]checksum.Checksum {
 	ret := make(map[string]checksum.Checksum)
 	s.mux.Lock()
 	defer s.mux.Unlock()
-	for k, v := range s.actives {
-		ret[k] = v
-	}
+	maps.Copy(ret, s.actives)
 	return ret
 }
 

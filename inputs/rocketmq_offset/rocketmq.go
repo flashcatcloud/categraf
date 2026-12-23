@@ -83,7 +83,7 @@ func (ins *Instance) Login() (string, error) {
 	}
 	// 解析 set-cookie 头，提取 JSESSIONID
 	jsessionID := ""
-	for _, cookie := range strings.Split(cookies, ";") {
+	for cookie := range strings.SplitSeq(cookies, ";") {
 		trimmedCookie := strings.TrimSpace(cookie)
 		if strings.HasPrefix(trimmedCookie, "JSESSIONID=") {
 			jsessionID = trimmedCookie

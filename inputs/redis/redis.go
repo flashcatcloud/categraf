@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
 	"strconv"
 	"strings"
@@ -329,12 +330,10 @@ func gatherKeyspaceLine(
 	if strings.Contains(line, "keys=") {
 		fields := make(map[string]any)
 		tags := make(map[string]string)
-		for k, v := range globalTags {
-			tags[k] = v
-		}
+		maps.Copy(tags, globalTags)
 		tags["db"] = name
-		dbparts := strings.Split(line, ",")
-		for _, dbp := range dbparts {
+		dbparts := strings.SplitSeq(line, ",")
+		for dbp := range dbparts {
 			kv := strings.Split(dbp, "=")
 			ival, err := strconv.ParseInt(kv[1], 10, 64)
 			if err == nil {
@@ -366,12 +365,10 @@ func gatherCommandstateLine(
 
 	fields := make(map[string]any)
 	tags := make(map[string]string)
-	for k, v := range globalTags {
-		tags[k] = v
-	}
+	maps.Copy(tags, globalTags)
 	tags["command"] = strings.TrimPrefix(name, "cmdstat_")
-	parts := strings.Split(line, ",")
-	for _, part := range parts {
+	parts := strings.SplitSeq(line, ",")
+	for part := range parts {
 		kv := strings.Split(part, "=")
 		if len(kv) != 2 {
 			continue
@@ -412,15 +409,13 @@ func gatherReplicationLine(
 ) {
 	fields := make(map[string]any)
 	tags := make(map[string]string)
-	for k, v := range globalTags {
-		tags[k] = v
-	}
+	maps.Copy(tags, globalTags)
 
 	tags["replica_id"] = strings.TrimLeft(name, "slave")
 	// tags["replica_role"] = "slave"
 
-	parts := strings.Split(line, ",")
-	for _, part := range parts {
+	parts := strings.SplitSeq(line, ",")
+	for part := range parts {
 		kv := strings.Split(part, "=")
 		if len(kv) != 2 {
 			continue

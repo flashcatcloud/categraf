@@ -70,7 +70,7 @@ func TestDumpResponsesAtInfo(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	for _, line := range strings.Split(buf.String(), "\n") {
+	for line := range strings.SplitSeq(buf.String(), "\n") {
 		if strings.Contains(line, "Got update_42") && !strings.Contains(line, "level=INFO") {
 			t.Fatalf("dump not written at INFO: %s", line)
 		}

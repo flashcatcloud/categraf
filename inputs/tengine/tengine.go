@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -113,12 +114,8 @@ func (t *Tengine) GetInstances() []inputs.Instance {
 			t.Instances[i].Mappings = t.Mappings
 		} else {
 			m := make(map[string]map[string]string)
-			for k, v := range t.Mappings {
-				m[k] = v
-			}
-			for k, v := range t.Instances[i].Mappings {
-				m[k] = v
-			}
+			maps.Copy(m, t.Mappings)
+			maps.Copy(m, t.Instances[i].Mappings)
 			t.Instances[i].Mappings = m
 		}
 		ret[i] = t.Instances[i]
@@ -304,9 +301,7 @@ func (ins *Instance) gather(addr *url.URL, slist *types.SampleList) error {
 
 		// Add extra tags in batches
 		if m, ok := ins.Mappings[addr.String()]; ok {
-			for k, v := range m {
-				tags[k] = v
-			}
+			maps.Copy(tags, m)
 		}
 
 		fields := map[string]any{
