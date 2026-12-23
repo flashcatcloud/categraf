@@ -59,7 +59,7 @@ func TestOAuthRefreshAndMetadataPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		token, err := creds.Token(context.Background())
 		if err != nil {
 			t.Fatal(err)
@@ -187,7 +187,7 @@ func TestLegacyADCMetadataPolicy(t *testing.T) {
 		t.Fatalf("project=%s", creds.ProjectID)
 	}
 	t.Setenv("PREFER_IPV4_STACK", "false")
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		token, err := creds.TokenSource.Token()
 		if err != nil {
 			t.Fatal(err)

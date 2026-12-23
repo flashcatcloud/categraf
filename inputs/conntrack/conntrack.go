@@ -1,5 +1,4 @@
 //go:build linux
-// +build linux
 
 package conntrack
 
@@ -67,7 +66,7 @@ func (c *Conntrack) Init() error {
 
 func (c *Conntrack) Gather(slist *types.SampleList) {
 	var metricKey string
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 
 	for _, dir := range c.Dirs {
 		for _, file := range c.Files {

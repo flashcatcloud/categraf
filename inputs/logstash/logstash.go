@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -40,7 +41,7 @@ func (l *Logstash) Name() string {
 
 func (l *Logstash) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(l.Instances))
-	for i := 0; i < len(l.Instances); i++ {
+	for i := range l.Instances {
 		ret[i] = l.Instances[i]
 	}
 	return ret
@@ -62,19 +63,19 @@ type Instance struct {
 }
 
 type ProcessStats struct {
-	ID      string      `json:"id"`
-	Process interface{} `json:"process"`
-	Name    string      `json:"name"`
-	Host    string      `json:"host"`
-	Version string      `json:"version"`
+	ID      string `json:"id"`
+	Process any    `json:"process"`
+	Name    string `json:"name"`
+	Host    string `json:"host"`
+	Version string `json:"version"`
 }
 
 type JVMStats struct {
-	ID      string      `json:"id"`
-	JVM     interface{} `json:"jvm"`
-	Name    string      `json:"name"`
-	Host    string      `json:"host"`
-	Version string      `json:"version"`
+	ID      string `json:"id"`
+	JVM     any    `json:"jvm"`
+	Name    string `json:"name"`
+	Host    string `json:"host"`
+	Version string `json:"version"`
 }
 
 type PipelinesStats struct {
@@ -94,18 +95,18 @@ type PipelineStats struct {
 }
 
 type Pipeline struct {
-	Events  interface{}     `json:"events"`
+	Events  any             `json:"events"`
 	Plugins PipelinePlugins `json:"plugins"`
-	Reloads interface{}     `json:"reloads"`
+	Reloads any             `json:"reloads"`
 	Queue   PipelineQueue   `json:"queue"`
 }
 
 type Plugin struct {
-	ID           string                 `json:"id"`
-	Events       interface{}            `json:"events"`
-	Name         string                 `json:"name"`
-	BulkRequests map[string]interface{} `json:"bulk_requests"`
-	Documents    map[string]interface{} `json:"documents"`
+	ID           string         `json:"id"`
+	Events       any            `json:"events"`
+	Name         string         `json:"name"`
+	BulkRequests map[string]any `json:"bulk_requests"`
+	Documents    map[string]any `json:"documents"`
 }
 
 type PipelinePlugins struct {
@@ -115,13 +116,13 @@ type PipelinePlugins struct {
 }
 
 type PipelineQueue struct {
-	Events              float64     `json:"events"`
-	EventsCount         *float64    `json:"events_count"`
-	Type                string      `json:"type"`
-	Capacity            interface{} `json:"capacity"`
-	Data                interface{} `json:"data"`
-	QueueSizeInBytes    *float64    `json:"queue_size_in_bytes"`
-	MaxQueueSizeInBytes *float64    `json:"max_queue_size_in_bytes"`
+	Events              float64  `json:"events"`
+	EventsCount         *float64 `json:"events_count"`
+	Type                string   `json:"type"`
+	Capacity            any      `json:"capacity"`
+	Data                any      `json:"data"`
+	QueueSizeInBytes    *float64 `json:"queue_size_in_bytes"`
+	MaxQueueSizeInBytes *float64 `json:"max_queue_size_in_bytes"`
 }
 
 const jvmStats = "/_node/stats/jvm"
@@ -222,7 +223,7 @@ func (ins *Instance) createHTTPClient() (*http.Client, error) {
 }
 
 // gatherJSONData query the data source and parse the response JSON
-func (ins *Instance) gatherJSONData(address string, value interface{}) error {
+func (ins *Instance) gatherJSONData(address string, value any) error {
 	request, err := http.NewRequest("GET", address, nil)
 	if err != nil {
 		return err
@@ -369,16 +370,14 @@ func (ins *Instance) gatherQueueStats(
 	queueTags := map[string]string{
 		"queue_type": queue.Type,
 	}
-	for tag, value := range tags {
-		queueTags[tag] = value
-	}
+	maps.Copy(queueTags, tags)
 
 	events := queue.Events
 	if queue.EventsCount != nil {
 		events = *queue.EventsCount
 	}
 
-	queueFields := map[string]interface{}{
+	queueFields := map[string]any{
 		"events": events,
 	}
 
@@ -392,9 +391,7 @@ func (ins *Instance) gatherQueueStats(
 		if err != nil {
 			return err
 		}
-		for field, value := range jsonParser.Fields {
-			queueFields[field] = value
-		}
+		maps.Copy(queueFields, jsonParser.Fields)
 
 		if queue.MaxQueueSizeInBytes != nil {
 			queueFields["max_queue_size_in_bytes"] = *queue.MaxQueueSizeInBytes
@@ -474,9 +471,7 @@ func (ins *Instance) gatherPluginsStats(
 			"plugin_id":   plugin.ID,
 			"plugin_type": pluginType,
 		}
-		for tag, value := range tags {
-			pluginTags[tag] = value
-		}
+		maps.Copy(pluginTags, tags)
 		jsonParser := jsonx.JSONFlattener{}
 		err := jsonParser.FlattenJSON("", plugin.Events)
 		if err != nil {

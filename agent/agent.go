@@ -240,8 +240,7 @@ func (a *Agent) notRunning() map[int]*config.ConfigType {
 // moduleError names the module in a preparation failure for the reload
 // audit log. Callers pass errors that carry no URLs or credentials.
 func moduleError(module string, err error) error {
-	var reason *config.PrepareError
-	if errors.As(err, &reason) {
+	if _, ok := errors.AsType[*config.PrepareError](err); ok {
 		return err
 	}
 	return &config.PrepareError{Reason: module + ": " + err.Error()}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 	"net"
 	"time"
 
@@ -95,14 +96,14 @@ func (pt *SQLServer) Name() string {
 
 func (pt *SQLServer) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(pt.Instances))
-	for i := 0; i < len(pt.Instances); i++ {
+	for i := range pt.Instances {
 		ret[i] = pt.Instances[i]
 	}
 	return ret
 }
 
 type scanner interface {
-	Scan(dest ...interface{}) error
+	Scan(dest ...any) error
 }
 
 // Start initialize a list of connection pools
@@ -315,16 +316,16 @@ func (s *Instance) gatherServer(pool *sql.DB, query Query, slist *types.SampleLi
 }
 
 func (s *Instance) accRow(query Query, slist *types.SampleList, row scanner, labels map[string]string) error {
-	var columnVars []interface{}
-	var fields = make(map[string]interface{})
+	var columnVars []any
+	var fields = make(map[string]any)
 
 	// store the column name with its *interface{}
-	columnMap := make(map[string]*interface{})
+	columnMap := make(map[string]*any)
 	for _, column := range query.OrderedColumns {
-		columnMap[column] = new(interface{})
+		columnMap[column] = new(any)
 	}
 	// populate the array of interface{} with the pointers in the right order
-	for i := 0; i < len(columnMap); i++ {
+	for i := range len(columnMap) {
 		columnVars = append(columnVars, columnMap[query.OrderedColumns[i]])
 	}
 	// deconstruct array of variables and send to Scan
@@ -336,9 +337,7 @@ func (s *Instance) accRow(query Query, slist *types.SampleList, row scanner, lab
 	// measurement: identified by the header
 	// tags: all other fields of type string
 	tags := map[string]string{}
-	for k, v := range labels {
-		tags[k] = v
-	}
+	maps.Copy(tags, labels)
 
 	var measurement string
 	for header, val := range columnMap {
@@ -405,7 +404,7 @@ func (s *Instance) accHealth(healthMetrics map[string]*HealthMetric, slist *type
 			"serverName":            sqlInstance,
 			"databaseName":          databaseName,
 		}
-		fields := map[string]interface{}{
+		fields := map[string]any{
 			healthMetricAttemptedQueries:  connectionStats.AttemptedQueries,
 			healthMetricSuccessfulQueries: connectionStats.SuccessfulQueries,
 			healthMetricDatabaseType:      s.getDatabaseTypeToLog(),

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"math"
 	"net"
 	"regexp"
@@ -397,7 +398,7 @@ func (e *convertRuleError) Unwrap() error {
 	return e.err
 }
 
-func (f *Field) convertValue(tr Translator, ent gosnmp.SnmpPDU) (interface{}, error) {
+func (f *Field) convertValue(tr Translator, ent gosnmp.SnmpPDU) (any, error) {
 	if len(f.ConvertRules) == 0 {
 		return fieldConvert(tr, f.Conversion, ent)
 	}
@@ -437,7 +438,7 @@ type RTableRow struct {
 	// Tags are all the Field values which had IsTag=true.
 	Tags map[string]string `toml:"tags"`
 	// Fields are all the Field values which had IsTag=false.
-	Fields map[string]interface{} `toml:"fields"`
+	Fields map[string]any `toml:"fields"`
 }
 
 type BuildResult struct {
@@ -564,8 +565,7 @@ func classifyFieldError(err error) string {
 	if isFatalSNMPError(err) {
 		return "fatal"
 	}
-	var crErr *convertRuleError
-	if errors.As(err, &crErr) {
+	if _, ok := errors.AsType[*convertRuleError](err); ok {
 		return "conversion"
 	}
 	if isPermanentSocketError(err) {
@@ -696,8 +696,7 @@ func isFatalSNMPError(err error) bool {
 	if err == nil {
 		return false
 	}
-	var fatalErr *fatalSNMPError
-	if errors.As(err, &fatalErr) {
+	if _, ok := errors.AsType[*fatalSNMPError](err); ok {
 		return true
 	}
 	return errors.Is(err, gosnmp.ErrUnknownSecurityLevel) ||
@@ -755,7 +754,7 @@ func dependencyTypeForField(opts tableBuildOptions, f Field, filterDependency bo
 	}
 }
 
-func (t Table) applyCachedDependency(opts tableBuildOptions, f Field, filterDependency bool, ifv map[string]interface{}, cachedFilterValues map[string]map[string]interface{}, secIdxTab map[string]string, stats *BuildStats) bool {
+func (t Table) applyCachedDependency(opts tableBuildOptions, f Field, filterDependency bool, ifv map[string]any, cachedFilterValues map[string]map[string]any, secIdxTab map[string]string, stats *BuildStats) bool {
 	if opts.dependencyCache == nil {
 		if stats != nil {
 			stats.recordCache(dependencyTypeForField(opts, f, filterDependency), dependencyCacheResultDisabled)
@@ -783,9 +782,7 @@ func (t Table) applyCachedDependency(opts tableBuildOptions, f Field, filterDepe
 			stats.recordCache("tag", result)
 		}
 		if ok {
-			for idx, v := range values {
-				ifv[idx] = v
-			}
+			maps.Copy(ifv, values)
 			cacheHit = true
 		}
 	}
@@ -812,7 +809,7 @@ func (t Table) applyCachedDependency(opts tableBuildOptions, f Field, filterDepe
 	return cacheHit
 }
 
-func (t Table) storeSuccessfulDependency(opts tableBuildOptions, f Field, filterDependency bool, ifv map[string]interface{}, secIdxTab map[string]string, secGlobalOuterJoin bool) {
+func (t Table) storeSuccessfulDependency(opts tableBuildOptions, f Field, filterDependency bool, ifv map[string]any, secIdxTab map[string]string, secGlobalOuterJoin bool) {
 	if opts.dependencyCache == nil {
 		return
 	}
@@ -834,12 +831,12 @@ func (t Table) storeSuccessfulDependency(opts tableBuildOptions, f Field, filter
 	}
 }
 
-func cacheSnapshotValues(f Field, values map[string]interface{}, secIdxTab map[string]string, secGlobalOuterJoin bool) map[string]interface{} {
+func cacheSnapshotValues(f Field, values map[string]any, secIdxTab map[string]string, secGlobalOuterJoin bool) map[string]any {
 	if !f.SecondaryIndexUse || f.IsTag {
 		return values
 	}
 
-	out := make(map[string]interface{}, len(values))
+	out := make(map[string]any, len(values))
 	for idx, value := range values {
 		if newidx, ok := secIdxTab[idx]; ok {
 			out[newidx] = value
@@ -852,10 +849,10 @@ func cacheSnapshotValues(f Field, values map[string]interface{}, secIdxTab map[s
 	return out
 }
 
-func addCachedFilterValues(dst map[string]map[string]interface{}, fieldName string, values map[string]interface{}) {
+func addCachedFilterValues(dst map[string]map[string]any, fieldName string, values map[string]any) {
 	for idx, value := range values {
 		if _, ok := dst[idx]; !ok {
-			dst[idx] = map[string]interface{}{}
+			dst[idx] = map[string]any{}
 		}
 		dst[idx][fieldName] = value
 	}
@@ -865,12 +862,10 @@ func replaceStringMap(dst map[string]string, src map[string]string) {
 	for k := range dst {
 		delete(dst, k)
 	}
-	for k, v := range src {
-		dst[k] = v
-	}
+	maps.Copy(dst, src)
 }
 
-func dependencyTagString(v interface{}) (string, bool) {
+func dependencyTagString(v any) (string, bool) {
 	if s, ok := v.(string); ok {
 		return s, s != ""
 	}
@@ -903,7 +898,7 @@ func (t Table) BuildResultWithCache(gs snmpConnection, walk bool, tr Translator,
 	}
 	rows := map[string]RTableRow{}
 	rowStates := map[string]*rowDependencyState{}
-	cachedFilterValues := map[string]map[string]interface{}{}
+	cachedFilterValues := map[string]map[string]any{}
 	dependencies := BuildDependencies{
 		TopLevelTags: map[string]string{},
 	}
@@ -967,7 +962,7 @@ func (t Table) BuildResultWithCache(gs snmpConnection, walk bool, tr Translator,
 		}
 
 		// ifv contains a mapping of table OID index to field value
-		ifv := map[string]interface{}{}
+		ifv := map[string]any{}
 		fieldFetchSucceeded := false
 		dependencyState := DependencyState("")
 
@@ -1101,8 +1096,7 @@ func (t Table) BuildResultWithCache(gs snmpConnection, walk bool, tr Translator,
 			fieldFetchSucceeded = err == nil
 			if err != nil {
 				// Our callback always wraps errors in a walkError.
-				var walkErr *walkError
-				if !errors.As(err, &walkErr) {
+				if walkErr, ok := errors.AsType[*walkError](err); !ok {
 					// Underlying SNMP walk error.
 					logx.Errorf("snmp walk error:%s, oid:%s", err, oid)
 					if isFatalSNMPError(err) {
@@ -1117,7 +1111,7 @@ func (t Table) BuildResultWithCache(gs snmpConnection, walk bool, tr Translator,
 					}
 					if partial {
 						stats.recordFieldError(f, oid, "walk", err, dependencyField)
-						ifv = map[string]interface{}{}
+						ifv = map[string]any{}
 						if dependencyField {
 							cacheHit := t.applyCachedDependency(opts, f, filterDependency, ifv, cachedFilterValues, secIdxTab, &stats)
 							if cacheHit {
@@ -1142,8 +1136,7 @@ func (t Table) BuildResultWithCache(gs snmpConnection, walk bool, tr Translator,
 					// Empty sentinel used to break the walk normally.
 					fieldFetchSucceeded = true
 				} else {
-					var ruleErr *convertRuleError
-					if errors.As(walkErr.err, &ruleErr) {
+					if _, ok := errors.AsType[*convertRuleError](walkErr.err); ok {
 						logx.Errorf("snmp walk error:%s, oid:%s", err, oid)
 						if !partial {
 							return emptyResult(), fmt.Errorf("performing bulk walk for field %s(%s): %w", f.Name, oid, err)
@@ -1153,7 +1146,7 @@ func (t Table) BuildResultWithCache(gs snmpConnection, walk bool, tr Translator,
 					}
 					if partial {
 						stats.recordFieldError(f, oid, "walk", err, dependencyField)
-						ifv = map[string]interface{}{}
+						ifv = map[string]any{}
 						if dependencyField {
 							cacheHit := t.applyCachedDependency(opts, f, filterDependency, ifv, cachedFilterValues, secIdxTab, &stats)
 							if cacheHit {
@@ -1207,7 +1200,7 @@ func (t Table) BuildResultWithCache(gs snmpConnection, walk bool, tr Translator,
 				rtr.Tags = map[string]string{}
 			}
 			if rtr.Fields == nil {
-				rtr.Fields = map[string]interface{}{}
+				rtr.Fields = map[string]any{}
 			}
 			outputIdx := idx
 			if t.IndexAsTag && idx != "" {
@@ -1256,20 +1249,14 @@ func (t Table) BuildResultWithCache(gs snmpConnection, walk bool, tr Translator,
 			if !ok {
 				rtr = RTableRow{
 					Tags:   map[string]string{},
-					Fields: map[string]interface{}{},
+					Fields: map[string]any{},
 				}
 			}
-			for k, v := range fieldRow.Tags {
-				rtr.Tags[k] = v
-			}
-			for k, v := range fieldRow.Fields {
-				rtr.Fields[k] = v
-			}
+			maps.Copy(rtr.Tags, fieldRow.Tags)
+			maps.Copy(rtr.Fields, fieldRow.Fields)
 			rows[idx] = rtr
 		}
-		for k, v := range fieldSecIdxTab {
-			secIdxTab[k] = v
-		}
+		maps.Copy(secIdxTab, fieldSecIdxTab)
 		for idx := range fieldCurrentRows {
 			rowStateFor(idx).hasCurrentOrdinaryValue = true
 		}
@@ -1317,7 +1304,7 @@ func (t Table) BuildResultWithCache(gs snmpConnection, walk bool, tr Translator,
 	strictMode := t.FilterMode == StrictMode
 	for idx, r := range rows {
 		decision := filterDecisionNone
-		params := make(map[string]interface{})
+		params := make(map[string]any)
 		filterUnknown := false
 		if expr != nil {
 			for rk, rv := range t.filtersMap {
@@ -1388,19 +1375,23 @@ func fieldNonStandardConvertInt64(v string) int64 {
 	lowerV := strings.ToLower(v)
 
 	if strings.HasSuffix(lowerV, "g") || strings.HasSuffix(lowerV, "gb") {
-		v64, _ := strconv.ParseInt(lowerV[0:strings.LastIndex(lowerV, "g")], 10, 64)
+		number, _, _ := strings.CutLast(lowerV, "g")
+		v64, _ := strconv.ParseInt(number, 10, 64)
 		v64 = v64 * 1024 * 1024 * 1024
 		return v64
 	} else if strings.HasSuffix(lowerV, "t") || strings.HasSuffix(lowerV, "tb") {
-		v64, _ := strconv.ParseInt(lowerV[0:strings.LastIndex(lowerV, "t")], 10, 64)
+		number, _, _ := strings.CutLast(lowerV, "t")
+		v64, _ := strconv.ParseInt(number, 10, 64)
 		v64 = v64 * 1024 * 1024 * 1024 * 1024
 		return v64
 	} else if strings.HasSuffix(lowerV, "m") || strings.HasSuffix(lowerV, "mb") {
-		v64, _ := strconv.ParseInt(lowerV[0:strings.LastIndex(lowerV, "m")], 10, 64)
+		number, _, _ := strings.CutLast(lowerV, "m")
+		v64, _ := strconv.ParseInt(number, 10, 64)
 		v64 = v64 * 1024 * 1024
 		return v64
 	} else if strings.HasSuffix(lowerV, "k") || strings.HasSuffix(lowerV, "kb") {
-		v64, _ := strconv.ParseInt(lowerV[0:strings.LastIndex(lowerV, "m")], 10, 64)
+		number, _, _ := strings.CutLast(lowerV, "k")
+		v64, _ := strconv.ParseInt(number, 10, 64)
 		v64 = v64 * 1024
 		return v64
 	} else {
@@ -1423,8 +1414,8 @@ func fieldNonStandardConvertInt64Strict(v string) (int64, error) {
 		{"mb", 1024 * 1024}, {"m", 1024 * 1024},
 		{"kb", 1024}, {"k", 1024},
 	} {
-		if strings.HasSuffix(lowerV, unit.suffix) {
-			numeric = strings.TrimSuffix(lowerV, unit.suffix)
+		if number, ok := strings.CutSuffix(lowerV, unit.suffix); ok {
+			numeric = number
 			multiplier = unit.multiplier
 			break
 		}
@@ -1438,15 +1429,15 @@ func fieldNonStandardConvertInt64Strict(v string) (int64, error) {
 }
 
 // fieldConvert converts from any type according to the conv specification
-func fieldConvert(tr Translator, conv string, ent gosnmp.SnmpPDU) (v interface{}, err error) {
+func fieldConvert(tr Translator, conv string, ent gosnmp.SnmpPDU) (v any, err error) {
 	return fieldConvertMode(tr, conv, ent, false)
 }
 
-func fieldConvertStrict(tr Translator, conv string, ent gosnmp.SnmpPDU) (v interface{}, err error) {
+func fieldConvertStrict(tr Translator, conv string, ent gosnmp.SnmpPDU) (v any, err error) {
 	return fieldConvertMode(tr, conv, ent, true)
 }
 
-func fieldConvertMode(tr Translator, conv string, ent gosnmp.SnmpPDU, strict bool) (v interface{}, err error) {
+func fieldConvertMode(tr Translator, conv string, ent gosnmp.SnmpPDU, strict bool) (v any, err error) {
 	if conv == "" {
 		if bs, ok := ent.Value.([]byte); ok {
 			return string(bs), nil
@@ -1704,7 +1695,7 @@ func fieldConvertMode(tr Translator, conv string, ent gosnmp.SnmpPDU, strict boo
 	return nil, fmt.Errorf("invalid conversion type '%s'", conv)
 }
 
-func parsePercentString(str string) (interface{}, error) {
+func parsePercentString(str string) (any, error) {
 	// 处理空字符串或N/A
 	if na := strings.TrimSpace(str); na == "N/A" || na == "" {
 		return 0, nil
@@ -1731,25 +1722,25 @@ func parsePercentString(str string) (interface{}, error) {
 	return nil, fmt.Errorf("not a percent string: %s", str)
 }
 
-func byteConvert(str string) (interface{}, error) {
+func byteConvert(str string) (any, error) {
 	if na := strings.TrimSpace(str); na == "N/A" || na == "" {
 		return 0, nil
 	}
-	var numericStr string
+	var numericStr strings.Builder
 	for _, char := range str {
 		if char >= '0' && char <= '9' || char == '.' {
-			numericStr += string(char)
+			numericStr.WriteString(string(char))
 		}
 	}
 
 	// 将字符串转换为浮点数
-	value, err := strconv.ParseFloat(numericStr, 64)
+	value, err := strconv.ParseFloat(numericStr.String(), 64)
 	if err != nil {
 		return nil, fmt.Errorf("invalid number part of %s", str)
 	}
 
 	// 解析单位并转换为字节数
-	unit := strings.ToUpper(strings.TrimSpace(strings.Trim(str, numericStr)))
+	unit := strings.ToUpper(strings.TrimSpace(strings.Trim(str, numericStr.String())))
 	var result float64
 	switch unit {
 	case "", "B":

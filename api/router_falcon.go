@@ -18,12 +18,12 @@ import (
 )
 
 type FalconMetric struct {
-	Metric       string      `json:"metric"`
-	Endpoint     string      `json:"endpoint"`
-	Timestamp    int64       `json:"timestamp"`
-	ValueUnTyped interface{} `json:"value"`
-	Value        float64     `json:"-"`
-	Tags         string      `json:"tags"`
+	Metric       string  `json:"metric"`
+	Endpoint     string  `json:"endpoint"`
+	Timestamp    int64   `json:"timestamp"`
+	ValueUnTyped any     `json:"value"`
+	Value        float64 `json:"-"`
+	Tags         string  `json:"tags"`
 }
 
 func (m *FalconMetric) Clean(ts int64) error {
@@ -91,7 +91,7 @@ func (m *FalconMetric) ToProm() (*prompb.TimeSeries, string, error) {
 	tagarr := strings.Split(m.Tags, ",")
 	tagmap := make(map[string]string, len(tagarr)+1)
 
-	for i := 0; i < len(tagarr); i++ {
+	for i := range tagarr {
 		tmp := strings.SplitN(tagarr[i], "=", 2)
 		if len(tmp) != 2 {
 			continue
@@ -175,7 +175,7 @@ func openFalcon(c *gin.Context) {
 	ignoreGlobalLabels := settings(c).IgnoreGlobalLabels || QueryBoolWithValues("ignore_global_labels")(c)
 	count := len(arr)
 	series := make([]prompb.TimeSeries, 0, count)
-	for i := 0; i < count; i++ {
+	for i := range count {
 		if err := arr[i].Clean(ts); err != nil {
 			if fail == 0 {
 				firstErr = err

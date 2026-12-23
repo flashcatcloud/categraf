@@ -111,7 +111,7 @@ func (p *Provider) FilesToTail(sources []*logsconfig.LogSource) []*File {
 	shouldLogErrors := p.shouldLogErrors
 	p.shouldLogErrors = false // Let's log errors on first run only
 
-	for i := 0; i < len(sources); i++ {
+	for i := range sources {
 		source := sources[i]
 		tailedFileCounter := 0
 		files, err := p.CollectFiles(source)

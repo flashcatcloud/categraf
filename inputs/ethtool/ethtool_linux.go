@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -49,7 +50,7 @@ func (pt *Ethtool) Name() string {
 
 func (pt *Ethtool) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(pt.Instances))
-	for i := 0; i < len(pt.Instances); i++ {
+	for i := range pt.Instances {
 		ret[i] = pt.Instances[i]
 	}
 	return ret
@@ -193,7 +194,7 @@ func (ins *Instance) gatherEthtoolStats(iface NamespacedInterface, slist *types.
 
 	tags[tagDriverName] = driverName
 
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 	stats, err := ins.command.Stats(iface)
 	if err != nil {
 		logx.Errorf("[%q] stats: [%s]", iface.Name, err)
@@ -254,13 +255,7 @@ func camelCase2SnakeCase(value string) string {
 }
 
 func inStringSlice(slice []string, value string) bool {
-	for _, item := range slice {
-		if item == value {
-			return true
-		}
-	}
-
-	return false
+	return slices.Contains(slice, value)
 }
 
 func isLoopback(iface NamespacedInterface) bool {

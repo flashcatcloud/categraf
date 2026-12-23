@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"maps"
 	"sync"
 	"time"
 )
@@ -8,20 +9,20 @@ import (
 // BasicCache is a simple threadsafe cache
 type BasicCache[R comparable] struct {
 	m        sync.RWMutex
-	cache    map[R]interface{}
+	cache    map[R]any
 	modified int64
 }
 
 // NewBasicCache Creates new BasicCache
 func NewBasicCache[R comparable]() *BasicCache[R] {
 	return &BasicCache[R]{
-		cache: make(map[R]interface{}),
+		cache: make(map[R]any),
 	}
 }
 
 // Add adds value to cache for specified key
 // It will overwrite any existing value
-func (b *BasicCache[R]) Add(k R, v interface{}) {
+func (b *BasicCache[R]) Add(k R, v any) {
 	b.m.Lock()
 	defer b.m.Unlock()
 
@@ -30,7 +31,7 @@ func (b *BasicCache[R]) Add(k R, v interface{}) {
 }
 
 // Get gets interface for specified key and a boolean that's false when the key is not found
-func (b *BasicCache[R]) Get(k R) (interface{}, bool) {
+func (b *BasicCache[R]) Get(k R) (any, bool) {
 	b.m.RLock()
 	defer b.m.RUnlock()
 
@@ -65,14 +66,12 @@ func (b *BasicCache[R]) GetModified() int64 {
 }
 
 // Items returns a map with the elements in the cache
-func (b *BasicCache[R]) Items() map[R]interface{} {
-	items := map[R]interface{}{}
+func (b *BasicCache[R]) Items() map[R]any {
+	items := map[R]any{}
 
 	b.m.RLock()
 	defer b.m.RUnlock()
-	for k, v := range b.cache {
-		items[k] = v
-	}
+	maps.Copy(items, b.cache)
 
 	return items
 }

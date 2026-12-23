@@ -227,7 +227,7 @@ func newExpCollector(
 	fieldEntityGroupTypeSystemInfo FieldEntityGroupTypeSystemInfoItem,
 ) expCollector {
 	var labelsCounters []Counter
-	for i := 0; i < len(counters); i++ {
+	for i := range counters {
 		if counters[i].PromType == "label" {
 			labelsCounters = append(labelsCounters, counters[i])
 		}

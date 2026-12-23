@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"path/filepath"
@@ -51,7 +52,7 @@ func (m *Modbus) Name() string {
 
 func (m *Modbus) GetInstances() []inputs.Instance {
 	res := make([]inputs.Instance, len(m.Instances))
-	for i := 0; i < len(m.Instances); i++ {
+	for i := range m.Instances {
 		res[i] = m.Instances[i]
 	}
 	return res
@@ -76,7 +77,7 @@ type rs485Config struct {
 	RxDuringTx         bool            `toml:"rx_during_tx"`
 }
 
-type fieldConverterFunc func(bytes []byte) interface{}
+type fieldConverterFunc func(bytes []byte) any
 
 type requestSet struct {
 	coil     []request
@@ -100,7 +101,7 @@ type field struct {
 	length      uint16
 	omit        bool
 	converter   fieldConverterFunc
-	value       interface{}
+	value       any
 	tags        map[string]string
 }
 
@@ -350,8 +351,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 		logx.Debug("reading slave", "slave_id", slaveID, "controller", ins.Controller)
 		if err := ins.readSlaveData(slaveID, requests); err != nil {
 			logx.Error("slave read failed", "slave_id", slaveID, "controller", ins.Controller, "error", err)
-			var mbErr *mb.Error
-			if !errors.As(err, &mbErr) || mbErr.ExceptionCode != mb.ExceptionCodeServerDeviceBusy {
+			if mbErr, ok := errors.AsType[*mb.Error](err); !ok || mbErr.ExceptionCode != mb.ExceptionCodeServerDeviceBusy {
 				logx.Debug("reconnecting", "controller", ins.Controller)
 				if err := ins.disconnect(); err != nil {
 					logx.Error("disconnecting failed", "controller", ins.Controller, "error", err)
@@ -399,14 +399,13 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 func (ins *Instance) readSlaveData(slaveID byte, requests requestSet) error {
 	ins.handler.SetSlave(slaveID)
 
-	for retry := 0; retry < ins.Retries; retry++ {
+	for range ins.Retries {
 		err := ins.gatherFields(requests)
 		if err == nil {
 			return nil
 		}
 
-		var mbErr *mb.Error
-		if !errors.As(err, &mbErr) || mbErr.ExceptionCode != mb.ExceptionCodeServerDeviceBusy {
+		if mbErr, ok := errors.AsType[*mb.Error](err); !ok || mbErr.ExceptionCode != mb.ExceptionCodeServerDeviceBusy {
 			return err
 		}
 
@@ -516,12 +515,8 @@ func (ins *Instance) collectFields(slist *types.SampleList, baseTags map[string]
 	for _, request := range requests {
 		for _, field := range request.fields {
 			finalTags := make(map[string]string, len(baseTags)+len(field.tags))
-			for k, v := range baseTags {
-				finalTags[k] = v
-			}
-			for k, v := range field.tags {
-				finalTags[k] = v
-			}
+			maps.Copy(finalTags, baseTags)
+			maps.Copy(finalTags, field.tags)
 
 			measurement := "modbus"
 			if field.measurement != "" {
@@ -534,6 +529,6 @@ func (ins *Instance) collectFields(slist *types.SampleList, baseTags map[string]
 	}
 }
 
-func (ins *Instance) Printf(format string, v ...interface{}) {
+func (ins *Instance) Printf(format string, v ...any) {
 	logx.Debugf(format, v...)
 }

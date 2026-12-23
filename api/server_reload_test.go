@@ -180,9 +180,7 @@ func TestReloadSameAddressKeepsListening(t *testing.T) {
 	var failures, requests atomic.Int64
 	var wg sync.WaitGroup
 	for range 4 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for !stop.Load() {
 				requests.Add(1)
 				if err := ping(addr); err != nil {
@@ -191,7 +189,7 @@ func TestReloadSameAddressKeepsListening(t *testing.T) {
 					}
 				}
 			}
-		}()
+		})
 	}
 	for i := 1; i <= 5; i++ {
 		c := httpConfig(addr)

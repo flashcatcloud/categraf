@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -54,12 +55,7 @@ type networkFamilyState struct {
 var networkFamily atomic.Pointer[networkFamilyState]
 
 func isNetworkModule(name string) bool {
-	for _, m := range NetworkModules {
-		if m == name {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(NetworkModules, name)
 }
 
 // FreezeNetworkFamily validates the global address-family settings and

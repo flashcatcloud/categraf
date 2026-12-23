@@ -51,7 +51,6 @@ func (r *Registry) Gather() (MetricsByCounter, error) {
 	var sm sync.Map
 
 	for _, c := range r.collectors {
-		c := c //creates new c, see https://golang.org/doc/faq#closures_and_goroutines
 		g.Go(func() error {
 			metrics, err := c.GetMetrics()
 
@@ -76,7 +75,7 @@ func (r *Registry) Gather() (MetricsByCounter, error) {
 
 	output := MetricsByCounter{}
 
-	sm.Range(func(key, value interface{}) bool {
+	sm.Range(func(key, value any) bool {
 		output[key.(Counter)] = value.([]Metric)
 		return true // continue iteration
 	})

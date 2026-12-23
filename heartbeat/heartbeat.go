@@ -149,7 +149,7 @@ func (w *Worker) work(ctx context.Context, ps *system.SystemPS) {
 
 	shortVersion := version()
 	hostIP := snapshot.GetHostIP()
-	data := map[string]interface{}{
+	data := map[string]any{
 		"agent_version": shortVersion,
 		"os":            runtime.GOOS,
 		"arch":          runtime.GOARCH,
@@ -279,8 +279,7 @@ func update(url string) {
 		logx.Error("heartbeat update timeout")
 	case err != nil:
 		// stderr and command arguments can contain the signed download URL.
-		var exit *osExec.ExitError
-		if errors.As(err, &exit) {
+		if exit, ok := errors.AsType[*osExec.ExitError](err); ok {
 			logx.Errorf("failed to update categraf: exit code %d", exit.ExitCode())
 		} else {
 			logx.Errorf("failed to start categraf update: %T", err)

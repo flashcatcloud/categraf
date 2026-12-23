@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -394,12 +395,7 @@ func (s *Scanner) hasNonRotatedStoppingForKey(scanKey string) bool {
 }
 
 func (s *Scanner) isSourceActive(source *logsconfig.LogSource) bool {
-	for _, src := range s.activeSources {
-		if src == source {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(s.activeSources, source)
 }
 
 func (s *Scanner) shouldIgnoreContainerFile(file *File) bool {

@@ -37,7 +37,7 @@ func (s *Smart) Name() string {
 
 func (s *Smart) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(s.Instances))
-	for i := 0; i < len(s.Instances); i++ {
+	for i := range s.Instances {
 		ret[i] = s.Instances[i]
 	}
 	return ret

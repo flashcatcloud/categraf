@@ -58,7 +58,7 @@ func TestWriterFollowsModuleFamily(t *testing.T) {
 			}
 			counts := nettest.ObserveDNS(t, "writer.invalid.", net.IPv4(127, 0, 0, 1), net.IPv6loopback)
 			send := newTestWriter(t, "http://"+net.JoinHostPort("writer.invalid.", strconv.Itoa(port))+"/write", "")
-			for i := 0; i < 2; i++ {
+			for range 2 {
 				if err := send(); err != nil {
 					t.Fatal(err)
 				}

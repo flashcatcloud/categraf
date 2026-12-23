@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -44,17 +45,13 @@ func (ngx *Nginx) Name() string {
 
 func (ngx *Nginx) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(ngx.Instances))
-	for i := 0; i < len(ngx.Instances); i++ {
+	for i := range ngx.Instances {
 		if len(ngx.Instances[i].Mappings) == 0 {
 			ngx.Instances[i].Mappings = ngx.Mappings
 		} else {
 			m := make(map[string]map[string]string)
-			for k, v := range ngx.Mappings {
-				m[k] = v
-			}
-			for k, v := range ngx.Instances[i].Mappings {
-				m[k] = v
-			}
+			maps.Copy(m, ngx.Mappings)
+			maps.Copy(m, ngx.Instances[i].Mappings)
 			ngx.Instances[i].Mappings = m
 		}
 		ret[i] = ngx.Instances[i]
@@ -182,15 +179,13 @@ func (ins *Instance) gather(addr *url.URL, slist *types.SampleList) error {
 		request.SetBasicAuth(ins.Username, ins.Password)
 	}
 
-	fields := map[string]interface{}{
+	fields := map[string]any{
 		"up": 1,
 	}
 	tags := map[string]string{}
 	// Add extra tags in batches
 	if m, ok := ins.Mappings[addr.String()]; ok {
-		for k, v := range m {
-			tags[k] = v
-		}
+		maps.Copy(tags, m)
 	}
 
 	resp, err := ins.client.Do(request)
@@ -221,7 +216,7 @@ func (ins *Instance) gather(addr *url.URL, slist *types.SampleList) error {
 	return err
 }
 
-func pushList(addr *url.URL, slist *types.SampleList, fields map[string]interface{}, tags map[string]string) {
+func pushList(addr *url.URL, slist *types.SampleList, fields map[string]any, tags map[string]string) {
 	host, port, err := net.SplitHostPort(addr.Host)
 	if err != nil {
 		host = addr.Host
@@ -241,7 +236,7 @@ func pushList(addr *url.URL, slist *types.SampleList, fields map[string]interfac
 	slist.PushSamples(inputName, fields, tags)
 }
 
-func parseResponseBody(body io.ReadCloser, fields map[string]interface{}) error {
+func parseResponseBody(body io.ReadCloser, fields map[string]any) error {
 	r := bufio.NewReader(body)
 
 	// Active connections

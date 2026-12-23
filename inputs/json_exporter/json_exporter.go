@@ -395,7 +395,7 @@ func collectValueMetric(slist *types.SampleList, data []byte, name, valuePath, t
 // extractValue is adapted from prometheus-community/json_exporter. The source
 // project is licensed under Apache-2.0 and uses Kubernetes JSONPath syntax.
 func extractValue(data []byte, path string, enableJSONOutput, allowMissingKey bool) (string, bool, error) {
-	var jsonData interface{}
+	var jsonData any
 	if err := json.Unmarshal(data, &jsonData); err != nil {
 		return "", false, err
 	}

@@ -80,7 +80,7 @@ func TestConfiguredFamily(t *testing.T) {
 				if err := ins.Init(); err != nil {
 					t.Fatal(err)
 				}
-				var fields map[string]interface{}
+				var fields map[string]any
 				var err error
 				if protocol == "tcp" {
 					_, fields, err = ins.TCPGather(ins.Targets[0])

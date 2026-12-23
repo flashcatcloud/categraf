@@ -34,7 +34,7 @@ type rpcClient struct {
 	callTimeout time.Duration
 }
 
-func (c *rpcClient) Call(method string, args interface{}, reply interface{}, callTimeout ...time.Duration) error {
+func (c *rpcClient) Call(method string, args any, reply any, callTimeout ...time.Duration) error {
 	timeout := c.callTimeout
 	if len(callTimeout) > 0 {
 		timeout = callTimeout[0]
@@ -106,7 +106,7 @@ func connect(ctx context.Context, s *Settings) *rpcClient {
 		}{conn, bufio.NewReader(conn), bufio.NewWriter(conn)}
 
 		var mh codec.MsgpackHandle
-		mh.MapType = reflect.TypeOf(map[string]interface{}(nil))
+		mh.MapType = reflect.TypeFor[map[string]any]()
 
 		rpcCodec := codec.MsgpackSpecRpc.ClientCodec(bufConn, &mh)
 		c := rpc.NewClientWithCodec(rpcCodec)
@@ -158,13 +158,13 @@ var ErrDisabled = errors.New("ibex is disabled")
 // Call serializes client initialization and keeps CloseCli from closing the
 // selected connection while an RPC is in flight. net/rpc.Client itself permits
 // concurrent calls, so established connections use a shared read lock.
-func Call(method string, args interface{}, reply interface{}, callTimeout ...time.Duration) error {
+func Call(method string, args any, reply any, callTimeout ...time.Duration) error {
 	return CallContext(context.Background(), method, args, reply, callTimeout...)
 }
 
 // CallContext is Call that stops waiting for a server when ctx is done or
 // ibex has stopped.
-func CallContext(ctx context.Context, method string, args interface{}, reply interface{}, callTimeout ...time.Duration) error {
+func CallContext(ctx context.Context, method string, args any, reply any, callTimeout ...time.Duration) error {
 	for {
 		cliMu.RLock()
 		c := cli

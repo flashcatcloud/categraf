@@ -5,15 +5,15 @@ import (
 )
 
 type JSONFlattener struct {
-	Fields map[string]interface{}
+	Fields map[string]any
 }
 
 // FlattenJSON flattens nested maps/interfaces into a fields map (ignoring bools and string)
 func (f *JSONFlattener) FlattenJSON(
 	fieldname string,
-	v interface{}) error {
+	v any) error {
 	if f.Fields == nil {
-		f.Fields = make(map[string]interface{})
+		f.Fields = make(map[string]any)
 	}
 
 	return f.FullFlattenJSON(fieldname, v, false, false)
@@ -22,16 +22,16 @@ func (f *JSONFlattener) FlattenJSON(
 // FullFlattenJSON flattens nested maps/interfaces into a fields map (including bools and string)
 func (f *JSONFlattener) FullFlattenJSON(
 	fieldname string,
-	v interface{},
+	v any,
 	convertString bool,
 	convertBool bool,
 ) error {
 	if f.Fields == nil {
-		f.Fields = make(map[string]interface{})
+		f.Fields = make(map[string]any)
 	}
 
 	switch t := v.(type) {
-	case map[string]interface{}:
+	case map[string]any:
 		for k, v := range t {
 			fieldkey := k
 			if fieldname != "" {
@@ -43,7 +43,7 @@ func (f *JSONFlattener) FullFlattenJSON(
 				return err
 			}
 		}
-	case []interface{}:
+	case []any:
 		// for i, v := range t {
 		// 	fieldkey := strconv.Itoa(i)
 		// 	if fieldname != "" {

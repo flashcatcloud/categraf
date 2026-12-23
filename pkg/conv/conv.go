@@ -6,7 +6,7 @@ import (
 )
 
 // ToFloat64 convert interface to float64
-func ToFloat64(val interface{}) (float64, error) {
+func ToFloat64(val any) (float64, error) {
 	switch v := val.(type) {
 	case string:
 		if f, err := strconv.ParseFloat(v, 64); err == nil {

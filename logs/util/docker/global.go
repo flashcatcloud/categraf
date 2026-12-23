@@ -76,7 +76,7 @@ func EnableTestingMode() {
 }
 
 // HostnameProvider docker implementation for the hostname provider
-func HostnameProvider(ctx context.Context, options map[string]interface{}) (string, error) {
+func HostnameProvider(ctx context.Context, options map[string]any) (string, error) {
 	du, err := GetDockerUtil()
 	if err != nil {
 		return "", err

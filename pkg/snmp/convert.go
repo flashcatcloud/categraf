@@ -12,7 +12,7 @@ import (
 )
 
 // ConvertValue applies a conversion while preserving legacy float and int fallbacks.
-func ConvertValue(conversion string, value interface{}) (interface{}, error) {
+func ConvertValue(conversion string, value any) (any, error) {
 	converted, err := ConvertValueStrict(conversion, value)
 	if err == nil {
 		return converted, nil
@@ -33,7 +33,7 @@ func ConvertValue(conversion string, value interface{}) (interface{}, error) {
 }
 
 // ConvertValueStrict applies a conversion and returns parsing errors to the caller.
-func ConvertValueStrict(conversion string, value interface{}) (interface{}, error) {
+func ConvertValueStrict(conversion string, value any) (any, error) {
 	if conversion == "" {
 		if bytes, ok := value.([]byte); ok {
 			return string(bytes), nil
@@ -216,8 +216,8 @@ func convertIntString(value string) (int64, error) {
 		{"mb", 1024 * 1024}, {"m", 1024 * 1024},
 		{"kb", 1024}, {"k", 1024},
 	} {
-		if strings.HasSuffix(lower, unit.suffix) {
-			numeric = strings.TrimSuffix(lower, unit.suffix)
+		if number, ok := strings.CutSuffix(lower, unit.suffix); ok {
+			numeric = number
 			multiplier = unit.multiplier
 			break
 		}
@@ -229,7 +229,7 @@ func convertIntString(value string) (int64, error) {
 	return parsed * multiplier, nil
 }
 
-func convertHexToInt(conversion string, value interface{}) (interface{}, error) {
+func convertHexToInt(conversion string, value any) (any, error) {
 	parts := strings.Split(conversion, ":")
 	if len(parts) != 3 {
 		return nil, fmt.Errorf("invalid conversion type '%s'", conversion)

@@ -1,5 +1,4 @@
 //go:build !windows
-// +build !windows
 
 // Copyright 2021 The Prometheus Authors
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -27,6 +26,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -76,7 +76,7 @@ type SensorData struct {
 // EscapePassword escapes a password so that the result is suitable for usage in a
 // FreeIPMI config file.
 func EscapePassword(password string) string {
-	return strings.Replace(password, "#", "\\#", -1)
+	return strings.ReplaceAll(password, "#", "\\#")
 }
 
 func pipeName() (string, error) {
@@ -89,16 +89,11 @@ func pipeName() (string, error) {
 }
 
 func contains(s []int64, elm int64) bool {
-	for _, a := range s {
-		if a == elm {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(s, elm)
 }
 
 func getValue(ipmiOutput []byte, regex *regexp.Regexp) (string, error) {
-	for _, line := range strings.Split(string(ipmiOutput), "\n") {
+	for line := range strings.SplitSeq(string(ipmiOutput), "\n") {
 		match := regex.FindStringSubmatch(line)
 		if match == nil {
 			continue

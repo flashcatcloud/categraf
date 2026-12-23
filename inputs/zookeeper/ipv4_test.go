@@ -23,7 +23,7 @@ func TestZKConnectionPolicyAndTLSName(t *testing.T) {
 			}
 			address := nettest.TCPServer(t, serverConfig, func(c net.Conn) { _, _ = io.Copy(io.Discard, c) })
 			_, port, _ := net.SplitHostPort(address)
-			for i := 0; i < 2; i++ {
+			for range 2 {
 				conn, err := ins.ZkConnect("example.com.:" + port)
 				if err != nil {
 					t.Fatal(err)

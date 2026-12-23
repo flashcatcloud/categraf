@@ -199,7 +199,7 @@ func (t *Tailer) toMessage(entry *sdjournal.JournalEntry) *message.Message {
 //     }
 //     }
 func (t *Tailer) getContent(entry *sdjournal.JournalEntry) []byte {
-	payload := make(map[string]interface{})
+	payload := make(map[string]any)
 	fields := entry.Fields
 	if message, exists := fields[sdjournal.SD_JOURNAL_FIELD_MESSAGE]; exists {
 		payload["message"] = message

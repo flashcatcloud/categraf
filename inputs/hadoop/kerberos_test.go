@@ -88,7 +88,7 @@ func TestSpnegoWithoutRealmsSectionReturnsError(t *testing.T) {
 	}
 
 	for _, realm := range []string{"EXAMPLE.INVALID", ""} {
-		c := &Component{ComponentOption: ComponentOption{Name: "NameNode"}}
+		c := &Component{Name: "NameNode"}
 		if err := c.Initialize(CommonConfig{
 			UseSASL:            true,
 			SaslUsername:       "HTTP/collector.example",

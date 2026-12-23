@@ -83,7 +83,7 @@ func (ins *Instance) convert389ds(result *ldap.SearchResult, ts time.Time) []typ
 		"server": ins.host,
 		"port":   ins.port,
 	}
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 	for _, entry := range result.Entries {
 		for _, attr := range entry.Attributes {
 			if len(attr.Values[0]) == 0 {

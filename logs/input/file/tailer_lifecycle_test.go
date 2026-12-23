@@ -131,8 +131,8 @@ func TestTailerBlockedDownstreamDeletedFileForceStopsOnTimeout(t *testing.T) {
 	path := filepath.Join(dir, "stuck.log")
 	// Write enough data across multiple 4KB chunks so read() blocks on decoder.InputChan as well.
 	var sb strings.Builder
-	for i := 0; i < 600; i++ {
-		sb.WriteString(fmt.Sprintf("2026-12-08T10:00:00Z line-%04d %s\n", i, strings.Repeat("x", 64)))
+	for i := range 600 {
+		fmt.Fprintf(&sb, "2026-12-08T10:00:00Z line-%04d %s\n", i, strings.Repeat("x", 64))
 	}
 	writeTestFile(t, path, []byte(sb.String()))
 
@@ -197,8 +197,8 @@ func TestTailerIrreversibleDiscardWhenDownstreamRecoversAtTimeout(t *testing.T) 
 	dir := t.TempDir()
 	path := filepath.Join(dir, "discard-race.log")
 	var sb strings.Builder
-	for i := 0; i < 100; i++ {
-		sb.WriteString(fmt.Sprintf("msg-%03d\n", i))
+	for i := range 100 {
+		fmt.Fprintf(&sb, "msg-%03d\n", i)
 	}
 	writeTestFile(t, path, []byte(sb.String()))
 
@@ -228,9 +228,7 @@ func TestTailerIrreversibleDiscardWhenDownstreamRecoversAtTimeout(t *testing.T) 
 	var late []string
 	var wg sync.WaitGroup
 	stopReader := make(chan struct{})
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for {
 			select {
 			case m := <-outputChan:
@@ -239,7 +237,7 @@ func TestTailerIrreversibleDiscardWhenDownstreamRecoversAtTimeout(t *testing.T) 
 				return
 			}
 		}
-	}()
+	})
 
 	<-tailer.Done()
 	close(stopReader)
@@ -808,7 +806,7 @@ func TestTailerConcurrentSetDecodedOffsetAndForwardRace(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "decoded-race.log")
 	var sb strings.Builder
-	for i := 0; i < 200; i++ {
+	for range 200 {
 		sb.WriteString("payload-line\n")
 	}
 	writeTestFile(t, path, []byte(sb.String()))
@@ -824,9 +822,7 @@ func TestTailerConcurrentSetDecodedOffsetAndForwardRace(t *testing.T) {
 
 	stopReset := make(chan struct{})
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for {
 			select {
 			case <-stopReset:
@@ -835,7 +831,7 @@ func TestTailerConcurrentSetDecodedOffsetAndForwardRace(t *testing.T) {
 				tailer.SetDecodedOffset(0)
 			}
 		}
-	}()
+	})
 
 	var count int
 	waitUntil(t, 2*time.Second, "receive 200 messages", func() bool {

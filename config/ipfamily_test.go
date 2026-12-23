@@ -12,8 +12,6 @@ import (
 	"flashcat.cloud/categraf/pkg/netx"
 )
 
-func strPtr(s string) *string { return &s }
-
 func resetNetworkFamily(t *testing.T) {
 	t.Helper()
 	original := networkFamily.Load()
@@ -30,9 +28,9 @@ func TestFreezeNetworkFamilyValidation(t *testing.T) {
 		err  string
 	}{
 		{"unset", Global{}, ""},
-		{"valid", Global{IPFamily: strPtr("ipv6"), IPFamilyStrict: &f, NetworkOverrides: map[string]string{"agent.writer": "ipv4", "logs.kafka": "auto"}}, ""},
-		{"empty global", Global{IPFamily: strPtr("")}, "global.ip_family"},
-		{"upper case", Global{IPFamily: strPtr("IPv4")}, "global.ip_family"},
+		{"valid", Global{IPFamily: new("ipv6"), IPFamilyStrict: &f, NetworkOverrides: map[string]string{"agent.writer": "ipv4", "logs.kafka": "auto"}}, ""},
+		{"empty global", Global{IPFamily: new("")}, "global.ip_family"},
+		{"upper case", Global{IPFamily: new("IPv4")}, "global.ip_family"},
 		{"unknown module", Global{NetworkOverrides: map[string]string{"input.prometheus": "ipv4", "agent.writer": "ipv4"}}, "unknown module(s) input.prometheus"},
 		{"bad override", Global{NetworkOverrides: map[string]string{"logs.http": ""}}, `global.network_overrides["logs.http"]`},
 	} {
@@ -53,7 +51,7 @@ func TestModuleFamilyPrecedence(t *testing.T) {
 	t.Setenv("PREFER_IPV4_STACK", "true")
 	f := false
 	if err := FreezeNetworkFamily(Global{
-		IPFamily:         strPtr("ipv6"),
+		IPFamily:         new("ipv6"),
 		IPFamilyStrict:   &f,
 		NetworkOverrides: map[string]string{ModuleAgentPrometheus: "ipv4", ModuleLogsKafka: "auto"},
 	}); err != nil {
@@ -83,7 +81,7 @@ func TestModuleFamilyPrecedence(t *testing.T) {
 	if _, err := ModuleFamily("input.prometheus"); err == nil {
 		t.Fatal("unknown module accepted")
 	}
-	p, err := ResolveFamily(netx.FamilyScope{Source: netx.SourceInstance}, netx.FamilyScope{Source: netx.SourcePlugin, Value: strPtr("ipv4")})
+	p, err := ResolveFamily(netx.FamilyScope{Source: netx.SourceInstance}, netx.FamilyScope{Source: netx.SourcePlugin, Value: new("ipv4")})
 	if err != nil || p.Family() != netx.FamilyIPv4 || p.Source() != netx.SourcePlugin {
 		t.Fatalf("plugin policy: %v %v", p, err)
 	}
@@ -112,8 +110,8 @@ func TestLoadIPFamilyFromTOML(t *testing.T) {
 		err        bool
 	}{
 		{"missing", "[global]\nhostname = \"x\"\n", nil, false},
-		{"set", "[global]\nip_family = \"ipv4\"\nip_family_strict = false\n[global.network_overrides]\n\"agent.writer\" = \"ipv6\"\n", strPtr("ipv4"), false},
-		{"empty", "[global]\nip_family = \"\"\n", strPtr(""), true},
+		{"set", "[global]\nip_family = \"ipv4\"\nip_family_strict = false\n[global.network_overrides]\n\"agent.writer\" = \"ipv6\"\n", new("ipv4"), false},
+		{"empty", "[global]\nip_family = \"\"\n", new(""), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resetNetworkFamily(t)
@@ -148,8 +146,8 @@ func TestOutboundIPFollowsWriterFamily(t *testing.T) {
 		g       Global
 		a, aaaa int64
 	}{
-		{"global ipv4", Global{IPFamily: strPtr("ipv4")}, 3, 0},
-		{"writer override ipv4", Global{IPFamily: strPtr("ipv6"), NetworkOverrides: map[string]string{ModuleAgentWriter: "ipv4"}}, 3, 0},
+		{"global ipv4", Global{IPFamily: new("ipv4")}, 3, 0},
+		{"writer override ipv4", Global{IPFamily: new("ipv6"), NetworkOverrides: map[string]string{ModuleAgentWriter: "ipv4"}}, 3, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resetNetworkFamily(t)
@@ -158,7 +156,7 @@ func TestOutboundIPFollowsWriterFamily(t *testing.T) {
 			}
 			counts := nettest.ObserveDNS(t, "probe.invalid.", net.IPv4(127, 0, 0, 1), net.IPv6loopback)
 			Config.Store(&ConfigType{Writers: []WriterOption{{Url: "http://probe.invalid.:18080/write"}}})
-			for i := 0; i < 3; i++ {
+			for range 3 {
 				ip, err := GetOutboundIP()
 				if err != nil || !ip.Equal(net.IPv4(127, 0, 0, 1)) {
 					t.Fatalf("GetOutboundIP = %v, %v", ip, err)
@@ -171,7 +169,7 @@ func TestOutboundIPFollowsWriterFamily(t *testing.T) {
 	}
 	t.Run("global ipv6", func(t *testing.T) {
 		resetNetworkFamily(t)
-		if err := FreezeNetworkFamily(Global{IPFamily: strPtr("ipv6")}); err != nil {
+		if err := FreezeNetworkFamily(Global{IPFamily: new("ipv6")}); err != nil {
 			t.Fatal(err)
 		}
 		if l, err := net.ListenPacket("udp6", "[::1]:0"); err != nil {
@@ -191,7 +189,7 @@ func TestOutboundIPFollowsWriterFamily(t *testing.T) {
 	})
 	t.Run("probe failure does not cross family", func(t *testing.T) {
 		resetNetworkFamily(t)
-		if err := FreezeNetworkFamily(Global{IPFamily: strPtr("ipv4")}); err != nil {
+		if err := FreezeNetworkFamily(Global{IPFamily: new("ipv4")}); err != nil {
 			t.Fatal(err)
 		}
 		// Only an AAAA record exists, so the IPv4 probe fails and falls back

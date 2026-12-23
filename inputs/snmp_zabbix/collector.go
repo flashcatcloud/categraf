@@ -3,6 +3,7 @@ package snmp_zabbix
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,10 +29,10 @@ type SNMPCollector struct {
 type CollectionResult struct {
 	Agent  string
 	Key    string
-	Value  interface{}
+	Value  any
 	Type   string
 	Tags   map[string]string
-	Fields map[string]interface{}
+	Fields map[string]any
 	Time   time.Time
 	Error  error
 }
@@ -125,10 +126,7 @@ func (c *SNMPCollector) collectFromAgent(ctx context.Context, agent string, item
 	}
 
 	for i := 0; i < len(items); i += batchSize {
-		end := i + batchSize
-		if end > len(items) {
-			end = len(items)
-		}
+		end := min(i+batchSize, len(items))
 
 		batchItems := items[i:end]
 
@@ -221,7 +219,7 @@ func (c *SNMPCollector) processSingleResult(agent string, item MonitorItem, resu
 		Tags:  c.buildTags(agent, item),
 	}
 
-	var masterValue interface{}
+	var masterValue any
 
 	if result.Error != nil {
 		collectionResult.Error = result.Error
@@ -271,13 +269,13 @@ func (c *SNMPCollector) processSingleResult(agent string, item MonitorItem, resu
 	}
 }
 
-func (c *SNMPCollector) processDependentItems(agent string, dependents []MonitorItem, masterValue interface{}, resultChan chan<- CollectionResult) {
+func (c *SNMPCollector) processDependentItems(agent string, dependents []MonitorItem, masterValue any, resultChan chan<- CollectionResult) {
 	for _, depItem := range dependents {
 		c.processSingleDependentItem(agent, depItem, masterValue, resultChan)
 	}
 }
 
-func (c *SNMPCollector) processSingleDependentItem(agent string, item MonitorItem, inputValue interface{}, resultChan chan<- CollectionResult) {
+func (c *SNMPCollector) processSingleDependentItem(agent string, item MonitorItem, inputValue any, resultChan chan<- CollectionResult) {
 	processedValue := inputValue
 	var err error
 
@@ -366,8 +364,8 @@ func (c *SNMPCollector) bulkGet(client *gosnmp.GoSNMP, oids []string) ([]BulkGet
 	return results, nil
 }
 
-func (c *SNMPCollector) processValue(value interface{}, item MonitorItem) (interface{}, map[string]interface{}, error) {
-	fields := make(map[string]interface{})
+func (c *SNMPCollector) processValue(value any, item MonitorItem) (any, map[string]any, error) {
+	fields := make(map[string]any)
 
 	switch item.ValueType {
 	case "float":
@@ -400,7 +398,7 @@ func (c *SNMPCollector) processValue(value interface{}, item MonitorItem) (inter
 	}
 }
 
-func (c *SNMPCollector) convertSNMPValue(pdu gosnmp.SnmpPDU, item MonitorItem) interface{} {
+func (c *SNMPCollector) convertSNMPValue(pdu gosnmp.SnmpPDU, item MonitorItem) any {
 	hasJsPreprocessing := false
 	hasIpMacPreprocessing := false
 	for _, step := range item.Preprocessing {
@@ -466,7 +464,7 @@ func (c *SNMPCollector) isPrintableString(s string) bool {
 	return true
 }
 
-func (c *SNMPCollector) convertToFloat(value interface{}) (float64, error) {
+func (c *SNMPCollector) convertToFloat(value any) (float64, error) {
 	switch v := value.(type) {
 	case float64:
 		return v, nil
@@ -491,7 +489,7 @@ func (c *SNMPCollector) convertToFloat(value interface{}) (float64, error) {
 	}
 }
 
-func (c *SNMPCollector) convertToUint(value interface{}) (uint64, error) {
+func (c *SNMPCollector) convertToUint(value any) (uint64, error) {
 	switch v := value.(type) {
 	case uint64:
 		return v, nil
@@ -531,9 +529,7 @@ func (c *SNMPCollector) buildTags(agent string, item MonitorItem) map[string]str
 
 	if item.IsDiscovered && item.DiscoveryIndex != "" {
 		if cachedLabels := c.labelCache.Get(agent, item.DiscoveryRuleKey, item.DiscoveryIndex); cachedLabels != nil {
-			for key, value := range cachedLabels {
-				tags[key] = value
-			}
+			maps.Copy(tags, cachedLabels)
 		}
 	}
 
@@ -546,9 +542,8 @@ func (c *SNMPCollector) buildTags(agent string, item MonitorItem) map[string]str
 
 			if strings.Contains(keyBase, "if.") {
 				tags["interface_index"] = param
-				keyIdx := strings.LastIndex(param, ".")
-				if keyIdx != -1 && keyIdx != len(param)-1 {
-					tags["snmp_index"] = param[keyIdx+1:]
+				if _, index, _ := strings.CutLast(param, "."); index != "" {
+					tags["snmp_index"] = index
 				}
 			} else if strings.Contains(keyBase, "fs.") {
 				tags["filesystem_index"] = param
@@ -564,16 +559,10 @@ func (c *SNMPCollector) buildTags(agent string, item MonitorItem) map[string]str
 	if item.Name != "" {
 		tags["item"] = item.Name
 	}
-	for k, v := range item.Tags {
-		tags[k] = v
-	}
-	for k, v := range c.labels {
-		tags[k] = v
-	}
+	maps.Copy(tags, item.Tags)
+	maps.Copy(tags, c.labels)
 	if kvs, ok := c.mappings[agent]; ok {
-		for k, v := range kvs {
-			tags[k] = v
-		}
+		maps.Copy(tags, kvs)
 	}
 
 	return tags

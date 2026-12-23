@@ -48,7 +48,7 @@ type ReadRequest struct {
 
 type ReadResponse struct {
 	Status            int
-	Value             interface{}
+	Value             any
 	RequestMbean      string
 	RequestAttributes []string
 	RequestPath       string
@@ -66,7 +66,7 @@ type ReadResponse struct {
 type jolokiaRequest struct {
 	Type      string         `json:"type"`
 	Mbean     string         `json:"mbean"`
-	Attribute interface{}    `json:"attribute,omitempty"`
+	Attribute any            `json:"attribute,omitempty"`
 	Path      string         `json:"path,omitempty"`
 	Target    *jolokiaTarget `json:"target,omitempty"`
 }
@@ -92,7 +92,7 @@ type jolokiaTarget struct {
 //	}
 type jolokiaResponse struct {
 	Request jolokiaRequest `json:"request"`
-	Value   interface{}    `json:"value"`
+	Value   any            `json:"value"`
 	Status  int            `json:"status"`
 }
 
@@ -228,7 +228,7 @@ func makeReadResponses(jresponses []jolokiaResponse) []ReadResponse {
 			if ok {
 				rrequest.Attributes = []string{attribute}
 			} else {
-				attributes, _ := attrValue.([]interface{})
+				attributes, _ := attrValue.([]any)
 				rrequest.Attributes = make([]string, len(attributes))
 				for i, attr := range attributes {
 					rrequest.Attributes[i] = attr.(string)

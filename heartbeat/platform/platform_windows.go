@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -101,8 +102,8 @@ func netServerGetInfo() (si SERVER_INFO_101, err error) {
 }
 
 // GetArchInfo() returns basic host architecture information
-func GetArchInfo() (systemInfo map[string]interface{}, err error) {
-	systemInfo = make(map[string]interface{})
+func GetArchInfo() (systemInfo map[string]any, err error) {
+	systemInfo = make(map[string]any)
 
 	systemInfo["hostname"], _ = os.Hostname()
 
@@ -162,12 +163,12 @@ func GetArchInfo() (systemInfo map[string]interface{}, err error) {
 }
 
 func convert_windows_string(winput []uint16) string {
-	var retstring string
-	for i := 0; i < len(winput); i++ {
+	var retstring strings.Builder
+	for i := range winput {
 		if winput[i] == 0 {
 			break
 		}
-		retstring += string(rune(winput[i]))
+		retstring.WriteString(string(rune(winput[i])))
 	}
-	return retstring
+	return retstring.String()
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"regexp"
@@ -47,13 +48,13 @@ func (pt *Postgresql) Name() string {
 
 func (pt *Postgresql) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(pt.Instances))
-	for i := 0; i < len(pt.Instances); i++ {
+	for i := range pt.Instances {
 		ret[i] = pt.Instances[i]
 	}
 	return ret
 }
 func (pt *Postgresql) Drop() {
-	for i := 0; i < len(pt.Instances); i++ {
+	for i := range pt.Instances {
 		pt.Instances[i].Drop()
 	}
 }
@@ -327,7 +328,7 @@ func (ins *Instance) gatherMetrics(slist *types.SampleList) {
 
 	waitMetrics := new(sync.WaitGroup)
 
-	for i := 0; i < len(ins.Metrics); i++ {
+	for i := range ins.Metrics {
 		m := ins.Metrics[i]
 		waitMetrics.Add(1)
 		tags := map[string]string{}
@@ -446,8 +447,8 @@ func (ins *Instance) scrapeMetric(waitMetrics *sync.WaitGroup, slist *types.Samp
 	}
 
 	for rows.Next() {
-		columns := make([]interface{}, len(cols))
-		columnPointers := make([]interface{}, len(cols))
+		columns := make([]any, len(cols))
+		columnPointers := make([]any, len(cols))
 		for i := range columns {
 			columnPointers[i] = &columns[i]
 		}
@@ -462,7 +463,7 @@ func (ins *Instance) scrapeMetric(waitMetrics *sync.WaitGroup, slist *types.Samp
 		// storing it in the map with the name of the column as the key.
 		m := make(map[string]string)
 		for i, colName := range cols {
-			val := columnPointers[i].(*interface{})
+			val := columnPointers[i].(*any)
 			m[strings.ToLower(colName)] = fmt.Sprint(*val)
 		}
 
@@ -485,14 +486,12 @@ func (ins *Instance) scrapeMetric(waitMetrics *sync.WaitGroup, slist *types.Samp
 
 func (ins *Instance) parseRow(row map[string]string, metricConf MetricConfig, slist *types.SampleList, tags map[string]string) error {
 	labels := make(map[string]string)
-	for k, v := range tags {
-		labels[k] = v
-	}
+	maps.Copy(labels, tags)
 
 	for _, label := range metricConf.LabelFields {
 		labelValue, has := row[label]
 		if has {
-			labels[label] = strings.Replace(labelValue, " ", "_", -1)
+			labels[label] = strings.ReplaceAll(labelValue, " ", "_")
 		}
 	}
 
@@ -514,33 +513,33 @@ func (ins *Instance) parseRow(row map[string]string, metricConf MetricConfig, sl
 	return nil
 }
 func cleanName(s string) string {
-	s = strings.Replace(s, " ", "_", -1) // Remove spaces
-	s = strings.Replace(s, "(", "", -1)  // Remove open parenthesis
-	s = strings.Replace(s, ")", "", -1)  // Remove close parenthesis
-	s = strings.Replace(s, "/", "", -1)  // Remove forward slashes
-	s = strings.Replace(s, "*", "", -1)  // Remove asterisks
-	s = strings.Replace(s, "%", "percent", -1)
+	s = strings.ReplaceAll(s, " ", "_") // Remove spaces
+	s = strings.ReplaceAll(s, "(", "")  // Remove open parenthesis
+	s = strings.ReplaceAll(s, ")", "")  // Remove close parenthesis
+	s = strings.ReplaceAll(s, "/", "")  // Remove forward slashes
+	s = strings.ReplaceAll(s, "*", "")  // Remove asterisks
+	s = strings.ReplaceAll(s, "%", "percent")
 	s = strings.ToLower(s)
 	return s
 }
 
 type scanner interface {
-	Scan(dest ...interface{}) error
+	Scan(dest ...any) error
 }
 
 func (ins *Instance) accRow(row scanner, slist *types.SampleList, prefix string, columns, valueColumns, labelColumns []string) error {
-	var columnVars []interface{}
+	var columnVars []any
 	var dbname bytes.Buffer
 
 	// this is where we'll store the column name with its *interface{}
-	columnMap := make(map[string]*interface{})
+	columnMap := make(map[string]*any)
 
 	for _, column := range columns {
-		columnMap[column] = new(interface{})
+		columnMap[column] = new(any)
 	}
 
 	// populate the array of interface{} with the pointers in the right order
-	for i := 0; i < len(columnMap); i++ {
+	for i := range len(columnMap) {
 		columnVars = append(columnVars, columnMap[columns[i]])
 	}
 
@@ -586,7 +585,7 @@ func (ins *Instance) accRow(row scanner, slist *types.SampleList, prefix string,
 		}
 	}
 
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 
 	for _, valueKey := range valueColumns {
 		if columnMap[valueKey] != nil && !ignoredColumns[valueKey] {

@@ -30,14 +30,14 @@ func (c *Cadvisor) Name() string {
 
 func (c *Cadvisor) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(c.Instances))
-	for i := 0; i < len(c.Instances); i++ {
+	for i := range c.Instances {
 		ret[i] = c.Instances[i]
 	}
 	return ret
 }
 
 func (c *Cadvisor) Drop() {
-	for i := 0; i < len(c.Instances); i++ {
+	for i := range c.Instances {
 		c.Instances[i].Drop()
 	}
 }

@@ -27,19 +27,19 @@ import (
 type Checksum uint64
 
 // VerifyChecksum verifies that passed checksum is same as calculated checksum
-func (cs Checksum) Verify(data interface{}) error {
+func (cs Checksum) Verify(data any) error {
 	if cs != New(data) {
 		return errors.New("checksum mismatch")
 	}
 	return nil
 }
 
-func New(data interface{}) Checksum {
+func New(data any) Checksum {
 	return Checksum(getChecksum(data))
 }
 
 // Get returns calculated checksum of checkpoint data
-func getChecksum(data interface{}) uint64 {
+func getChecksum(data any) uint64 {
 	hash := fnv.New64a()
 	hashutil.DeepHashObject(hash, data)
 	return hash.Sum64()

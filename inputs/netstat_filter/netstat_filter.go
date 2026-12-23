@@ -46,7 +46,7 @@ func (l *NetStatFilter) Name() string {
 
 func (l *NetStatFilter) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(l.Instances))
-	for i := 0; i < len(l.Instances); i++ {
+	for i := range l.Instances {
 		ret[i] = l.Instances[i]
 	}
 	return ret
@@ -124,7 +124,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 		}
 	}
 
-	fields := map[string]interface{}{
+	fields := map[string]any{
 		"tcp_established": counts["ESTABLISHED"],
 		"tcp_syn_sent":    counts["SYN_SENT"],
 		"tcp_syn_recv":    counts["SYN_RECV"],

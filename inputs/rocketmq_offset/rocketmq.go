@@ -41,7 +41,7 @@ func (pt *RocketMQ) Name() string {
 
 func (pt *RocketMQ) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(pt.Instances))
-	for i := 0; i < len(pt.Instances); i++ {
+	for i := range pt.Instances {
 		ret[i] = pt.Instances[i]
 	}
 	return ret
@@ -83,7 +83,7 @@ func (ins *Instance) Login() (string, error) {
 	}
 	// 解析 set-cookie 头，提取 JSESSIONID
 	jsessionID := ""
-	for _, cookie := range strings.Split(cookies, ";") {
+	for cookie := range strings.SplitSeq(cookies, ";") {
 		trimmedCookie := strings.TrimSpace(cookie)
 		if strings.HasPrefix(trimmedCookie, "JSESSIONID=") {
 			jsessionID = trimmedCookie

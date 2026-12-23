@@ -76,7 +76,7 @@ func (d *DiskIO) Gather(slist *types.SampleList) {
 			continue
 		}
 
-		fields := map[string]interface{}{
+		fields := map[string]any{
 			"reads":            io.ReadCount,
 			"writes":           io.WriteCount,
 			"read_bytes":       io.ReadBytes,

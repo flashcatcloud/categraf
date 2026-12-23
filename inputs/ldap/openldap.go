@@ -45,7 +45,7 @@ func (ins *Instance) convertOpenLDAP(result *ldap.SearchResult, ts time.Time) []
 		"port":   ins.port,
 	}
 
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 	for _, entry := range result.Entries {
 		prefix := openLDAPAttrConvertDN(entry.DN, ins.ReverseFieldNames)
 		for _, attr := range entry.Attributes {

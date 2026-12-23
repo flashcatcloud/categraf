@@ -105,7 +105,7 @@ func dirChunkBytes(t *testing.T, dir string) int64 {
 func TestMemoryOnlyNoDiskWrites(t *testing.T) {
 	dir := t.TempDir()
 	q := openQ(t, dir, 1<<20, 10, 0)
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		if err := q.Push(block(i, 100)); err != nil {
 			t.Fatal(err)
 		}
@@ -124,7 +124,7 @@ func TestMemoryOnlyNoDiskWrites(t *testing.T) {
 func TestSpillPreservesOrder(t *testing.T) {
 	dir := t.TempDir()
 	q := openQ(t, dir, 10<<20, 3, 4096)
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		if err := q.Push(block(i, 500)); err != nil {
 			t.Fatal(err)
 		}
@@ -135,7 +135,7 @@ func TestSpillPreservesOrder(t *testing.T) {
 	}
 	// interleave reads and pushes
 	var got []int
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		it, ok := q.TryPeek()
 		if !ok {
 			t.Fatal("empty")
@@ -159,11 +159,11 @@ func TestSpillPreservesOrder(t *testing.T) {
 func TestRestartKeepsUnsentInOrder(t *testing.T) {
 	dir := t.TempDir()
 	q := openQ(t, dir, 10<<20, 5, 4096)
-	for i := 0; i < 30; i++ {
+	for i := range 30 {
 		_ = q.Push(block(i, 300))
 	}
 	// consume a few, leave one peeked but not acked (in flight at shutdown)
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		it, _ := q.TryPeek()
 		q.Ack(it)
 	}
@@ -190,10 +190,10 @@ func TestRestartKeepsUnsentInOrder(t *testing.T) {
 func TestCrashWithoutCloseKeepsDiskData(t *testing.T) {
 	dir := t.TempDir()
 	q := openQ(t, dir, 10<<20, 2, 4096)
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		_ = q.Push(block(i, 300))
 	}
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		it, _ := q.TryPeek()
 		q.Ack(it)
 	}
@@ -221,7 +221,7 @@ func TestDiskLimitDropsOldest(t *testing.T) {
 	const limit = 64 << 10
 	const chunk = 8 << 10
 	q := openQ(t, dir, limit, 0, chunk)
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		if err := q.Push(block(i, 1000)); err != nil {
 			t.Fatal(err)
 		}
@@ -246,7 +246,7 @@ func TestDiskLimitDropsOldest(t *testing.T) {
 func TestDiskLimitWhileReading(t *testing.T) {
 	dir := t.TempDir()
 	q := openQ(t, dir, 32<<10, 0, 4<<10)
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		_ = q.Push(block(i, 1000))
 	}
 	it, ok := q.TryPeek()
@@ -283,7 +283,7 @@ func TestBlockLargerThanLimit(t *testing.T) {
 func TestTruncatedTailIsSkipped(t *testing.T) {
 	dir := t.TempDir()
 	q := openQ(t, dir, 10<<20, 0, 1<<20)
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		_ = q.Push(block(i, 1000))
 	}
 	_ = q.Close()
@@ -313,7 +313,7 @@ func TestTruncatedTailIsSkipped(t *testing.T) {
 func TestCorruptedChunkIsSkipped(t *testing.T) {
 	dir := t.TempDir()
 	q := openQ(t, dir, 10<<20, 0, 4<<10)
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		_ = q.Push(block(i, 1000))
 	}
 	_ = q.Close()
@@ -355,7 +355,7 @@ func TestCorruptedChunkIsSkipped(t *testing.T) {
 func TestMissingReaderChunk(t *testing.T) {
 	dir := t.TempDir()
 	q := openQ(t, dir, 10<<20, 0, 4<<10)
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		_ = q.Push(block(i, 1000))
 	}
 	_ = q.Close()
@@ -381,7 +381,7 @@ func TestTransientReadErrorKeepsPosition(t *testing.T) {
 
 	dir := t.TempDir()
 	q := openQ(t, dir, 10<<20, 0, 1<<10)
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		_ = q.Push(block(i, 1000))
 	}
 	_ = q.Close()
@@ -396,7 +396,7 @@ func TestTransientReadErrorKeepsPosition(t *testing.T) {
 
 	q = openQ(t, dir, 10<<20, 0, 1<<10)
 	defer q.Close()
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		if _, ok := q.TryPeek(); ok {
 			t.Fatal("peek should fail while the chunk is unreadable")
 		}
@@ -555,7 +555,7 @@ func TestInflightSpilledBlockAckedOnce(t *testing.T) {
 func TestDrainedWriterChunkIsReclaimed(t *testing.T) {
 	dir := t.TempDir()
 	q := openQ(t, dir, 100<<20, 0, 64<<20)
-	for i := 0; i < 300; i++ {
+	for i := range 300 {
 		_ = q.Push(block(i, 5000))
 	}
 	if n := dirChunkBytes(t, dir); n < reclaimSize {
@@ -608,7 +608,7 @@ func TestInflightAckAcrossRollover(t *testing.T) {
 // it; peeking again returns the oldest remaining block.
 func TestIsHeadDiskBlockDroppedByLimit(t *testing.T) {
 	q := openQ(t, t.TempDir(), 32<<10, 0, 4<<10)
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		_ = q.Push(block(i, 1000))
 	}
 	it, ok := q.TryPeek()
@@ -692,7 +692,7 @@ func TestRandomInterleavings(t *testing.T) {
 					delivered = append(delivered, id)
 				}
 				var inflight *Item
-				for step := 0; step < 2000; step++ {
+				for range 2000 {
 					// Push and consume at similar rates so the queue keeps
 					// draining to empty, which exercises in-flight memory blocks.
 					switch op := rng.Intn(10); {
@@ -777,7 +777,7 @@ func TestConcurrentPushAndSend(t *testing.T) {
 			q.Ack(it)
 		}
 	}()
-	for i := 0; i < n; i++ {
+	for i := range n {
 		_ = q.Push(block(i, 500+i%3000))
 	}
 	select {
@@ -878,7 +878,7 @@ func TestReadChunkThatCannotBeRemoved(t *testing.T) {
 	dir := t.TempDir()
 	const limit = 64 << 10
 	q := openQ(t, dir, limit, 0, 8<<10) // two 3000-byte blocks per chunk
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		if err := q.Push(block(i, 3000)); err != nil {
 			t.Fatal(err)
 		}

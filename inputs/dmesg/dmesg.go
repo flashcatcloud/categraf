@@ -1,5 +1,4 @@
 //go:build linux
-// +build linux
 
 package dmesg
 
@@ -133,7 +132,7 @@ func (d *Dmesg) Name() string {
 
 func (d *Dmesg) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(d.Instances))
-	for i := 0; i < len(d.Instances); i++ {
+	for i := range d.Instances {
 		ret[i] = d.Instances[i]
 	}
 	return ret
@@ -247,8 +246,8 @@ func parseData(data []byte) *Msg {
 	}
 
 	msg.DeviceInfo = make(map[string]string, 2)
-	deviceInfo := bytes.Split(data[textEnd+1:dataLen-1], []byte("\n"))
-	for _, info := range deviceInfo {
+	deviceInfo := bytes.SplitSeq(data[textEnd+1:dataLen-1], []byte("\n"))
+	for info := range deviceInfo {
 		if info[0] != ' ' {
 			continue
 		}

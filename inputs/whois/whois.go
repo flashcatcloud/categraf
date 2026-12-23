@@ -2,6 +2,7 @@ package whois
 
 import (
 	"fmt"
+	"maps"
 	"net"
 	"sync"
 	"time"
@@ -41,7 +42,7 @@ func (wh *Whois) Name() string {
 func (wh *Whois) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(wh.Instances))
 	inputLabels := wh.GetLabels()
-	for i := 0; i < len(wh.Instances); i++ {
+	for i := range wh.Instances {
 		if len(wh.Instances[i].Labels) == 0 {
 			wh.Instances[i].Labels = inputLabels
 		} else {
@@ -55,12 +56,8 @@ func (wh *Whois) GetInstances() []inputs.Instance {
 			wh.Instances[i].Mappings = wh.Mappings
 		} else {
 			m := make(map[string]map[string]string)
-			for k, v := range wh.Mappings {
-				m[k] = v
-			}
-			for k, v := range wh.Instances[i].Mappings {
-				m[k] = v
-			}
+			maps.Copy(m, wh.Mappings)
+			maps.Copy(m, wh.Instances[i].Mappings)
 			wh.Instances[i].Mappings = m
 		}
 		ret[i] = wh.Instances[i]
@@ -153,7 +150,7 @@ func (ins *Instance) queryDomain(domain string, slist *types.SampleList) {
 	var err error
 	maxRetries := 3
 
-	for retry := 0; retry < maxRetries; retry++ {
+	for retry := range maxRetries {
 		if retry > 0 {
 			sleepTime := time.Duration(retry) * 3 * time.Second
 			time.Sleep(sleepTime)
@@ -183,7 +180,7 @@ func (ins *Instance) queryDomain(domain string, slist *types.SampleList) {
 	// 输出解析后的信息
 	if parsedResult.Domain.CreatedDate != "" || parsedResult.Domain.UpdatedDate != "" || parsedResult.Domain.ExpirationDate != "" {
 		var CreatedDate, UpdatedDate, ExpirationDate int64
-		fields := make(map[string]interface{})
+		fields := make(map[string]any)
 		if parsedResult.Domain.CreatedDate != "" {
 			CreatedDate, err = ParseTimeToUTCTimestamp(parsedResult.Domain.CreatedDate)
 			if err != nil {

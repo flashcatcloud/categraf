@@ -25,9 +25,7 @@ func NewThrottledExecutor(limit int) (*ThrottledExecutor, error) {
 // Run schedules a job for execution as soon as possible while respecting the
 // maximum concurrency limit.
 func (t *ThrottledExecutor) Run(ctx context.Context, job func()) {
-	t.wg.Add(1)
-	go func() {
-		defer t.wg.Done()
+	t.wg.Go(func() {
 		select {
 		case t.limiter <- struct{}{}:
 			defer func() {
@@ -37,7 +35,7 @@ func (t *ThrottledExecutor) Run(ctx context.Context, job func()) {
 		case <-ctx.Done():
 			return
 		}
-	}()
+	})
 }
 
 // Wait blocks until all scheduled jobs have finished

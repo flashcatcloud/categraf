@@ -30,11 +30,11 @@ type NamespacedInterface struct {
 
 type NamespacedAction struct {
 	result chan<- NamespacedResult
-	f      func(*NamespaceGoroutine) (interface{}, error)
+	f      func(*NamespaceGoroutine) (any, error)
 }
 
 type NamespacedResult struct {
-	Result interface{}
+	Result any
 	Error  error
 }
 
@@ -55,7 +55,7 @@ func (n *NamespaceGoroutine) Name() string {
 
 // Interfaces get a list of the system's network interfaces.
 func (n *NamespaceGoroutine) Interfaces() ([]NamespacedInterface, error) {
-	interfaces, err := n.Do(func(n *NamespaceGoroutine) (interface{}, error) {
+	interfaces, err := n.Do(func(n *NamespaceGoroutine) (any, error) {
 		interfaces, err := net.Interfaces()
 		if err != nil {
 			return nil, err
@@ -79,7 +79,7 @@ func (n *NamespaceGoroutine) Interfaces() ([]NamespacedInterface, error) {
 
 // DriverName get the driver name of the given interface name.
 func (n *NamespaceGoroutine) DriverName(intf NamespacedInterface) (string, error) {
-	driver, err := n.Do(func(n *NamespaceGoroutine) (interface{}, error) {
+	driver, err := n.Do(func(n *NamespaceGoroutine) (any, error) {
 		return n.ethtoolClient.DriverName(intf.Name)
 	})
 	name, _ := driver.(string)
@@ -88,7 +88,7 @@ func (n *NamespaceGoroutine) DriverName(intf NamespacedInterface) (string, error
 
 // Stats get stats of the given interface name.
 func (n *NamespaceGoroutine) Stats(intf NamespacedInterface) (map[string]uint64, error) {
-	driver, err := n.Do(func(n *NamespaceGoroutine) (interface{}, error) {
+	driver, err := n.Do(func(n *NamespaceGoroutine) (any, error) {
 		return n.ethtoolClient.Stats(intf.Name)
 	})
 	stats, _ := driver.(map[string]uint64)
@@ -97,7 +97,7 @@ func (n *NamespaceGoroutine) Stats(intf NamespacedInterface) (map[string]uint64,
 
 // Get return information about a network interface's speed, duplex mode, autonegotiation status, and link state
 func (n *NamespaceGoroutine) Get(intf NamespacedInterface) (map[string]uint64, error) {
-	result, err := n.Do(func(n *NamespaceGoroutine) (interface{}, error) {
+	result, err := n.Do(func(n *NamespaceGoroutine) (any, error) {
 		ecmd := ethtoolLib.EthtoolCmd{}
 		speed32, err := n.ethtoolClient.CmdGet(&ecmd, intf.Name)
 		if err != nil {
@@ -194,7 +194,7 @@ func (n *NamespaceGoroutine) Start() error {
 }
 
 // Do runs a function inside the OS thread tied to the namespace.
-func (n *NamespaceGoroutine) Do(f func(*NamespaceGoroutine) (interface{}, error)) (interface{}, error) {
+func (n *NamespaceGoroutine) Do(f func(*NamespaceGoroutine) (any, error)) (any, error) {
 	result := make(chan NamespacedResult)
 	select {
 	case n.c <- NamespacedAction{

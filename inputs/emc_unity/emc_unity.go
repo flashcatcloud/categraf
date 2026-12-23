@@ -42,7 +42,7 @@ func (r *EmcUnity) Name() string {
 
 func (r *EmcUnity) GetInstances() []inputs.Instance {
 	out := make([]inputs.Instance, len(r.Instances))
-	for i := 0; i < len(r.Instances); i++ {
+	for i := range r.Instances {
 		out[i] = r.Instances[i]
 	}
 	return out
@@ -187,7 +187,7 @@ func (i *Instance) collectFibreChannel(a Address, sList *types.SampleList) error
 				continue
 			}
 
-			fields := make(map[string]interface{})
+			fields := make(map[string]any)
 			fields["fibre_channel_total_throughput"] = val
 			tags := map[string]string{
 				i.AgentHostTag:  a.baseURL.Host,
@@ -203,7 +203,7 @@ func (i *Instance) collectFibreChannel(a Address, sList *types.SampleList) error
 				continue
 			}
 
-			fields := make(map[string]interface{})
+			fields := make(map[string]any)
 			fields["fibre_channel_read_throughput"] = val
 			tags := map[string]string{
 				i.AgentHostTag:  a.baseURL.Host,
@@ -219,7 +219,7 @@ func (i *Instance) collectFibreChannel(a Address, sList *types.SampleList) error
 				continue
 			}
 
-			fields := make(map[string]interface{})
+			fields := make(map[string]any)
 			fields["fibre_channel_write_throughput"] = val
 			tags := map[string]string{
 				i.AgentHostTag:  a.baseURL.Host,
@@ -235,7 +235,7 @@ func (i *Instance) collectFibreChannel(a Address, sList *types.SampleList) error
 				continue
 			}
 
-			fields := make(map[string]interface{})
+			fields := make(map[string]any)
 			fields["fibre_channel_total_bandwidth"] = val
 			tags := map[string]string{
 				i.AgentHostTag:  a.baseURL.Host,
@@ -251,7 +251,7 @@ func (i *Instance) collectFibreChannel(a Address, sList *types.SampleList) error
 				continue
 			}
 
-			fields := make(map[string]interface{})
+			fields := make(map[string]any)
 			fields["fibre_channel_read_bandwidth"] = val
 			tags := map[string]string{
 				i.AgentHostTag:  a.baseURL.Host,
@@ -267,7 +267,7 @@ func (i *Instance) collectFibreChannel(a Address, sList *types.SampleList) error
 				continue
 			}
 
-			fields := make(map[string]interface{})
+			fields := make(map[string]any)
 			fields["fibre_channel_write_bandwidth"] = val
 			tags := map[string]string{
 				i.AgentHostTag:  a.baseURL.Host,
@@ -333,7 +333,7 @@ func (i *Instance) collectCpu(a Address, sList *types.SampleList) error {
 				continue
 			}
 
-			fields := make(map[string]interface{})
+			fields := make(map[string]any)
 			fields["total_cpu_utilization"] = val
 			tags := map[string]string{
 				i.AgentHostTag: a.baseURL.Host,
@@ -349,7 +349,7 @@ func (i *Instance) collectCpu(a Address, sList *types.SampleList) error {
 				continue
 			}
 
-			fields := make(map[string]interface{})
+			fields := make(map[string]any)
 			fields["total_cpu_utilization"] = val
 			tags := map[string]string{
 				i.AgentHostTag: a.baseURL.Host,
@@ -421,7 +421,7 @@ func (i *Instance) collectLun(a Address, sList *types.SampleList) error {
 				continue
 			}
 
-			fields := make(map[string]interface{})
+			fields := make(map[string]any)
 			fields["lun_total_iops"] = val
 			tags := map[string]string{
 				i.AgentHostTag: a.baseURL.Host,
@@ -437,7 +437,7 @@ func (i *Instance) collectLun(a Address, sList *types.SampleList) error {
 				continue
 			}
 
-			fields := make(map[string]interface{})
+			fields := make(map[string]any)
 			fields["lun_read_iops"] = val
 			tags := map[string]string{
 				i.AgentHostTag: a.baseURL.Host,
@@ -453,7 +453,7 @@ func (i *Instance) collectLun(a Address, sList *types.SampleList) error {
 				continue
 			}
 
-			fields := make(map[string]interface{})
+			fields := make(map[string]any)
 			fields["lun_write_iops"] = val
 			tags := map[string]string{
 				i.AgentHostTag: a.baseURL.Host,
@@ -469,7 +469,7 @@ func (i *Instance) collectLun(a Address, sList *types.SampleList) error {
 				continue
 			}
 
-			fields := make(map[string]interface{})
+			fields := make(map[string]any)
 			fields["lun_total_io_size"] = val
 			tags := map[string]string{
 				i.AgentHostTag: a.baseURL.Host,
@@ -485,7 +485,7 @@ func (i *Instance) collectLun(a Address, sList *types.SampleList) error {
 				continue
 			}
 
-			fields := make(map[string]interface{})
+			fields := make(map[string]any)
 			fields["lun_read_io_size"] = val
 			tags := map[string]string{
 				i.AgentHostTag: a.baseURL.Host,
@@ -501,7 +501,7 @@ func (i *Instance) collectLun(a Address, sList *types.SampleList) error {
 				continue
 			}
 
-			fields := make(map[string]interface{})
+			fields := make(map[string]any)
 			fields["lun_write_io_size"] = val
 			tags := map[string]string{
 				i.AgentHostTag: a.baseURL.Host,
@@ -517,7 +517,7 @@ func (i *Instance) collectLun(a Address, sList *types.SampleList) error {
 				continue
 			}
 
-			fields := make(map[string]interface{})
+			fields := make(map[string]any)
 			fields["lun_response_time"] = val
 			tags := map[string]string{
 				i.AgentHostTag: a.baseURL.Host,

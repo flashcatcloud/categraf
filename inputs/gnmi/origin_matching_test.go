@@ -39,9 +39,9 @@ func originTestPath(t *testing.T, origin, path string) *gnmiLib.Path {
 }
 
 func TestCanonicalTagOriginWithInlineResponsePrefix(t *testing.T) {
-	h := newOriginTestHandler(t, nil, []TagSubscription{{Subscription: Subscription{
-		Name: "hostname", Origin: "rg-system", Path: "/system/hostname", DisableConcatenation: true,
-	}, Match: "unconditional"}})
+	h := newOriginTestHandler(t, nil, []TagSubscription{{
+		Name: "hostname", Origin: "rg-system", Path: "/system/hostname", DisableConcatenation: true, Match: "unconditional",
+	}})
 	list := types.NewSampleList()
 	h.handleSubscribeResponseUpdate(list, &gnmiLib.SubscribeResponse_Update{Update: &gnmiLib.Notification{
 		Prefix: originTestPath(t, "", "/rg-system:system"),
@@ -93,7 +93,7 @@ func TestDistinctModulesWithSharedExplicitOrigin(t *testing.T) {
 }
 
 func TestExplicitOriginWithInlineModule(t *testing.T) {
-	tagSub := TagSubscription{Subscription: Subscription{Name: "hostname", Origin: "rfc7951", Path: "/rg-system:system/hostname", DisableConcatenation: true}, Match: "unconditional"}
+	tagSub := TagSubscription{Name: "hostname", Origin: "rfc7951", Path: "/rg-system:system/hostname", DisableConcatenation: true, Match: "unconditional"}
 	if err := tagSub.buildFullPath(&Instance{}); err != nil {
 		t.Fatal(err)
 	}

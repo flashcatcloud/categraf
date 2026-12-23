@@ -45,7 +45,7 @@ func TestDriverPreloginIPv4(t *testing.T) {
 			if value == "true" {
 				t.Setenv("PREFER_IPV4_STACK", "false")
 			}
-			for i := 0; i < 2; i++ {
+			for range 2 {
 				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 				err = db.PingContext(ctx)
 				cancel()

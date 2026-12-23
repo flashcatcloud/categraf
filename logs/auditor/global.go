@@ -162,11 +162,7 @@ func ParseTags(tags []string) map[string]string {
 		iColon := strings.IndexRune(tag, ':')
 		idx := -1
 		if iEq >= 0 && iColon >= 0 {
-			if iEq < iColon {
-				idx = iEq
-			} else {
-				idx = iColon
-			}
+			idx = min(iEq, iColon)
 		} else if iEq >= 0 {
 			idx = iEq
 		} else if iColon >= 0 {

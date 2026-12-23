@@ -184,10 +184,8 @@ func LinkIdExists(sysInfo *SystemInfo, linkId int) bool {
 
 func CPUCoreIdExists(sysInfo *SystemInfo, coreId int) bool {
 	for _, cpu := range sysInfo.CPUs {
-		for _, core := range cpu.Cores {
-			if core == uint(coreId) {
-				return true
-			}
+		if slices.Contains(cpu.Cores, uint(coreId)) {
+			return true
 		}
 	}
 	return false
@@ -273,13 +271,13 @@ func getCoreArray(bitmask []uint64) []uint {
 	var cores []uint
 	bits := make([]uint64, dcgm.MAX_CPU_CORE_BITMASK_COUNT)
 
-	for i := 0; i < len(bitmask); i++ {
+	for i := range bitmask {
 		bits[i] = uint64(bitmask[i])
 	}
 
 	b := bitset.From(bits)
 
-	for i := uint(0); i < dcgm.MAX_NUM_CPU_CORES; i++ {
+	for i := range dcgm.MAX_NUM_CPU_CORES {
 		if b.Test(i) {
 			cores = append(cores, uint(i))
 		}
@@ -298,7 +296,7 @@ func InitializeCPUInfo(sysInfo SystemInfo, sOpt DeviceOptions) (SystemInfo, erro
 		return sysInfo, fmt.Errorf("no CPUs to monitor")
 	}
 
-	for i := 0; i < int(hierarchy.NumCpus); i++ {
+	for i := range int(hierarchy.NumCpus) {
 		cores := getCoreArray([]uint64(hierarchy.Cpus[i].OwnedCores))
 
 		cpu := CPUInfo{
@@ -334,7 +332,7 @@ func InitializeNvSwitchInfo(sysInfo SystemInfo, sOpt DeviceOptions) (SystemInfo,
 		return sysInfo, err
 	}
 
-	for i := 0; i < len(switches); i++ {
+	for i := range switches {
 		var matchingLinks []dcgm.NvLinkStatus
 		for _, link := range links {
 			if link.ParentType == dcgm.FE_SWITCH && link.ParentId == uint(switches[i]) {
@@ -792,7 +790,7 @@ func AddAllGPUInstances(sysInfo SystemInfo, addFlexibly bool) []MonitoringInfo {
 			}
 			monitoring = append(monitoring, mi)
 		} else {
-			for j := 0; j < len(sysInfo.GPUs[i].GPUInstances); j++ {
+			for j := range sysInfo.GPUs[i].GPUInstances {
 				mi := MonitoringInfo{
 					dcgm.GroupEntityPair{
 						EntityGroupId: dcgm.FE_GPU_I,

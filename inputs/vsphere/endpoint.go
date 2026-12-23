@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -86,7 +87,7 @@ type metricEntry struct {
 	tags   map[string]string
 	name   string
 	ts     time.Time
-	fields map[string]interface{}
+	fields map[string]any
 }
 
 type objectMap map[string]*objectRef
@@ -243,12 +244,7 @@ func NewEndpoint(ctx context.Context, parent *Instance, address *url.URL) (*Endp
 }
 
 func anythingEnabled(ex []string) bool {
-	for _, s := range ex {
-		if s == "*" {
-			return false
-		}
-	}
-	return true
+	return !slices.Contains(ex, "*")
 }
 
 func newFilterOrPanic(include []string, exclude []string) filter.Filter {
@@ -547,7 +543,7 @@ func (e *Endpoint) complexMetadataSelect(ctx context.Context, res *resourceKind,
 	n := len(sampledObjects)
 	if n > maxMetadataSamples {
 		// Shuffle samples into the maxMetadataSamples positions
-		for i := 0; i < maxMetadataSamples; i++ {
+		for i := range maxMetadataSamples {
 			j := int(rand.Int31n(int32(i + 1)))
 			t := sampledObjects[i]
 			sampledObjects[i] = sampledObjects[j]
@@ -944,17 +940,11 @@ func (e *Endpoint) chunkify(ctx context.Context, res *resourceKind, now time.Tim
 	}
 	defer te.Wait()
 
-	maxMetrics := e.Parent.MaxQueryMetrics
-	if maxMetrics < 1 {
-		maxMetrics = 1
-	}
+	maxMetrics := max(e.Parent.MaxQueryMetrics, 1)
 	if res.realTime || maxMetrics > maxRealtimeMetrics {
 		maxMetrics = maxRealtimeMetrics
 	}
-	maxObjects := e.Parent.MaxQueryObjects
-	if maxObjects < 1 {
-		maxObjects = 1
-	}
+	maxObjects := max(e.Parent.MaxQueryObjects, 1)
 
 	// Workaround for vCenter weirdness. Cluster metrics seem to count multiple times
 	// when checking query size, so keep it at a low value.
@@ -1058,10 +1048,7 @@ func (e *Endpoint) collectResource(ctx context.Context, resourceType string, sli
 		s := time.Duration(res.sampling) * time.Second
 		rawInterval := localNow.Sub(res.lastColl)
 		paddedInterval := rawInterval + time.Duration(res.sampling/2)*time.Second
-		estInterval = paddedInterval.Truncate(s)
-		if estInterval < s {
-			estInterval = s
-		}
+		estInterval = max(paddedInterval.Truncate(s), s)
 		logx.Debugf("resourceType %s Raw interval %s, padded: %s, estimated: %s", resourceType, rawInterval, paddedInterval, estInterval)
 	}
 	logx.Debugf("resourceType %s Interval estimated to %s", resourceType, estInterval)
@@ -1081,7 +1068,7 @@ func (e *Endpoint) collectResource(ctx context.Context, resourceType string, sli
 	}
 	logx.Debugf("Collecting metrics for %d objects of type %s for %s", len(res.objects), resourceType, e.URL.Host)
 
-	count := int64(0)
+	var count atomic.Int64
 
 	var tsMux sync.Mutex
 	latestSample := time.Time{}
@@ -1095,7 +1082,7 @@ func (e *Endpoint) collectResource(ctx context.Context, resourceType string, sli
 				return
 			}
 			logx.Debugf("CollectChunk for %s returned %d metrics", resourceType, n)
-			atomic.AddInt64(&count, int64(n))
+			count.Add(int64(n))
 			tsMux.Lock()
 			defer tsMux.Unlock()
 			if localLatest.After(latestSample) && !localLatest.IsZero() {
@@ -1106,7 +1093,7 @@ func (e *Endpoint) collectResource(ctx context.Context, resourceType string, sli
 	if !latestSample.IsZero() {
 		res.latestSample = latestSample
 	}
-	logx.Debugf("discovered_objects  type is : %s   and number is : %d", resourceType, count)
+	logx.Debugf("discovered_objects  type is : %s   and number is : %d", resourceType, count.Load())
 
 	return nil
 }
@@ -1221,7 +1208,7 @@ func (e *Endpoint) collectChunk(ctx context.Context, pqs queryChunk, res *resour
 				bKey := mn + " " + v.Instance + " " + strconv.FormatInt(ts.UnixNano(), 10)
 				bucket, found := buckets[bKey]
 				if !found {
-					bucket = metricEntry{name: mn, ts: ts, fields: make(map[string]interface{}), tags: t}
+					bucket = metricEntry{name: mn, ts: ts, fields: make(map[string]any), tags: t}
 					buckets[bKey] = bucket
 				}
 

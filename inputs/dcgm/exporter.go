@@ -56,7 +56,7 @@ type (
 		plCleanup   func()
 		pipeline    *dcgmexporter.MetricsPipeline
 		dcgmCleanup func()
-		stop        chan interface{}
+		stop        chan any
 	}
 )
 
@@ -80,7 +80,7 @@ func (e *Exporter) Name() string {
 
 func (e *Exporter) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(e.Instances))
-	for i := 0; i < len(e.Instances); i++ {
+	for i := range e.Instances {
 		ret[i] = e.Instances[i]
 	}
 	return ret
@@ -90,7 +90,7 @@ func (e *Exporter) GetInstances() []inputs.Instance {
 func (*Exporter) ExclusiveInitKey() string { return config.Config.Load().GetHostname() }
 
 func (e *Exporter) Drop() {
-	for i := 0; i < len(e.Instances); i++ {
+	for i := range e.Instances {
 		e.Instances[i].Drop()
 	}
 }
@@ -285,8 +285,8 @@ func parseDeviceOptions(devices string) (dcgmexporter.DeviceOptions, error) {
 			// No range means all present devices of the type
 			indices = append(indices, -1)
 		} else {
-			numbers := strings.Split(letterAndRange[1], ",")
-			for _, numberOrRange := range numbers {
+			numbers := strings.SplitSeq(letterAndRange[1], ",")
+			for numberOrRange := range numbers {
 				rangeTokens := strings.Split(numberOrRange, "-")
 				rangeTokenCount := len(rangeTokens)
 				if rangeTokenCount > 2 {

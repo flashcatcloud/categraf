@@ -1,5 +1,4 @@
 //go:build arppacket
-// +build arppacket
 
 package arp_packet
 
@@ -41,7 +40,7 @@ func (r *ArpPacket) Name() string {
 
 func (r *ArpPacket) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(r.Instances))
-	for i := 0; i < len(r.Instances); i++ {
+	for i := range r.Instances {
 		ret[i] = r.Instances[i]
 	}
 	return ret
@@ -145,7 +144,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	}
 	tags := map[string]string{"sourceAddr": ins.localIP}
 	req, res := ins.capture.Counts()
-	fields := map[string]interface{}{
+	fields := map[string]any{
 		"request_num":  req,
 		"response_num": res,
 	}

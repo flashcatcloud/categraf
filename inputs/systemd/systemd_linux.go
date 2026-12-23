@@ -1,5 +1,4 @@
 //go:build linux
-// +build linux
 
 // Copyright 2015 The Prometheus Authors
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -90,46 +89,36 @@ func (s *Systemd) Gather(slist *types.SampleList) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		begin = time.Now()
 		s.collectUnitStatusMetrics(slist, units)
-	}()
+	})
 
 	if s.EnableStartTimeMetrics {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			begin = time.Now()
 			s.collectUnitStartTimeMetrics(slist, units)
-		}()
+		})
 	}
 
 	if s.EnableTaskMetrics {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			begin = time.Now()
 			s.collectUnitTasksMetrics(slist, units)
-		}()
+		})
 	}
 
 	if systemdVersion >= minSystemdVersionSystemState {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			begin = time.Now()
 			s.collectTimers(slist, units)
-		}()
+		})
 	}
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		begin = time.Now()
 		s.collectSockets(slist, units)
-	}()
+	})
 
 	if systemdVersion >= minSystemdVersionSystemState {
 		begin = time.Now()

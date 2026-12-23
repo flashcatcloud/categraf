@@ -15,7 +15,7 @@ type tagWarningLimiter struct {
 	next time.Time
 }
 
-func (l *tagWarningLimiter) warn(format string, args ...interface{}) {
+func (l *tagWarningLimiter) warn(format string, args ...any) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if now := time.Now(); !now.Before(l.next) {
@@ -106,7 +106,7 @@ func (h *handler) selectTagSubscription(actual *pathInfo) (int, error) {
 
 func validateTagSubscriptions(subs []TagSubscription) error {
 	for i := range subs {
-		for j := 0; j < i; j++ {
+		for j := range i {
 			a, b := subs[i].sourcePath, subs[j].sourcePath
 			if !sameTagSegments(a, b) || !tagKeysOverlap(a, b) {
 				continue
@@ -123,7 +123,7 @@ func validateTagSubscriptions(subs []TagSubscription) error {
 }
 
 // JSON tuple encoding makes source and subscription identities collision-free.
-func tagIdentity(parts ...interface{}) string {
+func tagIdentity(parts ...any) string {
 	data, err := json.Marshal(parts)
 	if err != nil {
 		panic(err)

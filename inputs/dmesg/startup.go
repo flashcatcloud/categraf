@@ -1,5 +1,4 @@
 //go:build linux
-// +build linux
 
 package dmesg
 
@@ -43,10 +42,7 @@ func setupStartupPosition(f kmsgSeeker, value string, nowUsec func() (int64, err
 		return 0, fmt.Errorf("get monotonic time: %w", err)
 	}
 
-	minTsUsec := now - lookback.Microseconds()
-	if minTsUsec < 0 {
-		minTsUsec = 0
-	}
+	minTsUsec := max(now-lookback.Microseconds(), 0)
 
 	_, err = f.Seek(0, io.SeekStart)
 	if err != nil {

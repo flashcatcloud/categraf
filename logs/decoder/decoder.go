@@ -73,8 +73,7 @@ func NewMessage(content []byte, status string, rawDataLen int, timestamp string)
 // Input->[decoder]->[parser]->[handler]->Message
 type Decoder struct {
 	// The number of raw lines decoded from the input before they are processed.
-	// Needs to be first to ensure 64 bit alignment
-	linesDecoded int64
+	linesDecoded atomic.Int64
 
 	InputChan       chan *Input
 	OutputChan      chan *Message
@@ -222,7 +221,7 @@ func (d *Decoder) Stop() {
 
 // GetLineCount returns the number of decoded lines
 func (d *Decoder) GetLineCount() int64 {
-	return atomic.LoadInt64(&d.linesDecoded)
+	return d.linesDecoded.Load()
 }
 
 // GetDetectedPattern returns a detected pattern (if any)
@@ -277,5 +276,5 @@ func (d *Decoder) sendLine() {
 	d.lineBuffer.Reset()
 	d.lineParser.Handle(NewDecodedInput(content, d.rawDataLen))
 	d.rawDataLen = 0
-	atomic.AddInt64(&d.linesDecoded, 1)
+	d.linesDecoded.Add(1)
 }

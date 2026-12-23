@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"sync"
@@ -102,20 +103,18 @@ func (d *DiscoveryEngine) ExecuteDiscovery(ctx context.Context, agent string, ru
 	var discoveries []DiscoveryItem
 	// 如果发现规则本身有预处理步骤，则执行它们
 	if len(rule.Preprocessing) > 0 {
-		var valueForPreprocessing interface{} = rawResult
+		valueForPreprocessing := rawResult
 		if discoveryItems, ok := rawResult.([]DiscoveryItem); ok {
 			flattenedData := make([]map[string]string, 0, len(discoveryItems))
 			for _, item := range discoveryItems {
 				flatItem := make(map[string]string)
 				// 复制所有宏到顶层
-				for k, v := range item.Macros {
-					flatItem[k] = v
-				}
+				maps.Copy(flatItem, item.Macros)
 				flattenedData = append(flattenedData, flatItem)
 			}
 
 			// Zabbix LLD 格式是一个包含 "data" 键的对象
-			lldWrapper := map[string]interface{}{
+			lldWrapper := map[string]any{
 				"data": flattenedData,
 			}
 			// 将其序列化为 JSON 字节
@@ -185,7 +184,7 @@ func (d *DiscoveryEngine) ExecuteDiscovery(ctx context.Context, agent string, ru
 	return filtered, nil
 }
 
-func (d *DiscoveryEngine) performSNMPDiscovery(ctx context.Context, agent string, rule DiscoveryRule) (interface{}, error) {
+func (d *DiscoveryEngine) performSNMPDiscovery(ctx context.Context, agent string, rule DiscoveryRule) (any, error) {
 	unlock := d.client.acquire(agent)
 	defer unlock()
 	client, err := d.client.GetClient(agent)

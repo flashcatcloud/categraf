@@ -27,8 +27,8 @@ func (s *keyedSubscriptionTestServer) Subscribe(stream gnmiLib.GNMI_SubscribeSer
 
 func TestDisjointTagKeysInitialize(t *testing.T) {
 	subs := []TagSubscription{
-		{Subscription: Subscription{Name: "ifname", Path: "/interfaces/interface[name=Ethernet1]/state/name", DisableConcatenation: true}, Match: "name"},
-		{Subscription: Subscription{Name: "ifname", Path: "/interfaces/interface[name=Ethernet2]/state/name", DisableConcatenation: true}, Match: "name"},
+		{Name: "ifname", Path: "/interfaces/interface[name=Ethernet1]/state/name", DisableConcatenation: true, Match: "name"},
+		{Name: "ifname", Path: "/interfaces/interface[name=Ethernet2]/state/name", DisableConcatenation: true, Match: "name"},
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -108,8 +108,8 @@ func TestTagKeyOverlapValidation(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			subs := []TagSubscription{
-				{Subscription: Subscription{Name: "first", Path: tt.first}},
-				{Subscription: Subscription{Name: "second", Path: tt.second}},
+				{Name: "first", Path: tt.first},
+				{Name: "second", Path: tt.second},
 			}
 			for i := range subs {
 				if err := subs[i].buildFullPath(&Instance{}); err != nil {
@@ -125,8 +125,8 @@ func TestTagKeyOverlapValidation(t *testing.T) {
 
 func TestKeyedTagSelectionAndCacheIsolation(t *testing.T) {
 	subs := []TagSubscription{
-		{Subscription: Subscription{Name: "role", Path: "/interfaces/interface[name=Ethernet1]/state/description", DisableConcatenation: true}, Match: "unconditional"},
-		{Subscription: Subscription{Name: "role", Path: "/interfaces/interface[name=Ethernet2]/state/description", DisableConcatenation: true}, Match: "unconditional"},
+		{Name: "role", Path: "/interfaces/interface[name=Ethernet1]/state/description", DisableConcatenation: true, Match: "unconditional"},
+		{Name: "role", Path: "/interfaces/interface[name=Ethernet2]/state/description", DisableConcatenation: true, Match: "unconditional"},
 	}
 	h := newOriginTestHandler(t, nil, subs)
 	list := types.NewSampleList()

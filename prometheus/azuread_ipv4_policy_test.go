@@ -81,7 +81,7 @@ func TestAzureADCredentialRefreshAndCleanup(t *testing.T) {
 				t.Setenv("PREFER_IPV4_STACK", "false")
 			}
 			// Keep the fixture's business request separate; inspect credential DNS only.
-			for i := 0; i < 2; i++ {
+			for i := range 2 {
 				if i > 0 {
 					time.Sleep(2100 * time.Millisecond)
 				}

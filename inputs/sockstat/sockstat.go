@@ -80,7 +80,7 @@ func (ss *SockStat) parse(ns *NetSockstat, slist *types.SampleList) {
 	if ns == nil {
 		return
 	}
-	samples := map[string]interface{}{}
+	samples := map[string]any{}
 	if ns.Used != nil {
 		samples["used"] = *ns.Used
 	}

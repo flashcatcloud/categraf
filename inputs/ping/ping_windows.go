@@ -29,7 +29,7 @@ type statistics struct {
 func (ins *Instance) execGather(slist *types.SampleList, target string) {
 	logx.Debugf("ping... %v", target)
 
-	fields := map[string]interface{}{"result_code": 0}
+	fields := map[string]any{"result_code": 0}
 	labels := map[string]string{"target": target}
 	defer func() {
 		for field, value := range fields {
@@ -134,11 +134,9 @@ func processPingOutput(out string) (statistics, error) {
 		packetsTransmitted: 0,
 		replyReceived:      0,
 		packetsReceived:    0,
-		roundTripTimeStats: roundTripTimeStats{
-			min: -1,
-			avg: -1,
-			max: -1,
-		},
+		min:                -1,
+		avg:                -1,
+		max:                -1,
 	}
 
 	// statsLine data should contain 4 members: entireExpression + ( Send, Receive, Lost )

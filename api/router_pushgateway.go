@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/base64"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -79,7 +80,7 @@ func pushgateway(c *gin.Context) {
 
 	now := time.Now()
 
-	for i := 0; i < count; i++ {
+	for i := range count {
 		// handle timestamp
 		if samples[i].Timestamp.IsZero() {
 			samples[i].Timestamp = now
@@ -96,10 +97,7 @@ func pushgateway(c *gin.Context) {
 		}
 
 		// add url labels
-		for k, v := range labels {
-			samples[i].Labels[k] = v
-
-		}
+		maps.Copy(samples[i].Labels, labels)
 
 		// add label: agent_hostname
 		if !ignoreHostname {

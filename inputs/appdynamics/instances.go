@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -237,8 +238,8 @@ func (ins *Instance) gather(slist *types.SampleList, link string, labels map[str
 		s = s * 1000
 	}
 
-	link = strings.Replace(link, "$START_TIME", fmt.Sprintf("%d", s), -1)
-	link = strings.Replace(link, "$END_TIME", fmt.Sprintf("%d", e), -1)
+	link = strings.ReplaceAll(link, "$START_TIME", fmt.Sprintf("%d", s))
+	link = strings.ReplaceAll(link, "$END_TIME", fmt.Sprintf("%d", e))
 	u, err := url.Parse(link)
 	if err != nil {
 		logx.Errorf("failed to parse url: %v error: %v", link, err)
@@ -258,9 +259,7 @@ func (ins *Instance) gather(slist *types.SampleList, link string, labels map[str
 		logx.Errorf("failed to generate url label value: %v", err)
 		return
 	}
-	for k, v := range gTags {
-		labels[k] = v
-	}
+	maps.Copy(labels, gTags)
 
 	res, err := ins.client.Do(req)
 	if err != nil {

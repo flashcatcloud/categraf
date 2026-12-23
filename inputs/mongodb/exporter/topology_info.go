@@ -18,6 +18,7 @@ package exporter
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sync"
 
 	"github.com/percona/percona-toolkit/src/go/mongolib/proto"
@@ -83,9 +84,7 @@ func (t *topologyInfo) baseLabels() map[string]string {
 	c := map[string]string{}
 
 	t.rw.RLock()
-	for k, v := range t.labels {
-		c[k] = v
-	}
+	maps.Copy(c, t.labels)
 	t.rw.RUnlock()
 
 	return c

@@ -21,8 +21,8 @@ func TestFieldConvertRules(t *testing.T) {
 		name        string
 		conversion  string
 		rules       []ConvertRule
-		value       interface{}
-		expected    interface{}
+		value       any
+		expected    any
 		expectError bool
 	}{
 		{
@@ -90,8 +90,8 @@ func TestFieldConvertRules(t *testing.T) {
 func TestLegacyFieldConversionsRemainAvailable(t *testing.T) {
 	tests := []struct {
 		conversion string
-		value      interface{}
-		expected   interface{}
+		value      any
+		expected   any
 	}{
 		{conversion: "byte", value: []byte("1 MB"), expected: float64(1000 * 1000)},
 		{conversion: "enum", value: 1, expected: "enum"},
@@ -143,7 +143,7 @@ value = -1
 	got, err = table.Build(connection, true, mockTranslator{})
 	require.NoError(t, err)
 	require.Len(t, got.Rows, 2)
-	values := map[string]interface{}{}
+	values := map[string]any{}
 	for _, row := range got.Rows {
 		values[row.Tags["index"]] = row.Fields["speed"]
 	}
@@ -1280,7 +1280,7 @@ func TestTableBuildDoesNotMutateSecondaryProviderOrder(t *testing.T) {
 func TestDependencyCacheDisablePreventsConcurrentWritesAfterDrop(t *testing.T) {
 	cache := newDependencyCache(10 * time.Minute)
 	cache.disable()
-	cache.replaceTableField("table", "ifName", map[string]interface{}{".1": "eth0"}, time.Now())
+	cache.replaceTableField("table", "ifName", map[string]any{".1": "eth0"}, time.Now())
 
 	_, ok, _ := cache.tableField("table", "ifName", time.Now())
 	assert.False(t, ok)
@@ -1492,13 +1492,9 @@ func TestGatherDoesNotMutateMappingsAndMappingsOverrideLabels(t *testing.T) {
 	}
 	require.NoError(t, rt.storeConnection(conn))
 	ins := &Instance{
-		InstanceConfig: config.InstanceConfig{
-			InternalConfig: config.InternalConfig{
-				Labels: map[string]string{
-					"site": "global",
-					"env":  "prod",
-				},
-			},
+		Labels: map[string]string{
+			"site": "global",
+			"env":  "prod",
 		},
 		Agents:        []string{agent},
 		AgentHostTag:  "agent_host",
@@ -1539,7 +1535,7 @@ func (mockTranslator) SnmpTable(oid string) (string, string, string, []Field, er
 	return "", oid, "mockTable", nil, nil
 }
 
-func (mockTranslator) SnmpFormatEnum(string, interface{}, bool) (string, error) {
+func (mockTranslator) SnmpFormatEnum(string, any, bool) (string, error) {
 	return "enum", nil
 }
 

@@ -1,5 +1,4 @@
 //go:build linux
-// +build linux
 
 package linux_sysctl_fs
 
@@ -44,7 +43,7 @@ func (s *SysctlFS) Name() string {
 }
 
 func (s *SysctlFS) Gather(slist *types.SampleList) {
-	fields := map[string]interface{}{}
+	fields := map[string]any{}
 
 	for _, n := range []string{"aio-nr", "aio-max-nr", "dquot-nr", "dquot-max", "super-nr", "super-max"} {
 		if err := s.gatherOne(n, fields); err != nil {
@@ -70,7 +69,7 @@ func (s *SysctlFS) Gather(slist *types.SampleList) {
 	slist.PushSamples(inputName, fields)
 }
 
-func (s *SysctlFS) gatherOne(name string, fields map[string]interface{}) error {
+func (s *SysctlFS) gatherOne(name string, fields map[string]any) error {
 	bs, err := os.ReadFile(s.path + "/" + name)
 	if err != nil {
 		// Ignore non-existing entries
@@ -89,7 +88,7 @@ func (s *SysctlFS) gatherOne(name string, fields map[string]interface{}) error {
 	return nil
 }
 
-func (s *SysctlFS) gatherList(file string, fields map[string]interface{}, fieldNames ...string) error {
+func (s *SysctlFS) gatherList(file string, fields map[string]any, fieldNames ...string) error {
 	bs, err := os.ReadFile(s.path + "/" + file)
 	if err != nil {
 		// Ignore non-existing entries

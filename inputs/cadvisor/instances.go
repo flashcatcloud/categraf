@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -340,9 +341,7 @@ func (ins *Instance) makeLabels(m *dto.Metric, defaultLabels map[string]string) 
 		}
 	}
 
-	for key, value := range defaultLabels {
-		result[key] = value
-	}
+	maps.Copy(result, defaultLabels)
 
 	return result
 }

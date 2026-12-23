@@ -3,6 +3,7 @@ package inputs
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"strings"
 
@@ -58,18 +59,14 @@ func Collect(e prometheus.Collector, slist *types.SampleList, constLabels ...map
 		}
 
 		labels := map[string]string{}
-		for k, v := range ls {
-			labels[k] = v
-		}
+		maps.Copy(labels, ls)
 
 		for _, kv := range dtoMetric.Label {
 			labels[*kv.Name] = *kv.Value
 		}
 
 		for _, kvs := range constLabels {
-			for k, v := range kvs {
-				labels[k] = v
-			}
+			maps.Copy(labels, kvs)
 		}
 
 		switch {
@@ -112,8 +109,8 @@ func DescConstLabels(descStr string) (map[string]string, error) {
 	}
 
 	// 分割多个label对
-	pairs := strings.Split(matches[1], ",")
-	for _, pair := range pairs {
+	pairs := strings.SplitSeq(matches[1], ",")
+	for pair := range pairs {
 		// 使用正则表达式匹配每个label对中的name和value
 		pairMatches := descLabelPairRegexp.FindStringSubmatch(pair)
 		if len(pairMatches) < 3 {

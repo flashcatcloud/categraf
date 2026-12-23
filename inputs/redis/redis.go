@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
 	"strconv"
 	"strings"
@@ -23,8 +24,8 @@ const inputName = "redis"
 var replicationSlaveMetricPrefix = regexp.MustCompile(`^slave\d+`)
 
 type Command struct {
-	Command []interface{} `toml:"command"`
-	Metric  string        `toml:"metric"`
+	Command []any  `toml:"command"`
+	Metric  string `toml:"metric"`
 }
 
 type Instance struct {
@@ -100,14 +101,14 @@ func (r *Redis) Name() string {
 
 func (r *Redis) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(r.Instances))
-	for i := 0; i < len(r.Instances); i++ {
+	for i := range r.Instances {
 		ret[i] = r.Instances[i]
 	}
 	return ret
 }
 
 func (r *Redis) Drop() {
-	for i := 0; i < len(r.Instances); i++ {
+	for i := range r.Instances {
 		if r.Instances[i].client != nil {
 			r.Instances[i].client.Close()
 		}
@@ -166,7 +167,7 @@ func (ins *Instance) gatherSlowLog(slist *types.SampleList, tags map[string]stri
 }
 
 func (ins *Instance) gatherCommandValues(slist *types.SampleList, tags map[string]string) {
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 	for _, cmd := range ins.Commands {
 		val, err := ins.client.Do(context.Background(), cmd.Command...).Result()
 		if err != nil {
@@ -202,7 +203,7 @@ func (ins *Instance) gatherInfoAll(slist *types.SampleList, tags map[string]stri
 		return
 	}
 
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 
 	var section string
 	var keyspaceHits, keyspaceMisses int64
@@ -327,14 +328,12 @@ func gatherKeyspaceLine(
 	globalTags map[string]string,
 ) {
 	if strings.Contains(line, "keys=") {
-		fields := make(map[string]interface{})
+		fields := make(map[string]any)
 		tags := make(map[string]string)
-		for k, v := range globalTags {
-			tags[k] = v
-		}
+		maps.Copy(tags, globalTags)
 		tags["db"] = name
-		dbparts := strings.Split(line, ",")
-		for _, dbp := range dbparts {
+		dbparts := strings.SplitSeq(line, ",")
+		for dbp := range dbparts {
 			kv := strings.Split(dbp, "=")
 			ival, err := strconv.ParseInt(kv[1], 10, 64)
 			if err == nil {
@@ -364,14 +363,12 @@ func gatherCommandstateLine(
 		return
 	}
 
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 	tags := make(map[string]string)
-	for k, v := range globalTags {
-		tags[k] = v
-	}
+	maps.Copy(tags, globalTags)
 	tags["command"] = strings.TrimPrefix(name, "cmdstat_")
-	parts := strings.Split(line, ",")
-	for _, part := range parts {
+	parts := strings.SplitSeq(line, ",")
+	for part := range parts {
 		kv := strings.Split(part, "=")
 		if len(kv) != 2 {
 			continue
@@ -410,17 +407,15 @@ func gatherReplicationLine(
 	slist *types.SampleList,
 	globalTags map[string]string,
 ) {
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 	tags := make(map[string]string)
-	for k, v := range globalTags {
-		tags[k] = v
-	}
+	maps.Copy(tags, globalTags)
 
 	tags["replica_id"] = strings.TrimLeft(name, "slave")
 	// tags["replica_role"] = "slave"
 
-	parts := strings.Split(line, ",")
-	for _, part := range parts {
+	parts := strings.SplitSeq(line, ",")
+	for part := range parts {
 		kv := strings.Split(part, "=")
 		if len(kv) != 2 {
 			continue

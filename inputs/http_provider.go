@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"sort"
@@ -76,9 +77,7 @@ func (ic *innerCache) get(inputName string) (map[string]cfg.ConfigWithFormat, bo
 
 	if m, has := ic.record[inputName]; has {
 		ret = make(map[string]cfg.ConfigWithFormat, len(m))
-		for ik, iv := range m {
-			ret[ik] = iv
-		}
+		maps.Copy(ret, m)
 		return ret, true
 	}
 	return ret, false
@@ -111,9 +110,7 @@ func (ic *innerCache) snapshot() map[string]map[string]cfg.ConfigWithFormat {
 	clone := make(map[string]map[string]cfg.ConfigWithFormat, len(ic.record))
 	for k, v := range ic.record {
 		innerClone := make(map[string]cfg.ConfigWithFormat, len(v))
-		for ik, iv := range v {
-			innerClone[ik] = iv
-		}
+		maps.Copy(innerClone, v)
 		clone[k] = innerClone
 	}
 	return clone
@@ -386,9 +383,7 @@ func (hrp *HTTPProvider) Refresh() {
 }
 
 func (hrp *HTTPProvider) StartReloader() {
-	hrp.reloader.Add(1)
-	go func() {
-		defer hrp.reloader.Done()
+	hrp.reloader.Go(func() {
 		for {
 			hrp.settingsMu.Lock()
 			interval := time.Duration(hrp.ReloadInterval) * time.Second
@@ -409,7 +404,7 @@ func (hrp *HTTPProvider) StartReloader() {
 				hrp.applyChanges()
 			}
 		}
-	}()
+	})
 }
 
 // applyChanges starts the added configurations and stops the deleted ones

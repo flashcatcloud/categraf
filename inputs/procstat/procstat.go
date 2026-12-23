@@ -129,7 +129,7 @@ var _ inputs.SampleGatherer = new(Instance)
 
 func (s *Procstat) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(s.Instances))
-	for i := 0; i < len(s.Instances); i++ {
+	for i := range s.Instances {
 		ret[i] = s.Instances[i]
 	}
 	return ret
@@ -584,7 +584,7 @@ func (ins *Instance) execJstat(pid PID) (map[string]string, error) {
 
 	jvmMetrics := make(map[string]string)
 	half := len(jvm) / 2
-	for i := 0; i < half; i++ {
+	for i := range half {
 		jvmMetrics[jvm[i]] = jvm[i+half]
 	}
 

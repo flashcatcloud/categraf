@@ -45,7 +45,7 @@ func IsNotFound(err error) bool {
 }
 
 // NewRetriable returns a new error which indicates that the object passed in parameter couldn't be fetched and that the query can be retried.
-func NewRetriable(retriableObj interface{}, err error) *AgentError {
+func NewRetriable(retriableObj any, err error) *AgentError {
 	return &AgentError{
 		message:     fmt.Sprintf("couldn't fetch %q: %v", retriableObj, err),
 		errorReason: retriableError,
@@ -58,7 +58,7 @@ func IsRetriable(err error) bool {
 }
 
 // NewPartial returns a new error which indicates that the object passed in parameter couldn't be fetched completely and that the query should be retried.
-func NewPartial(partialObj interface{}) *AgentError {
+func NewPartial(partialObj any) *AgentError {
 	return &AgentError{
 		message:     fmt.Sprintf("partially fetched %q, please retry", partialObj),
 		errorReason: partialError,

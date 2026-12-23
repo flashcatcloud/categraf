@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -78,7 +79,7 @@ func (t *requestTiming) Trace() *httptrace.ClientTrace {
 	}
 }
 
-func (t *requestTiming) PopulateFields(fields map[string]interface{}, end time.Time) {
+func (t *requestTiming) PopulateFields(fields map[string]any, end time.Time) {
 	dnsRequest := elapsedMilliseconds(t.dnsStart, t.dnsEnd)
 	tcpConnect := elapsedMilliseconds(t.connStart, t.connEnd)
 	tlsHandshake := elapsedMilliseconds(t.tlsHandStart, t.tlsHandEnd)
@@ -226,17 +227,13 @@ func (h *HTTPResponse) Name() string {
 
 func (h *HTTPResponse) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(h.Instances))
-	for i := 0; i < len(h.Instances); i++ {
+	for i := range h.Instances {
 		if len(h.Instances[i].Mappings) == 0 {
 			h.Instances[i].Mappings = h.Mappings
 		} else {
 			m := make(map[string]map[string]string)
-			for k, v := range h.Mappings {
-				m[k] = v
-			}
-			for k, v := range h.Instances[i].Mappings {
-				m[k] = v
-			}
+			maps.Copy(m, h.Mappings)
+			maps.Copy(m, h.Instances[i].Mappings)
 			h.Instances[i].Mappings = m
 		}
 		ret[i] = h.Instances[i]
@@ -264,12 +261,10 @@ func (ins *Instance) gather(slist *types.SampleList, target string) {
 	logx.Debugf("http_response... target: %v", redactedURL(target))
 
 	labels := map[string]string{"target": target}
-	fields := map[string]interface{}{}
+	fields := map[string]any{}
 	// Add extra tags in batches
 	if m, ok := ins.Mappings[target]; ok {
-		for k, v := range m {
-			labels[k] = v
-		}
+		maps.Copy(labels, m)
 	}
 
 	defer func() {
@@ -296,9 +291,7 @@ func (ins *Instance) gather(slist *types.SampleList, target string) {
 		logx.Errorf("failed to gather http target: %v error: %v", target, err)
 	}
 
-	for k, v := range returnTags {
-		labels[k] = v
-	}
+	maps.Copy(labels, returnTags)
 }
 
 // redactedURL formats a target for the debug log, only when it is written,
@@ -353,9 +346,9 @@ func sensitiveHeader(name string) bool {
 	return false
 }
 
-func (ins *Instance) httpGather(target string) (map[string]string, map[string]interface{}, error) {
+func (ins *Instance) httpGather(target string) (map[string]string, map[string]any, error) {
 	// Prepare fields and tags
-	fields := map[string]interface{}{
+	fields := map[string]any{
 		"dns_request":         int64(-1),
 		"tcp_connect":         int64(-1),
 		"tls_handshake":       int64(-1),
@@ -420,22 +413,17 @@ func (ins *Instance) httpGather(target string) (map[string]string, map[string]in
 		// metric: result_code
 		fields["result_code"] = ConnectionFailed
 
-		var netError net.Error
-		if errors.As(err, &netError) && netError.Timeout() {
+		if netError, ok := errors.AsType[net.Error](err); ok && netError.Timeout() {
 			fields["result_code"] = Timeout
 			return tags, fields, nil
 		}
 
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
-			var opErr *net.OpError
-			if errors.As(urlErr, &opErr) {
-				var dnsErr *net.DNSError
-				var parseErr *net.ParseError
-				if errors.As(opErr, &dnsErr) {
+		if urlErr, ok := errors.AsType[*url.Error](err); ok {
+			if opErr, ok := errors.AsType[*net.OpError](urlErr); ok {
+				if _, ok := errors.AsType[*net.DNSError](opErr); ok {
 					fields["result_code"] = DNSError
 					return tags, fields, nil
-				} else if errors.As(opErr, &parseErr) {
+				} else if _, ok := errors.AsType[*net.ParseError](opErr); ok {
 					fields["result_code"] = AddressError
 					return tags, fields, nil
 				}

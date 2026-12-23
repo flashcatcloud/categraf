@@ -147,7 +147,7 @@ func TestVSphereOwnedTransportCleanup(t *testing.T) {
 				inputs.MayDrop(input)
 				inputs.MayDrop(input)
 			}
-			for i := 0; i < 2; i++ {
+			for range 2 {
 				select {
 				case <-closed:
 				case <-time.After(time.Second):

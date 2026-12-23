@@ -21,7 +21,7 @@ func buildMetricInfo(rField rField) MetricInfo {
 	rFieldStr := string(rField)
 	suffixTransformed := rFieldStr
 	multiplier := 1.0
-	split := strings.Split(rFieldStr, " ")[0]
+	split, _, _ := strings.Cut(rFieldStr, " ")
 
 	//nolint:gocritic
 	if strings.HasSuffix(rFieldStr, " [W]") {

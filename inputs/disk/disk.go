@@ -1,6 +1,7 @@
 package disk
 
 import (
+	"slices"
 	"strings"
 
 	"flashcat.cloud/categraf/config"
@@ -59,10 +60,10 @@ func (s *DiskStats) Gather(slist *types.SampleList) {
 		if du.DeviceError == 1 {
 			tags := map[string]string{
 				"path":   du.Path,
-				"device": strings.Replace(partitions[i].Device, "/dev/", "", -1),
+				"device": strings.ReplaceAll(partitions[i].Device, "/dev/", ""),
 				"fstype": du.Fstype,
 			}
-			fields := map[string]interface{}{
+			fields := map[string]any{
 				"device_error": du.DeviceError,
 			}
 			slist.PushSamples("disk", fields, tags)
@@ -78,7 +79,7 @@ func (s *DiskStats) Gather(slist *types.SampleList) {
 		mountOpts := MountOptions(partitions[i].Opts)
 		tags := map[string]string{
 			"path":   du.Path,
-			"device": strings.Replace(partitions[i].Device, "/dev/", "", -1),
+			"device": strings.ReplaceAll(partitions[i].Device, "/dev/", ""),
 			"fstype": du.Fstype,
 			"mode":   mountOpts.Mode(),
 		}
@@ -88,7 +89,7 @@ func (s *DiskStats) Gather(slist *types.SampleList) {
 				(float64(du.Used) + float64(du.Free)) * 100
 		}
 
-		fields := map[string]interface{}{
+		fields := map[string]any{
 			"total":        du.Total,
 			"free":         du.Free,
 			"used":         du.Used,
@@ -116,10 +117,5 @@ func (opts MountOptions) Mode() string {
 }
 
 func (opts MountOptions) exists(opt string) bool {
-	for _, o := range opts {
-		if o == opt {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(opts, opt)
 }

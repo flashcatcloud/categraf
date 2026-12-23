@@ -3,12 +3,12 @@ package aliyun
 import (
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
 	"sync"
 	"time"
 
 	cms20190101 "github.com/alibabacloud-go/cms-20190101/v8/client"
-	"github.com/alibabacloud-go/tea/tea"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
@@ -139,9 +139,9 @@ func (ins *Instance) Init() error {
 		ins.EcsAgentHostTag = "agent_hostname"
 	}
 	ins.metaCache = cache.NewBasicCache[string]()
-	for i := 0; i < len(ins.Filters); i++ {
+	for i := range ins.Filters {
 		ins.Filters[i].MetricRegexp = make(map[string]*regexp.Regexp)
-		for j := 0; j < len(ins.Filters[i].MetricNames); j++ {
+		for j := range ins.Filters[i].MetricNames {
 			metricname := ins.Filters[i].MetricNames[j]
 			ins.Filters[i].MetricRegexp[metricname] = regexp.MustCompile(metricname)
 		}
@@ -158,7 +158,7 @@ func (ins *Instance) Init() error {
 
 func (s *Aliyun) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(s.Instances))
-	for i := 0; i < len(s.Instances); i++ {
+	for i := range s.Instances {
 		ret[i] = s.Instances[i]
 	}
 	return ret
@@ -304,19 +304,19 @@ func (ins *Instance) sendMetrics(metric internalTypes.Metric, wg *sync.WaitGroup
 	ctx := context.Background()
 	req := new(cms20190101.DescribeMetricListRequest)
 	if len(metric.MetricName) != 0 {
-		req.MetricName = tea.String(metric.MetricName)
+		req.MetricName = new(metric.MetricName)
 	}
 	if len(metric.Namespace) != 0 {
-		req.Namespace = tea.String(metric.Namespace)
+		req.Namespace = new(metric.Namespace)
 	}
 	if len(metric.Dimensions) != 0 {
-		req.Dimensions = tea.String(metric.Dimensions)
+		req.Dimensions = new(metric.Dimensions)
 	}
 	if !ins.windowEnd.IsZero() {
-		req.EndTime = tea.String(ins.windowEnd.Format(timefmt))
+		req.EndTime = new(ins.windowEnd.Format(timefmt))
 	}
 	if !ins.windowStart.IsZero() {
-		req.StartTime = tea.String(ins.windowStart.Format(timefmt))
+		req.StartTime = new(ins.windowStart.Format(timefmt))
 	}
 	n, points, err := ins.client.GetMetric(ctx, req, lmtr)
 	slist.PushFront(types.NewSample(inputName, "cms_request_count", n, map[string]string{
@@ -340,15 +340,11 @@ func (ins *Instance) sendMetrics(metric internalTypes.Metric, wg *sync.WaitGroup
 
 func (ins *Instance) makeLabels(point internalTypes.Point, labels ...map[string]string) map[string]string {
 	result := map[string]string{}
-	for key, value := range ins.Labels {
-		result[key] = value
-	}
+	maps.Copy(result, ins.Labels)
 	for _, lv := range labels {
-		for k, v := range lv {
-			result[k] = v
-		}
+		maps.Copy(result, lv)
 	}
-	addLabel := func(instance interface{}) {
+	addLabel := func(instance any) {
 		if meta, ok := instance.(*cms20190101.DescribeMonitoringAgentHostsResponseBodyHostsHost); ok {
 			result[ins.EcsAgentHostTag] = *meta.HostName
 		}
@@ -437,7 +433,7 @@ func (ins *Instance) fetchNamespaceMetrics(slist *types.SampleList, namespaces [
 	result := make([]internalTypes.Metric, 0, 100)
 	for i, namespace := range namespaces {
 		params = &cms20190101.DescribeMetricMetaListRequest{
-			Namespace: tea.String(namespaces[i]),
+			Namespace: new(namespaces[i]),
 		}
 
 		n, resp, err := ins.client.ListMetrics(context.Background(), params)

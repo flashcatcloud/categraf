@@ -13,8 +13,8 @@ func newTestWriter(t *testing.T, endpoint, caFile string) func() error {
 	t.Helper()
 	opt := config.WriterOption{
 		Url: endpoint, DialTimeout: 2000, Timeout: 2000, MaxIdleConnsPerHost: 10,
+		TLSCA: caFile,
 	}
-	opt.TLSCA = caFile
 	w, err := newWriter(opt)
 	if err != nil {
 		t.Fatal(err)

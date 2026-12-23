@@ -3,6 +3,7 @@
 package ibex
 
 import (
+	"maps"
 	"sync"
 	"time"
 
@@ -21,9 +22,7 @@ var Locals = &LocalTasksT{M: make(map[int64]*Task), accepting: true}
 func (lt *LocalTasksT) ReportTasks() []types.ReportTask {
 	lt.RLock()
 	tasks := make(map[int64]*Task, len(lt.M))
-	for id, task := range lt.M {
-		tasks[id] = task
-	}
+	maps.Copy(tasks, lt.M)
 	lt.RUnlock()
 
 	ret := make([]types.ReportTask, 0, len(tasks))

@@ -78,7 +78,7 @@ var _ inputs.InstancesGetter = new(Supervisor)
 
 func (s *Supervisor) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(s.Instances))
-	for i := 0; i < len(s.Instances); i++ {
+	for i := range s.Instances {
 		ret[i] = s.Instances[i]
 	}
 	return ret
@@ -146,7 +146,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	return
 }
 
-func (ins *Instance) parseProcessData(pInfo processInfo, status supervisorInfo) (map[string]string, map[string]interface{}, error) {
+func (ins *Instance) parseProcessData(pInfo processInfo, status supervisorInfo) (map[string]string, map[string]any, error) {
 	source, port, err := parseServer(ins.Url)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to parse server string: %w", err)
@@ -159,7 +159,7 @@ func (ins *Instance) parseProcessData(pInfo processInfo, status supervisorInfo) 
 		"source":  source,
 		"port":    port,
 	}
-	fields := map[string]interface{}{
+	fields := map[string]any{
 		"uptime": pInfo.Now - pInfo.Start,
 		"state":  pInfo.State,
 	}
@@ -173,7 +173,7 @@ func (ins *Instance) parseProcessData(pInfo processInfo, status supervisorInfo) 
 	return tags, fields, nil
 }
 
-func (ins *Instance) parseInstanceData(status supervisorInfo) (map[string]string, map[string]interface{}, error) {
+func (ins *Instance) parseInstanceData(status supervisorInfo) (map[string]string, map[string]any, error) {
 	source, port, err := parseServer(ins.Url)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to parse server string: %w", err)
@@ -184,7 +184,7 @@ func (ins *Instance) parseInstanceData(status supervisorInfo) (map[string]string
 		"source": source,
 		"port":   port,
 	}
-	fields := map[string]interface{}{
+	fields := map[string]any{
 		"state": status.StateCode,
 	}
 

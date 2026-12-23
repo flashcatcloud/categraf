@@ -1,6 +1,7 @@
 package snmp
 
 import (
+	"maps"
 	"sync"
 	"time"
 
@@ -36,7 +37,7 @@ type dependencyFieldKey struct {
 }
 
 type dependencySnapshot struct {
-	values    map[string]interface{}
+	values    map[string]any
 	expiresAt time.Time
 }
 
@@ -46,7 +47,7 @@ type secondarySnapshot struct {
 }
 
 type dependencyValue struct {
-	value     interface{}
+	value     any
 	expiresAt time.Time
 }
 
@@ -115,7 +116,7 @@ func (c *dependencyCache) enabledLocked() bool {
 	return c != nil && !c.closed && c.ttl > 0
 }
 
-func (c *dependencyCache) replaceTableField(tableID, fieldName string, values map[string]interface{}, now time.Time) {
+func (c *dependencyCache) replaceTableField(tableID, fieldName string, values map[string]any, now time.Time) {
 	if c == nil {
 		return
 	}
@@ -138,7 +139,7 @@ func (c *dependencyCache) replaceTableField(tableID, fieldName string, values ma
 	c.enforceCapacityLocked()
 }
 
-func (c *dependencyCache) tableField(tableID, fieldName string, now time.Time) (map[string]interface{}, bool, string) {
+func (c *dependencyCache) tableField(tableID, fieldName string, now time.Time) (map[string]any, bool, string) {
 	if c == nil {
 		return nil, false, dependencyCacheResultDisabled
 	}
@@ -205,7 +206,7 @@ func (c *dependencyCache) secondaryMapping(tableID string, now time.Time) (map[s
 	return cloneStringMap(snapshot.values), true, dependencyCacheResultHit
 }
 
-func (c *dependencyCache) storeTopTag(tagName string, value interface{}, now time.Time) {
+func (c *dependencyCache) storeTopTag(tagName string, value any, now time.Time) {
 	if c == nil {
 		return
 	}
@@ -238,7 +239,7 @@ func (c *dependencyCache) deleteTopTag(tagName string) {
 	}
 }
 
-func (c *dependencyCache) topTag(tagName string, now time.Time) (interface{}, bool, string) {
+func (c *dependencyCache) topTag(tagName string, now time.Time) (any, bool, string) {
 	if c == nil {
 		return nil, false, dependencyCacheResultDisabled
 	}
@@ -317,18 +318,14 @@ func (c *dependencyCache) entryCountLocked() int {
 	return c.entries
 }
 
-func cloneInterfaceMap(in map[string]interface{}) map[string]interface{} {
-	out := make(map[string]interface{}, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
+func cloneInterfaceMap(in map[string]any) map[string]any {
+	out := make(map[string]any, len(in))
+	maps.Copy(out, in)
 	return out
 }
 
 func cloneStringMap(in map[string]string) map[string]string {
 	out := make(map[string]string, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
+	maps.Copy(out, in)
 	return out
 }

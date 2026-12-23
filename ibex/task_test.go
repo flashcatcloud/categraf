@@ -209,7 +209,7 @@ func TestCmdStartFailureIsFinalizedByRunner(t *testing.T) {
 
 func TestStopAndKillAfterWaitDoNotOverrideNaturalCompletion(t *testing.T) {
 	metaDir := configureIbexTest(t, 100*time.Millisecond)
-	for i := 0; i < 25; i++ {
+	for i := range 25 {
 		id := int64(100 + i)
 		script := "#!/bin/sh\nexit 0\n"
 		expectedStatus := "success"
@@ -239,13 +239,11 @@ func TestStopAndKillAfterWaitDoNotOverrideNaturalCompletion(t *testing.T) {
 			close(stopAllDone)
 		}()
 		var terminators sync.WaitGroup
-		for j := 0; j < 10; j++ {
-			terminators.Add(1)
-			go func() {
-				defer terminators.Done()
+		for range 10 {
+			terminators.Go(func() {
 				task.kill()
 				_ = task.stop()
-			}()
+			})
 		}
 		terminators.Wait()
 		close(finishWaitHandling)
@@ -299,15 +297,13 @@ func TestTaskOutputWriterConcurrentAccess(t *testing.T) {
 	task := &Task{}
 	writer := taskOutputWriter{task: task}
 	var wg sync.WaitGroup
-	for i := 0; i < 20; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < 100; j++ {
+	for range 20 {
+		wg.Go(func() {
+			for range 100 {
 				_, _ = writer.Write([]byte("x"))
 				_ = task.GetStdout()
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if got := len(task.GetStdout()); got != 2000 {

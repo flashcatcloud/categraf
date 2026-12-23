@@ -3,6 +3,7 @@ package dns_query
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -51,7 +52,7 @@ func (c *DnsQuery) Name() string {
 
 func (dq *DnsQuery) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(dq.Instances))
-	for i := 0; i < len(dq.Instances); i++ {
+	for i := range dq.Instances {
 		ret[i] = dq.Instances[i]
 	}
 	return ret
@@ -209,7 +210,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 		for _, server := range ins.Servers {
 			wg.Add(1)
 			go func(domain, server string) {
-				fields := make(map[string]interface{}, 2)
+				fields := make(map[string]any, 2)
 				tags := map[string]string{
 					"server":      server,
 					"domain":      domain,
@@ -233,9 +234,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 						status = 1
 
 						diffTags := make(map[string]string)
-						for k, v := range tags {
-							diffTags[k] = v
-						}
+						maps.Copy(diffTags, tags)
 						diffTags["diff"] = strings.Join(minus, ",")
 						diffTags["ips"] = strings.Join(ips, ",")
 						slist.PushSample(inputName, "status_change_detail", status, diffTags)
@@ -341,6 +340,6 @@ func (ins *Instance) parseRecordType() (uint16, error) {
 	return recordType, err
 }
 
-func setResult(result ResultType, fields map[string]interface{}) {
+func setResult(result ResultType, fields map[string]any) {
 	fields["result_code"] = uint64(result)
 }

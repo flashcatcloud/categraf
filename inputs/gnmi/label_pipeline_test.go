@@ -28,7 +28,7 @@ func TestTagLabelPipelineCompatibility(t *testing.T) {
 	for _, tc := range cases {
 		for _, action := range []string{"override", "delete", "relabel"} {
 			t.Run(tc.rawName+"/"+action, func(t *testing.T) {
-				tag := TagSubscription{Subscription: Subscription{Name: tc.name, Path: tc.path, DisableConcatenation: !tc.concatenate}, Match: "unconditional"}
+				tag := TagSubscription{Name: tc.name, Path: tc.path, DisableConcatenation: !tc.concatenate, Match: "unconditional"}
 				h := newOriginTestHandler(t, []Subscription{{Name: "gnmi_value", Path: "/system/value", DisableConcatenation: true}}, []TagSubscription{tag})
 				list := types.NewSampleList()
 				h.handleSubscribeResponseUpdate(list, &gnmiLib.SubscribeResponse_Update{Update: &gnmiLib.Notification{Update: []*gnmiLib.Update{
@@ -77,8 +77,8 @@ func TestTagCanonicalNameConflicts(t *testing.T) {
 	for _, match := range []string{"unconditional", "name", "elements"} {
 		t.Run(match, func(t *testing.T) {
 			subs := []TagSubscription{
-				{Subscription: Subscription{Name: "if-name", Path: "/interfaces/interface[name=Ethernet1]/state/first", DisableConcatenation: true}, Match: match, Elements: []string{"interface"}},
-				{Subscription: Subscription{Name: "if_name", Path: "/interfaces/interface[name=Ethernet1]/state/second", DisableConcatenation: true}, Match: match, Elements: []string{"interface"}},
+				{Name: "if-name", Path: "/interfaces/interface[name=Ethernet1]/state/first", DisableConcatenation: true, Match: match, Elements: []string{"interface"}},
+				{Name: "if_name", Path: "/interfaces/interface[name=Ethernet1]/state/second", DisableConcatenation: true, Match: match, Elements: []string{"interface"}},
 			}
 			h := newOriginTestHandler(t, nil, subs)
 			metric := newInfoFromPath(originTestPath(t, "", "/interfaces/interface[name=Ethernet1]/state/counters"))
@@ -106,7 +106,7 @@ func TestTagCanonicalNameConflicts(t *testing.T) {
 				t.Fatalf("clear affected another source: %v", got)
 			}
 			update(1, "edge")
-			for i := 0; i < 10; i++ {
+			for range 10 {
 				if got := lookup(); len(got) != 1 || got["if-name"] != "edge" {
 					t.Fatalf("same-value aliases did not merge deterministically: %v", got)
 				}

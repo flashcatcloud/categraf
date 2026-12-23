@@ -3,6 +3,7 @@ package bind
 import (
 	"encoding/xml"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -67,9 +68,7 @@ func addXMLv2Counter(slist *types.SampleList, commonTags map[string]string, stat
 		tags := make(map[string]string)
 
 		// Create local copy of tags since maps are reference types
-		for k, v := range commonTags {
-			tags[k] = v
-		}
+		maps.Copy(tags, commonTags)
 
 		slist.PushSample("bind_counter", c.Name, c.Value, tags)
 	}
@@ -121,7 +120,7 @@ func (b *Instance) readStatsXMLv2(addr *url.URL, slist *types.SampleList) error 
 	addXMLv2Counter(slist, tags, stats.Statistics.Server.SockStats)
 
 	// Memory stats
-	fields := map[string]interface{}{
+	fields := map[string]any{
 		"total_use":    stats.Statistics.Memory.Summary.TotalUse,
 		"in_use":       stats.Statistics.Memory.Summary.InUse,
 		"block_size":   stats.Statistics.Memory.Summary.BlockSize,
@@ -134,7 +133,7 @@ func (b *Instance) readStatsXMLv2(addr *url.URL, slist *types.SampleList) error 
 	if b.GatherMemoryContexts {
 		for _, c := range stats.Statistics.Memory.Contexts {
 			tags := map[string]string{"url": addr.Host, "id": c.ID, "name": c.Name, "source": host, "port": port}
-			fields := map[string]interface{}{"total": c.Total, "in_use": c.InUse}
+			fields := map[string]any{"total": c.Total, "in_use": c.InUse}
 
 			slist.PushSamples("bind_memory_context", fields, tags)
 		}

@@ -70,24 +70,20 @@ func NewMetricsServer(c *Config, metrics chan string, registry *Registry) (*Metr
 	return serverv1, func() {}, nil
 }
 
-func (s *MetricsServer) Run(stop chan interface{}, wg *sync.WaitGroup) {
+func (s *MetricsServer) Run(stop chan any, wg *sync.WaitGroup) {
 	defer wg.Done()
 
 	logger := logx.Plugin("dcgm")
 
 	var httpwg sync.WaitGroup
-	httpwg.Add(1)
-	go func() {
-		defer httpwg.Done()
+	httpwg.Go(func() {
 		logrus.Info("Starting webserver")
 		if err := web.ListenAndServe(s.server, s.webConfig, logger); err != nil && err != http.ErrServerClosed {
 			logrus.WithError(err).Fatal("Failed to Listen and Server HTTP server.")
 		}
-	}()
+	})
 
-	httpwg.Add(1)
-	go func() {
-		defer httpwg.Done()
+	httpwg.Go(func() {
 		for {
 			select {
 			case <-stop:
@@ -96,7 +92,7 @@ func (s *MetricsServer) Run(stop chan interface{}, wg *sync.WaitGroup) {
 				s.updateMetrics(m)
 			}
 		}
-	}()
+	})
 
 	<-stop
 	if err := s.server.Shutdown(context.Background()); err != nil {

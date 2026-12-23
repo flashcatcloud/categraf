@@ -37,7 +37,7 @@ type NodeStatsNodeResponse struct {
 	ThreadPool       map[string]NodeStatsThreadPoolPoolResponse   `json:"thread_pool"`
 	JVM              NodeStatsJVMResponse                         `json:"jvm"`
 	Breakers         map[string]NodeStatsBreakersResponse         `json:"breakers"`
-	HTTP             map[string]interface{}                       `json:"http"`
+	HTTP             map[string]any                               `json:"http"`
 	Transport        NodeStatsTransportResponse                   `json:"transport"`
 	Process          NodeStatsProcessResponse                     `json:"process"`
 	IndexingPressure map[string]NodeStatsIndexingPressureResponse `json:"indexing_pressure"`

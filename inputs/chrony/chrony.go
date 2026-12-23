@@ -85,11 +85,11 @@ func (c *Chrony) Gather(slist *types.SampleList) {
 	slist.PushSamples("chrony", fields, tags)
 }
 
-func processChronycOutput(out string) (map[string]interface{}, map[string]string, error) {
+func processChronycOutput(out string) (map[string]any, map[string]string, error) {
 	tags := map[string]string{}
-	fields := map[string]interface{}{}
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	for _, line := range lines {
+	fields := map[string]any{}
+	lines := strings.SplitSeq(strings.TrimSpace(out), "\n")
+	for line := range lines {
 		stats := strings.Split(line, ":")
 		if len(stats) < 2 {
 			return nil, nil, fmt.Errorf("unexpected output from chronyc, expected ':' in %s", out)

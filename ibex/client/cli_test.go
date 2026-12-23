@@ -45,15 +45,13 @@ func TestCloseCliWaitsForConcurrentCalls(t *testing.T) {
 
 	errs := make(chan error, callers)
 	var calls sync.WaitGroup
-	for i := 0; i < callers; i++ {
-		calls.Add(1)
-		go func() {
-			defer calls.Done()
+	for range callers {
+		calls.Go(func() {
 			var reply bool
 			errs <- Call("Blocking.Block", struct{}{}, &reply)
-		}()
+		})
 	}
-	for i := 0; i < callers; i++ {
+	for range callers {
 		select {
 		case <-service.started:
 		case <-time.After(3 * time.Second):
@@ -74,7 +72,7 @@ func TestCloseCliWaitsForConcurrentCalls(t *testing.T) {
 
 	close(service.release)
 	calls.Wait()
-	for i := 0; i < callers; i++ {
+	for range callers {
 		if err := <-errs; err != nil {
 			t.Fatal(err)
 		}

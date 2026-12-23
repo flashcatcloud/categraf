@@ -16,6 +16,7 @@
 package exporter
 
 import (
+	"maps"
 	"strings"
 	"time"
 
@@ -133,7 +134,7 @@ func prometheusize(s string) string {
 // removing one trailing "_", collapsing `__+` to "_" and removing one leading "_".
 func sanitizeMetricName(s string) []byte {
 	b := make([]byte, 0, len(s))
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		if c := s[i]; isMetricNameChar(c) {
 			b = append(b, c)
 		} else if i == 0 || isMetricNameChar(s[i-1]) {
@@ -176,7 +177,7 @@ func nameAndLabel(prefix, name string) (string, string) {
 
 // makeRawMetric creates a Prometheus metric based on the parameters we collected by
 // traversing the MongoDB structures returned by the collector functions.
-func makeRawMetric(prefix, name string, value interface{}, labels map[string]string) (*rawMetric, error) {
+func makeRawMetric(prefix, name string, value any, labels map[string]string) (*rawMetric, error) {
 	f, err := asFloat64(value)
 	if err != nil {
 		return nil, err
@@ -218,7 +219,7 @@ func makeRawMetric(prefix, name string, value interface{}, labels map[string]str
 	return rm, nil
 }
 
-func asFloat64(value interface{}) (*float64, error) {
+func asFloat64(value any) (*float64, error) {
 	var f float64
 	switch v := value.(type) {
 	case bool:
@@ -277,12 +278,12 @@ func makeMetrics(prefix string, m bson.M, labels map[string]string, compatibleMo
 		switch v := val.(type) {
 		case bson.M:
 			res = append(res, makeMetrics(prefix+k, v, labels, compatibleMode)...)
-		case map[string]interface{}:
+		case map[string]any:
 			res = append(res, makeMetrics(prefix+k, v, labels, compatibleMode)...)
 		case primitive.A:
-			v = []interface{}(v)
+			v = []any(v)
 			res = append(res, processSlice(prefix, k, v, labels, compatibleMode)...)
-		case []interface{}:
+		case []any:
 			continue
 		default:
 			rm, err := makeRawMetric(prefix, k, v, labels)
@@ -326,21 +327,19 @@ func makeMetrics(prefix string, m bson.M, labels map[string]string, compatibleMo
 
 // Extract maps from arrays. Only some structures like replicasets have arrays of members
 // and each member is represented by a map[string]interface{}.
-func processSlice(prefix, k string, v []interface{}, commonLabels map[string]string, compatibleMode bool) []prometheus.Metric {
+func processSlice(prefix, k string, v []any, commonLabels map[string]string, compatibleMode bool) []prometheus.Metric {
 	metrics := make([]prometheus.Metric, 0)
 	labels := make(map[string]string)
-	for name, value := range commonLabels {
-		labels[name] = value
-	}
+	maps.Copy(labels, commonLabels)
 
 	for _, item := range v {
-		var s map[string]interface{}
+		var s map[string]any
 
 		switch i := item.(type) {
-		case map[string]interface{}:
+		case map[string]any:
 			s = i
 		case primitive.M:
-			s = map[string]interface{}(i)
+			s = map[string]any(i)
 		default:
 			continue
 		}

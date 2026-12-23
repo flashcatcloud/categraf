@@ -77,9 +77,8 @@ func TrimRuntimeFromCID(cid string) string {
 // KubeContainerIDToTaggerEntityID builds an entity ID from a container ID coming from
 // the pod status (i.e. including the <runtime>:// prefix).
 func KubeContainerIDToTaggerEntityID(ctrID string) (string, error) {
-	sep := strings.LastIndex(ctrID, containers.EntitySeparator)
-	if sep != -1 && len(ctrID) > sep+len(containers.EntitySeparator) {
-		return containers.ContainerEntityName + ctrID[sep:], nil
+	if _, id, _ := strings.CutLast(ctrID, containers.EntitySeparator); id != "" {
+		return containers.ContainerEntityName + containers.EntitySeparator + id, nil
 	}
 	return "", fmt.Errorf("can't extract an entity ID from container ID %s", ctrID)
 }
@@ -87,9 +86,8 @@ func KubeContainerIDToTaggerEntityID(ctrID string) (string, error) {
 // KubePodUIDToTaggerEntityID builds an entity ID from a pod UID coming from
 // the pod status (i.e. including the <runtime>:// prefix).
 func KubePodUIDToTaggerEntityID(podUID string) (string, error) {
-	sep := strings.LastIndex(podUID, containers.EntitySeparator)
-	if sep != -1 && len(podUID) > sep+len(containers.EntitySeparator) {
-		return KubePodTaggerEntityName + podUID[sep:], nil
+	if _, id, _ := strings.CutLast(podUID, containers.EntitySeparator); id != "" {
+		return KubePodTaggerEntityName + containers.EntitySeparator + id, nil
 	}
 	return "", fmt.Errorf("can't extract an entity ID from pod UID %s", podUID)
 }

@@ -2,6 +2,7 @@ package snmp
 
 import (
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"net/url"
@@ -177,13 +178,9 @@ func (ins *Instance) up(slist *types.SampleList, i int, topTags map[string]strin
 	}
 
 	etags := map[string]string{}
-	for k, v := range topTags {
-		etags[k] = v
-	}
+	maps.Copy(etags, topTags)
 	if m, ok := ins.Mappings[target]; ok {
-		for k, v := range m {
-			etags[k] = v
-		}
+		maps.Copy(etags, m)
 	}
 	etags[ins.AgentHostTag] = host
 
@@ -255,9 +252,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 				extraTags[k] = v
 			}
 			if m, ok := ins.Mappings[agent]; ok {
-				for k, v := range m {
-					extraTags[k] = v
-				}
+				maps.Copy(extraTags, m)
 			}
 
 			rt := ins.runtime(i)
@@ -331,9 +326,7 @@ func (ins *Instance) gatherTable(slist *types.SampleList, gs snmpConnection, rt 
 	}
 	resultTable := buildResult.Table
 	if !walk {
-		for k, v := range buildResult.Dependencies.TopLevelTags {
-			topTags[k] = v
-		}
+		maps.Copy(topTags, buildResult.Dependencies.TopLevelTags)
 	}
 
 	prefix := inputName
@@ -343,9 +336,7 @@ func (ins *Instance) gatherTable(slist *types.SampleList, gs snmpConnection, rt 
 	for _, tr := range resultTable.Rows {
 		if !walk {
 			// top-level table. Add tags to topTags.
-			for k, v := range tr.Tags {
-				topTags[k] = v
-			}
+			maps.Copy(topTags, tr.Tags)
 		} else {
 			// real table. Inherit any specified tags.
 			for _, k := range plan.InheritTags {
@@ -357,9 +348,7 @@ func (ins *Instance) gatherTable(slist *types.SampleList, gs snmpConnection, rt 
 		if _, ok := tr.Tags[ins.AgentHostTag]; !ok {
 			tr.Tags[ins.AgentHostTag] = gs.Host()
 		}
-		for k, v := range extraTags {
-			tr.Tags[k] = v
-		}
+		maps.Copy(tr.Tags, extraTags)
 		slist.PushSamples(prefix, tr.Fields, tr.Tags)
 	}
 
@@ -584,7 +573,7 @@ func Ping(ip string, timeout int, policy netx.FamilyPolicy, networks ...string) 
 		total = 4
 		lost  = 0
 	)
-	for i := 0; i < total; i++ {
+	for range total {
 		rtt, err := fastPingRtt(ip, timeout, policy, networks...)
 		if err != nil {
 			lost++

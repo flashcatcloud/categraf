@@ -101,7 +101,7 @@ func (z *Zookeeper) Name() string {
 
 func (z *Zookeeper) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(z.Instances))
-	for i := 0; i < len(z.Instances); i++ {
+	for i := range z.Instances {
 		ret[i] = z.Instances[i]
 	}
 	return ret
@@ -138,7 +138,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	}
 
 	wg := new(sync.WaitGroup)
-	for i := 0; i < len(hosts); i++ {
+	for i := range hosts {
 		wg.Add(1)
 		go ins.gatherOneHost(wg, slist, hosts[i])
 	}
@@ -291,9 +291,9 @@ func (ins *Instance) gatherSrvrResult(conn net.Conn, slist *types.SampleList, gl
 		slist.PushFront(types.NewSample("", "zk_zxid", 0, globalTags))
 		return
 	}
-	lines := strings.Split(res, "\n")
+	lines := strings.SplitSeq(res, "\n")
 
-	for _, l := range lines {
+	for l := range lines {
 		if !strings.HasPrefix(l, "Zxid:") {
 			continue
 		}
@@ -342,7 +342,7 @@ func parseLabels(in string) map[string]string {
 	matchLables := labelsRE.FindStringSubmatch(in)
 	if len(matchLables) > 1 {
 		labelsStr := matchLables[1]
-		for _, labelStr := range strings.Split(labelsStr, ",") {
+		for labelStr := range strings.SplitSeq(labelsStr, ",") {
 			m := labelRE.FindStringSubmatch(labelStr)
 			if len(m) == 3 {
 				key := m[1]

@@ -13,8 +13,6 @@ import (
 	"flashcat.cloud/categraf/pkg/netx"
 )
 
-func ptr(s string) *string { return &s }
-
 func TestParseFamily(t *testing.T) {
 	for value, want := range map[string]netx.Family{"auto": netx.FamilyAuto, "ipv4": netx.FamilyIPv4, "ipv6": netx.FamilyIPv6} {
 		got, err := netx.ParseFamily(value)
@@ -42,11 +40,11 @@ func TestResolveFamilyPrecedence(t *testing.T) {
 	}{
 		{"unset", none, []netx.FamilyScope{{netx.SourceInstance, nil}, {netx.SourceGlobal, nil}}, netx.FamilyUnset, netx.SourceNone, false},
 		{"env only", env, []netx.FamilyScope{{netx.SourceInstance, nil}}, netx.FamilyIPv4, netx.SourceEnv, false},
-		{"global over env", env, []netx.FamilyScope{{netx.SourceGlobal, ptr("ipv6")}}, netx.FamilyIPv6, netx.SourceGlobal, false},
-		{"instance first", none, []netx.FamilyScope{{netx.SourceInstance, ptr("ipv6")}, {netx.SourcePlugin, ptr("ipv4")}, {netx.SourceGlobal, ptr("ipv4")}}, netx.FamilyIPv6, netx.SourceInstance, false},
-		{"plugin inherits", none, []netx.FamilyScope{{netx.SourceInstance, nil}, {netx.SourcePlugin, ptr("ipv4")}, {netx.SourceGlobal, ptr("ipv6")}}, netx.FamilyIPv4, netx.SourcePlugin, false},
-		{"auto stops inheritance", none, []netx.FamilyScope{{netx.SourceInstance, ptr("auto")}, {netx.SourceGlobal, ptr("ipv4")}}, netx.FamilyAuto, netx.SourceInstance, false},
-		{"auto shields env", env, []netx.FamilyScope{{netx.SourceModule, ptr("auto")}}, netx.FamilyAuto, netx.SourceModule, true},
+		{"global over env", env, []netx.FamilyScope{{netx.SourceGlobal, new("ipv6")}}, netx.FamilyIPv6, netx.SourceGlobal, false},
+		{"instance first", none, []netx.FamilyScope{{netx.SourceInstance, new("ipv6")}, {netx.SourcePlugin, new("ipv4")}, {netx.SourceGlobal, new("ipv4")}}, netx.FamilyIPv6, netx.SourceInstance, false},
+		{"plugin inherits", none, []netx.FamilyScope{{netx.SourceInstance, nil}, {netx.SourcePlugin, new("ipv4")}, {netx.SourceGlobal, new("ipv6")}}, netx.FamilyIPv4, netx.SourcePlugin, false},
+		{"auto stops inheritance", none, []netx.FamilyScope{{netx.SourceInstance, new("auto")}, {netx.SourceGlobal, new("ipv4")}}, netx.FamilyAuto, netx.SourceInstance, false},
+		{"auto shields env", env, []netx.FamilyScope{{netx.SourceModule, new("auto")}}, netx.FamilyAuto, netx.SourceModule, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -60,7 +58,7 @@ func TestResolveFamilyPrecedence(t *testing.T) {
 		})
 	}
 	for _, bad := range []string{"", "IPV4", "dual"} {
-		_, err := netx.ResolveFamily(none, netx.FamilyScope{Source: netx.SourcePlugin, Value: ptr(bad)}, netx.FamilyScope{Source: netx.SourceGlobal, Value: ptr("ipv4")})
+		_, err := netx.ResolveFamily(none, netx.FamilyScope{Source: netx.SourcePlugin, Value: new(bad)}, netx.FamilyScope{Source: netx.SourceGlobal, Value: new("ipv4")})
 		if err == nil || !strings.Contains(err.Error(), "plugin ip_family") {
 			t.Fatalf("value %q: err = %v", bad, err)
 		}
@@ -118,7 +116,7 @@ func TestPolicyNetwork(t *testing.T) {
 }
 
 func TestPolicyUnsupported(t *testing.T) {
-	envAuto, _ := netx.ResolveFamily(netx.IPv4Policy(), netx.FamilyScope{Source: netx.SourceGlobal, Value: ptr("auto")})
+	envAuto, _ := netx.ResolveFamily(netx.IPv4Policy(), netx.FamilyScope{Source: netx.SourceGlobal, Value: new("auto")})
 	for _, tc := range []struct {
 		name   string
 		policy netx.FamilyPolicy
@@ -171,7 +169,7 @@ func TestPolicyDialQueriesOnlySelectedFamily(t *testing.T) {
 		t.Run(tc.policy.Family().String(), func(t *testing.T) {
 			addr, counts, _, _ := dualStackTarget(t)
 			dial := tc.policy.DialContext(&net.Dialer{Timeout: time.Second})
-			for i := 0; i < 3; i++ {
+			for range 3 {
 				conn, err := dial(context.Background(), "tcp", addr)
 				if err != nil {
 					t.Fatal(err)

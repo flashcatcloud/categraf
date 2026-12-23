@@ -25,7 +25,7 @@ import (
 
 // debugResult writes m at debug level. Both the instance log_level and the
 // process level must allow it before m is serialized.
-func debugResult(log *logrus.Logger, m interface{}) {
+func debugResult(log *logrus.Logger, m any) {
 	if !log.IsLevelEnabled(logrus.DebugLevel) || !logx.Enabled(slog.LevelDebug) {
 		return
 	}

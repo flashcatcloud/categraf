@@ -123,7 +123,7 @@ func (ic *InternalConfig) InitInternalConfig() error {
 		}
 	}
 
-	for i := 0; i < len(ic.ProcessorEnum); i++ {
+	for i := range ic.ProcessorEnum {
 		if len(ic.ProcessorEnum[i].Metrics) > 0 {
 			var err error
 			ic.ProcessorEnum[i].MetricsFilter, err = filter.Compile(ic.ProcessorEnum[i].Metrics)
@@ -201,7 +201,7 @@ func (ic *InternalConfig) ProcessWithConfig(slist *types.SampleList, c *ConfigTy
 		}
 
 		// mapping values
-		for j := 0; j < len(ic.ProcessorEnum); j++ {
+		for j := range ic.ProcessorEnum {
 			if ic.ProcessorEnum[j].MetricsFilter.Match(ss[i].Metric) {
 				v, has := ic.ProcessorEnum[j].ValueMappings[fmt.Sprint(ss[i].Value)]
 				if has {

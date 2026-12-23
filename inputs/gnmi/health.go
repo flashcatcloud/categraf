@@ -2,6 +2,7 @@ package gnmi
 
 import (
 	"fmt"
+	"maps"
 	"net"
 	"strconv"
 	"sync"
@@ -161,9 +162,7 @@ func (c *Instance) healthLabels(address string) map[string]string {
 		host = address
 	}
 	labels := map[string]string{"address": address, c.AgentHostTag: host}
-	for key, value := range c.GetLabels() {
-		labels[key] = value
-	}
+	maps.Copy(labels, c.GetLabels())
 	tag := healthIdentityTag("address", "gnmi_target", c.GetLabels(), c.AgentHostTag)
 	labels[tag] = address
 	return labels

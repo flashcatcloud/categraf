@@ -227,7 +227,7 @@ func printTestMetric(sample *types.Sample) {
 func formatTestMetric(sample *types.Sample) string {
 	var sb strings.Builder
 
-	sb.WriteString(fmt.Sprintf("%d", sample.Timestamp.Unix()))
+	fmt.Fprintf(&sb, "%d", sample.Timestamp.Unix())
 	sb.WriteString(" ")
 	sb.WriteString(sample.Timestamp.Format("15:04:05"))
 	sb.WriteString(" ")
@@ -246,6 +246,6 @@ func formatTestMetric(sample *types.Sample) string {
 	}
 
 	sb.WriteString(" ")
-	sb.WriteString(fmt.Sprint(sample.Value))
+	fmt.Fprint(&sb, sample.Value)
 	return sb.String()
 }

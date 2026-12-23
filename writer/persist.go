@@ -163,13 +163,11 @@ func writerSecrets(raw string, opt config.WriterOption) []string {
 // may echo request headers; transport errors drop the request URL, which may
 // carry query credentials, and any remaining configured secret is redacted.
 func describeSendErr(err error, secrets []string) string {
-	var se *statusError
-	if errors.As(err, &se) {
+	if se, ok := errors.AsType[*statusError](err); ok {
 		return fmt.Sprintf("remote returned status code %d", se.code)
 	}
 	msg := err.Error()
-	var ue *url.Error
-	if errors.As(err, &ue) && ue.Err != nil {
+	if ue, ok := errors.AsType[*url.Error](err); ok && ue.Err != nil {
 		msg = ue.Op + " request failed: " + ue.Err.Error()
 	}
 	for _, v := range secrets {
@@ -511,8 +509,7 @@ func sleepOrStop(stop <-chan struct{}, d time.Duration) bool {
 // errors, 408, 429 and 5xx are retried; other 4xx mean the remote will never
 // accept the block, so it is dropped to unblock the queue.
 func retryable(err error) bool {
-	var se *statusError
-	if errors.As(err, &se) {
+	if se, ok := errors.AsType[*statusError](err); ok {
 		return se.code == 408 || se.code == 429 || se.code >= 500
 	}
 	return true

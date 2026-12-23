@@ -20,8 +20,7 @@ func getConnectionIdentifiers(connectionString string) (sqlInstance string, data
 
 	trimmedConnectionString := strings.TrimSpace(connectionString)
 
-	if strings.HasPrefix(trimmedConnectionString, "odbc:") {
-		connectionStringWithoutOdbc := strings.TrimPrefix(trimmedConnectionString, "odbc:")
+	if connectionStringWithoutOdbc, ok := strings.CutPrefix(trimmedConnectionString, "odbc:"); ok {
 		return parseConnectionStringKeyValue(connectionStringWithoutOdbc)
 	}
 	if strings.HasPrefix(trimmedConnectionString, "sqlserver://") {
@@ -35,8 +34,8 @@ func parseConnectionStringKeyValue(connectionString string) (sqlInstance string,
 	sqlInstance = ""
 	databaseName = ""
 
-	keyValuePairs := strings.Split(connectionString, ";")
-	for _, keyValuePair := range keyValuePairs {
+	keyValuePairs := strings.SplitSeq(connectionString, ";")
+	for keyValuePair := range keyValuePairs {
 		if len(keyValuePair) == 0 {
 			continue
 		}

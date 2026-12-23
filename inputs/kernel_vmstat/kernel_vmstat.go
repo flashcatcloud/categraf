@@ -1,5 +1,4 @@
 //go:build linux
-// +build linux
 
 package kernel_vmstat
 
@@ -49,7 +48,7 @@ func (s *KernelVmstat) Gather(slist *types.SampleList) {
 		return
 	}
 
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 
 	dataFields := bytes.Fields(data)
 	for i, field := range dataFields {

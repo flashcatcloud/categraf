@@ -256,7 +256,7 @@ func (s *tagStore) getElementsKeys(path *pathInfo, elements []string) (string, b
 	}
 	return strings.Join(keyParts, ","), true
 }
-func ToString(value interface{}) (string, error) {
+func ToString(value any) (string, error) {
 	switch v := value.(type) {
 	case string:
 		return v, nil

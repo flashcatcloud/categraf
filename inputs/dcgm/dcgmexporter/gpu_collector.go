@@ -153,7 +153,7 @@ func ShouldMonitorDeviceType(fields []dcgm.Short, entityType dcgm.Field_Entity_G
 }
 
 func FindCounterField(c []Counter, fieldId uint) (Counter, error) {
-	for i := 0; i < len(c); i++ {
+	for i := range c {
 		if uint(c[i].FieldID) == fieldId {
 			return c[i], nil
 		}

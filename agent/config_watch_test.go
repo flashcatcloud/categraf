@@ -334,7 +334,7 @@ func TestWatchStaleCallbackIgnored(t *testing.T) {
 func TestWatchManyInputDirs(t *testing.T) {
 	e := newWatchEnv(t, "[global]\nwatch_configs=true")
 	const n = 200
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if err := os.Mkdir(filepath.Join(e.dir, fmt.Sprintf("input.x%03d", i)), 0700); err != nil {
 			t.Fatal(err)
 		}

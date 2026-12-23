@@ -53,7 +53,7 @@ func CheckInputHTTPClient(t *testing.T, factory func(*testing.T, string) *http.C
 					// Reconnects must keep the policy captured by the constructor.
 					t.Setenv("PREFER_IPV4_STACK", "false")
 				}
-				for i := 0; i < 6; i++ {
+				for i := range 6 {
 					if i == 5 {
 						client.CloseIdleConnections()
 					}
@@ -236,7 +236,7 @@ func CheckHTTPClient(t *testing.T, newClient ClientFactory) {
 					server, connections, caFile := httpServer(t, secure, closeConn, false)
 					endpoint := strings.Replace(server.URL, "127.0.0.1", "example.com.", 1)
 					send := newClient(t, endpoint, caFile)
-					for i := 0; i < 5; i++ {
+					for range 5 {
 						if err := send(); err != nil {
 							t.Fatal(err)
 						}

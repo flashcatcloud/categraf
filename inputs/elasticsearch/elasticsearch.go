@@ -124,7 +124,7 @@ func (e *Elasticsearch) Name() string {
 
 func (e *Elasticsearch) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(e.Instances))
-	for i := 0; i < len(e.Instances); i++ {
+	for i := range e.Instances {
 		ret[i] = e.Instances[i]
 	}
 	return ret

@@ -4,7 +4,6 @@
 // Copyright 2014-present Datadog, Inc.
 
 //go:build !android
-// +build !android
 
 package platform
 
@@ -20,16 +19,16 @@ type Platform struct{}
 
 const name = "platform"
 
-func (self *Platform) Name() string {
+func (p *Platform) Name() string {
 	return name
 }
 
-func (self *Platform) Collect() (result interface{}, err error) {
+func (p *Platform) Collect() (result any, err error) {
 	result, err = getPlatformInfo()
 	return
 }
 
-func getPlatformInfo() (platformInfo map[string]interface{}, err error) {
+func getPlatformInfo() (platformInfo map[string]any, err error) {
 
 	// collect each portion, and allow the parts that succeed (even if some
 	// parts fail.)  For this check, it does have the (small) liability
@@ -40,10 +39,10 @@ func getPlatformInfo() (platformInfo map[string]interface{}, err error) {
 	// to the return value, and the error stored.
 	platformInfo, err = GetArchInfo()
 	if platformInfo == nil {
-		platformInfo = make(map[string]interface{})
+		platformInfo = make(map[string]any)
 	}
 
-	platformInfo["goV"] = strings.Replace(runtime.Version(), "go", "", -1)
+	platformInfo["goV"] = strings.ReplaceAll(runtime.Version(), "go", "")
 	// If this errors, swallow the error.
 	// It will usually mean that Python is not on the PATH
 	// and we don't care about that.

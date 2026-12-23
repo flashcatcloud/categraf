@@ -62,7 +62,7 @@ func (pt *PhpFpm) Name() string {
 
 func (pt *PhpFpm) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(pt.Instances))
-	for i := 0; i < len(pt.Instances); i++ {
+	for i := range pt.Instances {
 		ret[i] = pt.Instances[i]
 	}
 	return ret
@@ -403,7 +403,7 @@ func importMetric(r io.Reader, sList *types.SampleList, addr string) {
 			"pool": pool,
 			"url":  addr,
 		}
-		fields := make(map[string]interface{})
+		fields := make(map[string]any)
 		for k, v := range stats[pool] {
 			fields[strings.ReplaceAll(k, " ", "_")] = v
 		}

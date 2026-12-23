@@ -2,6 +2,7 @@ package snmp_zabbix
 
 import (
 	"fmt"
+	"maps"
 	"sync"
 )
 
@@ -44,9 +45,7 @@ func (lc *LabelCache) Get(agent, ruleKey, index string) map[string]string {
 	if labels, ok := lc.cache[compositeKey]; ok {
 		// 返回副本以避免外部修改
 		result := make(map[string]string, len(labels))
-		for k, v := range labels {
-			result[k] = v
-		}
+		maps.Copy(result, labels)
 		return result
 	}
 	return nil

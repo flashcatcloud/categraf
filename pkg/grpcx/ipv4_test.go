@@ -74,7 +74,7 @@ func invoke(t *testing.T, target string, creds credentials.TransportCredentials,
 	defer conn.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
 	defer cancel()
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		if err := conn.Invoke(ctx, "/test.Echo/Echo", &emptypb.Empty{}, &emptypb.Empty{}); err != nil {
 			return err
 		}

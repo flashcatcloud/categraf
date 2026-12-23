@@ -82,7 +82,7 @@ func (b *Instance) addStatsXMLv3(stats v3Stats, slist *types.SampleList, hostPor
 	}
 
 	// Memory stats
-	fields := map[string]interface{}{
+	fields := map[string]any{
 		"total_use":    stats.Memory.Summary.TotalUse,
 		"in_use":       stats.Memory.Summary.InUse,
 		"block_size":   stats.Memory.Summary.BlockSize,
@@ -95,7 +95,7 @@ func (b *Instance) addStatsXMLv3(stats v3Stats, slist *types.SampleList, hostPor
 	if b.GatherMemoryContexts {
 		for _, c := range stats.Memory.Contexts {
 			tags := map[string]string{"url": hostPort, "source": host, "port": port, "id": c.ID, "name": c.Name}
-			fields := map[string]interface{}{"total": c.Total, "in_use": c.InUse}
+			fields := map[string]any{"total": c.Total, "in_use": c.InUse}
 
 			slist.PushSamples("bind_memory_context", fields, tags)
 		}

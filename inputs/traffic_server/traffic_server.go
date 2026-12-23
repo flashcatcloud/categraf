@@ -40,7 +40,7 @@ func (r *TrafficServer) Name() string {
 
 func (r *TrafficServer) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(r.Instances))
-	for i := 0; i < len(r.Instances); i++ {
+	for i := range r.Instances {
 		ret[i] = r.Instances[i]
 	}
 	return ret
@@ -118,7 +118,7 @@ func (ins *Instance) gather(slist *types.SampleList, target string) {
 		logx.Errorf("failed to gather json data: %v", err)
 		return
 	}
-	var fields = make(map[string]interface{})
+	var fields = make(map[string]any)
 	for key, value := range data.Global {
 		v, err := strconv.ParseFloat(value, 64)
 		if err != nil {
@@ -131,7 +131,7 @@ func (ins *Instance) gather(slist *types.SampleList, target string) {
 }
 
 // gatherJSONData query the data source and parse the response JSON
-func (ins *Instance) gatherJSONData(address string, value interface{}) error {
+func (ins *Instance) gatherJSONData(address string, value any) error {
 	request, err := http.NewRequest(ins.Method, address, nil)
 	if err != nil {
 		return err

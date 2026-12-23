@@ -196,7 +196,7 @@ func (m *MySQL) Name() string {
 
 func (m *MySQL) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(m.Instances))
-	for i := 0; i < len(m.Instances); i++ {
+	for i := range m.Instances {
 		m.Instances[i].GlobalQueries = m.Queries
 		ret[i] = m.Instances[i]
 	}

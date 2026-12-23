@@ -24,7 +24,7 @@ type Tailer struct {
 	source     *logsconfig.LogSource
 	inputChan  chan *logsconfig.ChannelMessage
 	outputChan chan *message.Message
-	done       chan interface{}
+	done       chan any
 }
 
 // NewTailer returns a new Tailer
@@ -33,7 +33,7 @@ func NewTailer(source *logsconfig.LogSource, inputChan chan *logsconfig.ChannelM
 		source:     source,
 		inputChan:  inputChan,
 		outputChan: outputChan,
-		done:       make(chan interface{}, 1),
+		done:       make(chan any, 1),
 	}
 }
 

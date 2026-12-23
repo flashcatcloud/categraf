@@ -77,7 +77,7 @@ func (c *CPUStats) Gather(slist *types.SampleList) {
 			continue
 		}
 
-		fields := map[string]interface{}{
+		fields := map[string]any{
 			"user":       100 * (cts.User - lastCts.User - (cts.Guest - lastCts.Guest)) / totalDelta,
 			"system":     100 * (cts.System - lastCts.System) / totalDelta,
 			"idle":       100 * (cts.Idle - lastCts.Idle) / totalDelta,

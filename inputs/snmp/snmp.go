@@ -1,6 +1,8 @@
 package snmp
 
 import (
+	"maps"
+
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 )
@@ -20,7 +22,7 @@ type Translator interface {
 		err error,
 	)
 
-	SnmpFormatEnum(oid string, value interface{}, full bool) (
+	SnmpFormatEnum(oid string, value any, full bool) (
 		formatted string,
 		err error,
 	)
@@ -60,8 +62,8 @@ type ClientConfig struct {
 	EngineTime   uint32 `toml:"-"`
 
 	// AppOpts
-	AppOpts map[string]interface{} `toml:"app_opts"`
-	MaxOids int                    `toml:"max_oids"`
+	AppOpts map[string]any `toml:"app_opts"`
+	MaxOids int            `toml:"max_oids"`
 }
 
 // Snmp holds the configuration for the plugin.
@@ -88,17 +90,13 @@ func (s *Snmp) Name() string {
 
 func (s *Snmp) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(s.Instances))
-	for i := 0; i < len(s.Instances); i++ {
+	for i := range s.Instances {
 		if len(s.Instances[i].Mappings) == 0 {
 			s.Instances[i].Mappings = s.Mappings
 		} else {
 			m := make(map[string]map[string]string)
-			for k, v := range s.Mappings {
-				m[k] = v
-			}
-			for k, v := range s.Instances[i].Mappings {
-				m[k] = v
-			}
+			maps.Copy(m, s.Mappings)
+			maps.Copy(m, s.Instances[i].Mappings)
 			s.Instances[i].Mappings = m
 		}
 		ret[i] = s.Instances[i]

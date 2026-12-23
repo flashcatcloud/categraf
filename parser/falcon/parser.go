@@ -24,11 +24,11 @@ import (
 // ]
 
 type Sample struct {
-	Endpoint  string      `json:"endpoint"`
-	Metric    string      `json:"metric"`
-	Timestamp int64       `json:"timestamp"`
-	Value     interface{} `json:"value"`
-	Tags      string      `json:"tags"`
+	Endpoint  string `json:"endpoint"`
+	Metric    string `json:"metric"`
+	Timestamp int64  `json:"timestamp"`
+	Value     any    `json:"value"`
+	Tags      string `json:"tags"`
 }
 
 type Parser struct{}
@@ -54,10 +54,10 @@ func (p *Parser) Parse(input []byte, slist *types.SampleList) error {
 		samples = append(samples, s)
 	}
 
-	for i := 0; i < len(samples); i++ {
+	for i := range samples {
 		labels := make(map[string]string)
 		tagarr := strings.Split(samples[i].Tags, ",")
-		for j := 0; j < len(tagarr); j++ {
+		for j := range tagarr {
 			pair := strings.TrimSpace(tagarr[j])
 			if pair == "" {
 				continue

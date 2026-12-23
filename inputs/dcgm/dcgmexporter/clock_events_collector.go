@@ -91,14 +91,15 @@ func NewClockEventsCollector(counters []Counter,
 		return nil, fmt.Errorf(dcgmExpClockEventsCount + " collector is disabled")
 	}
 
-	collector := clockEventsCollector{}
-	collector.expCollector = newExpCollector(
-		counters,
-		hostname,
-		[]dcgm.Short{dcgm.DCGM_FI_DEV_CLOCK_THROTTLE_REASONS},
-		config,
-		fieldEntityGroupTypeSystemInfo,
-	)
+	collector := clockEventsCollector{
+		expCollector: newExpCollector(
+			counters,
+			hostname,
+			[]dcgm.Short{dcgm.DCGM_FI_DEV_CLOCK_THROTTLE_REASONS},
+			config,
+			fieldEntityGroupTypeSystemInfo,
+		),
+	}
 
 	collector.counter = counters[slices.IndexFunc(counters, func(c Counter) bool {
 		return c.FieldName == dcgmExpClockEventsCount

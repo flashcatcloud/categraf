@@ -64,7 +64,7 @@ func TestCredentialRefreshRetainsIPv4AfterSDKClones(t *testing.T) {
 			endpoint := strings.Replace(server.URL, "127.0.0.1", "example.com.", 1)
 			service := sts.NewFromConfig(cfg, func(o *sts.Options) { o.BaseEndpoint = awsv2.String(endpoint) })
 			cache := awsv2.NewCredentialsCache(stscreds.NewAssumeRoleProvider(service, "arn:aws:iam::123456789012:role/test"))
-			for i := 0; i < 2; i++ {
+			for range 2 {
 				token, err := cache.Retrieve(context.Background())
 				if err != nil {
 					t.Fatal(err)
@@ -129,7 +129,7 @@ func TestContainerCredentialRefreshPolicy(t *testing.T) {
 						t.Fatal(err)
 					}
 					for i := 1; i <= 2; i++ {
-						if err := os.WriteFile(file, []byte(fmt.Sprintf("token-%d", i)), 0600); err != nil {
+						if err := os.WriteFile(file, fmt.Appendf(nil, "token-%d", i), 0600); err != nil {
 							t.Fatal(err)
 						}
 						ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

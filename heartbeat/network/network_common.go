@@ -14,11 +14,11 @@ type Network struct{}
 
 const name = "network"
 
-func (self *Network) Name() string {
+func (n *Network) Name() string {
 	return name
 }
 
-func (self *Network) Collect() (result interface{}, err error) {
+func (n *Network) Collect() (result any, err error) {
 	result, err = getNetworkInfo()
 	if err != nil {
 		return
@@ -26,7 +26,7 @@ func (self *Network) Collect() (result interface{}, err error) {
 
 	interfaces, err := getMultiNetworkInfo()
 	if err == nil && len(interfaces) > 0 {
-		interfaceMap, ok := result.(map[string]interface{})
+		interfaceMap, ok := result.(map[string]any)
 		if !ok {
 			return
 		}
@@ -35,14 +35,14 @@ func (self *Network) Collect() (result interface{}, err error) {
 	return
 }
 
-func getMultiNetworkInfo() (multiNetworkInfo []map[string]interface{}, err error) {
+func getMultiNetworkInfo() (multiNetworkInfo []map[string]any, err error) {
 	ifaces, err := net.Interfaces()
 
 	if err != nil {
 		return multiNetworkInfo, err
 	}
 	for _, iface := range ifaces {
-		_iface := make(map[string]interface{})
+		_iface := make(map[string]any)
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			// interface down or loopback interface
 			continue

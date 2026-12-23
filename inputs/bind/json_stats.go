@@ -3,6 +3,7 @@ package bind
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -50,9 +51,7 @@ func addJSONCounter(slist *types.SampleList, commonTags map[string]string, stats
 		tags := make(map[string]string)
 
 		// Create local copy of tags since maps are reference types
-		for k, v := range commonTags {
-			tags[k] = v
-		}
+		maps.Copy(tags, commonTags)
 		slist.PushSample("bind_counter", name, value, tags)
 	}
 }
@@ -89,7 +88,7 @@ func (b *Instance) addStatsJSON(stats jsonStats, slist *types.SampleList, urlTag
 	addJSONCounter(slist, tags, stats.ZoneStats)
 
 	// Memory stats
-	fields := map[string]interface{}{
+	fields := map[string]any{
 		"total_use":    stats.Memory.TotalUse,
 		"in_use":       stats.Memory.InUse,
 		"block_size":   stats.Memory.BlockSize,
@@ -102,7 +101,7 @@ func (b *Instance) addStatsJSON(stats jsonStats, slist *types.SampleList, urlTag
 	if b.GatherMemoryContexts {
 		for _, c := range stats.Memory.Contexts {
 			tags := map[string]string{"url": urlTag, "id": c.ID, "name": c.Name, "source": host, "port": port}
-			fields := map[string]interface{}{"total": c.Total, "in_use": c.InUse}
+			fields := map[string]any{"total": c.Total, "in_use": c.InUse}
 
 			slist.PushSamples("bind_memory_context", fields, tags)
 		}

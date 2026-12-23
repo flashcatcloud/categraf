@@ -62,7 +62,7 @@ func TestPostgreSQLIntegration(t *testing.T) {
 						t.Fatal(err)
 					}
 					defer conn.Close()
-					if err := conn.Raw(func(driverConn interface{}) error {
+					if err := conn.Raw(func(driverConn any) error {
 						config := driverConn.(*stdlib.Conn).Conn().Config()
 						if config.DefaultQueryExecMode != tc.mode {
 							return fmt.Errorf("actual driver mode = %v, want %v", config.DefaultQueryExecMode, tc.mode)
@@ -111,7 +111,7 @@ func withConnectionOptions(t *testing.T, address, options string) string {
 			t.Fatal(err)
 		}
 		query := u.Query()
-		for _, option := range strings.Fields(options) {
+		for option := range strings.FieldsSeq(options) {
 			key, value, _ := strings.Cut(option, "=")
 			query.Set(key, value)
 		}

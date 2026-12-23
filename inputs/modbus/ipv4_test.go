@@ -21,7 +21,7 @@ func TestAllTCPModesIPv4(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv("PREFER_IPV4_STACK", "false")
-			for i := 0; i < 2; i++ {
+			for range 2 {
 				if err := ins.connect(); err != nil {
 					t.Fatal(err)
 				}

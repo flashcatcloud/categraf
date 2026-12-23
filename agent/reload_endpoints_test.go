@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -370,7 +371,7 @@ func TestReloadProviderAfterFailedRecovery(t *testing.T) {
 	// until the remote is back, so the snapshot and running agent diverge.
 	original := modules
 	t.Cleanup(func() { modules = original })
-	modules = append(modules[:len(modules):len(modules)], moduleSpec{
+	modules = append(slices.Clip(modules), moduleSpec{
 		enabled: func(c *config.ConfigType) bool { return c.Global.Hostname == "broken" },
 		create:  func() AgentModule { return nil },
 	})

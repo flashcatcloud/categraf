@@ -93,7 +93,7 @@ var (
 	sasNVMeAttributes = map[string]struct {
 		ID    string
 		Name  string
-		Parse func(fields, deviceFields map[string]interface{}, metric, str string) error
+		Parse func(fields, deviceFields map[string]any, metric, str string) error
 	}{
 		"Accumulated start-stop cycles": {
 			ID:   "4",
@@ -129,7 +129,7 @@ var (
 		},
 		"Critical Warning": {
 			Name: "Critical_Warning",
-			Parse: func(fields, _ map[string]interface{}, metric, str string) error {
+			Parse: func(fields, _ map[string]any, metric, str string) error {
 				var value int64
 				if _, err := fmt.Sscanf(str, "0x%x", &value); err != nil {
 					return err
@@ -241,7 +241,7 @@ var (
 	intelAttributes = map[string]struct {
 		ID    string
 		Name  string
-		Parse func(slist *types.SampleList, fields map[string]interface{}, tags map[string]string, metric, str string) error
+		Parse func(slist *types.SampleList, fields map[string]any, tags map[string]string, metric, str string) error
 	}{
 		"program_fail_count": {
 			Name: "Program_Fail_Count",
@@ -281,7 +281,7 @@ var (
 	intelAttributesDeprecatedFormat = map[string]struct {
 		ID    string
 		Name  string
-		Parse func(slist *types.SampleList, fields map[string]interface{}, tags map[string]string, metric, str string) error
+		Parse func(slist *types.SampleList, fields map[string]any, tags map[string]string, metric, str string) error
 	}{
 		"program_fail_count": {
 			Name: "Program_Fail_Count",
@@ -312,7 +312,7 @@ var (
 		},
 		"timed_workload_timer": {
 			Name: "Timed_Workload_Timer",
-			Parse: func(slist *types.SampleList, fields map[string]interface{}, tags map[string]string, metric, str string) error {
+			Parse: func(slist *types.SampleList, fields map[string]any, tags map[string]string, metric, str string) error {
 				return parseCommaSeparatedIntWithAccumulator(slist, fields, tags, metric, strings.TrimSuffix(str, " min"))
 			},
 		},

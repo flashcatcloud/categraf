@@ -130,8 +130,7 @@ func TestRetriever_RegisterConsumer(t *testing.T) {
 		t.Fatalf("internal test error: %s", err)
 	}
 	retriever := New(mockES.Client(), u, 0)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	consumerNames := []string{"consumer-1", "consumer-2"}
 	for _, n := range consumerNames {
 		c := newMockConsumer(ctx, n, t)

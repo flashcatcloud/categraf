@@ -26,7 +26,7 @@ func TestOutboundIPDNSAddressFamily(t *testing.T) {
 			counts := nettest.ObserveDNS(t, "probe.invalid.", net.IPv4(127, 0, 0, 1), nil)
 			Config.Store(&ConfigType{Writers: []WriterOption{{Url: "http://probe.invalid.:18080/write"}}})
 			// Exercise startup and repeated refreshes, independently of HTTP pools.
-			for i := 0; i < 5; i++ {
+			for range 5 {
 				ip, err := GetOutboundIP()
 				if err != nil || !ip.Equal(net.IPv4(127, 0, 0, 1)) {
 					t.Fatalf("GetOutboundIP = %v, %v", ip, err)

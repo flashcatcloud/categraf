@@ -12,11 +12,11 @@ import (
 
 type (
 	SystemInfo struct {
-		CPU        interface{} `json:"cpu"`
-		Memory     interface{} `json:"memory"`
-		Network    interface{} `json:"network"`
-		Platform   interface{} `json:"platform"`
-		Filesystem interface{} `json:"filesystem"`
+		CPU        any `json:"cpu"`
+		Memory     any `json:"memory"`
+		Network    any `json:"network"`
+		Platform   any `json:"platform"`
+		Filesystem any `json:"filesystem"`
 	}
 )
 
@@ -48,7 +48,7 @@ func collect() (*SystemInfo, error) {
 		si.Platform = pl
 
 		// 为了不修改 platform 的结构体，这里直接修改 platform 的 map, platform 是复制的外部的 pkg
-		if platformMap, ok := pl.(map[string]interface{}); ok {
+		if platformMap, ok := pl.(map[string]any); ok {
 			if host, hostErr := sysinfo.Host(); hostErr == nil {
 				info := host.Info()
 				if info.OS != nil {

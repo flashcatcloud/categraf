@@ -14,7 +14,7 @@ import (
 // locked OS thread and an ethtool socket, and a late gather must not panic.
 func TestDropStopsNamespaceGoroutines(t *testing.T) {
 	before := runtime.NumGoroutine()
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		ins := &Instance{}
 		if err := ins.Init(); err != nil {
 			t.Skip("ethtool unavailable:", err)

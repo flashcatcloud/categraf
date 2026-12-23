@@ -15,7 +15,6 @@ import (
 	"flashcat.cloud/categraf/pkg/netx"
 	cms "github.com/alibabacloud-go/cms-20190101/v8/client"
 	cmsv2 "github.com/alibabacloud-go/cms-export-20211101/v2/client"
-	"github.com/alibabacloud-go/tea/tea"
 )
 
 func TestCMSPrivatePoolsAndClose(t *testing.T) {
@@ -45,7 +44,7 @@ func TestCMSPrivatePoolsAndClose(t *testing.T) {
 	server.Start()
 	defer server.Close()
 	endpoint := strings.TrimPrefix(strings.Replace(server.URL, "127.0.0.1", "example.com.", 1), "http://")
-	for rebuild := 0; rebuild < 2; rebuild++ {
+	for range 2 {
 		t.Setenv("PREFER_IPV4_STACK", "true")
 		m, err := New(NewCmsClient("fixture-key", "fixture-secret", "fixture-region", endpoint, netx.EnvPolicy()), NewCmsV2Client("fixture-key", "fixture-secret", "fixture-region", endpoint, netx.EnvPolicy()))
 		if err != nil {
@@ -54,10 +53,10 @@ func TestCMSPrivatePoolsAndClose(t *testing.T) {
 		if m.cms.HTTPClientPool == nil || m.cmsv2.HTTPClientPool == nil || m.cms.HTTPClientPool == m.cmsv2.HTTPClientPool {
 			t.Fatal("SDK clients share a pool")
 		}
-		m.cms.Protocol = tea.String("http")
-		m.cmsv2.Protocol = tea.String("http")
+		m.cms.Protocol = new("http")
+		m.cmsv2.Protocol = new("http")
 		t.Setenv("PREFER_IPV4_STACK", "false")
-		for i := 0; i < 2; i++ {
+		for range 2 {
 			if _, err = m.cms.DescribeMetricMetaList(&cms.DescribeMetricMetaListRequest{}); err != nil {
 				t.Fatal(err)
 			}
@@ -67,7 +66,7 @@ func TestCMSPrivatePoolsAndClose(t *testing.T) {
 		}
 		m.Close()
 		m.Close()
-		for i := 0; i < 2; i++ {
+		for range 2 {
 			select {
 			case <-closed:
 			case <-time.After(time.Second):
@@ -142,9 +141,9 @@ func TestCMSSOCKSFirstHopPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	m.cms.Protocol = tea.String("http")
-	m.cms.Socks5Proxy = tea.String("example.com.:" + port)
-	m.cms.Socks5NetWork = tea.String("tcp")
+	m.cms.Protocol = new("http")
+	m.cms.Socks5Proxy = new("example.com.:" + port)
+	m.cms.Socks5NetWork = new("tcp")
 	t.Setenv("PREFER_IPV4_STACK", "false")
 	if _, err := m.cms.DescribeMetricMetaList(&cms.DescribeMetricMetaListRequest{}); err != nil {
 		t.Fatal(err)

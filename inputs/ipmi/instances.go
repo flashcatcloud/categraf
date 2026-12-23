@@ -1,6 +1,8 @@
 package ipmi
 
 import (
+	"maps"
+
 	"flashcat.cloud/categraf/inputs"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -70,17 +72,13 @@ func (m *Instance) Gather(slist *types.SampleList) {
 		labels := map[string]string{
 			"target": m.Target,
 		}
-		for k, v := range icLabels {
-			labels[k] = v
-		}
+		maps.Copy(labels, icLabels)
 
 		for _, kv := range dtoMetric.Label {
 			labels[*kv.Name] = *kv.Value
 		}
 
-		for k, v := range constLabels {
-			labels[k] = v
-		}
+		maps.Copy(labels, constLabels)
 
 		switch {
 		case dtoMetric.Counter != nil:

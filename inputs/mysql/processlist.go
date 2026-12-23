@@ -2,6 +2,7 @@ package mysql
 
 import (
 	"database/sql"
+	"maps"
 	"strings"
 
 	"flashcat.cloud/categraf/pkg/logx"
@@ -107,9 +108,7 @@ func (ins *Instance) gatherProcesslistByState(slist *types.SampleList, db *sql.D
 	// mapping of state with its counts
 	stateCounts := make(map[string]uint32, len(generalThreadStates))
 	// set map with keys and default values
-	for k, v := range generalThreadStates {
-		stateCounts[k] = v
-	}
+	maps.Copy(stateCounts, generalThreadStates)
 
 	for rows.Next() {
 		var (
@@ -138,8 +137,8 @@ func (ins *Instance) gatherProcesslistByState(slist *types.SampleList, db *sql.D
 func findThreadState(rawCommand, rawState string) string {
 	var (
 		// replace '_' symbol with space
-		command = strings.Replace(strings.ToLower(rawCommand), "_", " ", -1)
-		state   = strings.Replace(strings.ToLower(rawState), "_", " ", -1)
+		command = strings.ReplaceAll(strings.ToLower(rawCommand), "_", " ")
+		state   = strings.ReplaceAll(strings.ToLower(rawState), "_", " ")
 	)
 	// if the state is already valid, then return it
 	if _, ok := generalThreadStates[state]; ok {

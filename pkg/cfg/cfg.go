@@ -48,11 +48,11 @@ func GuessFormat(fpath string) ConfigFormat {
 
 var ErrEmptyMain = errors.New("config.toml is empty")
 
-func LoadConfigByDir(configDir string, configPtr interface{}) error {
+func LoadConfigByDir(configDir string, configPtr any) error {
 	return LoadMain(configDir, configPtr, false)
 }
 
-func LoadMain(configDir string, configPtr interface{}, rejectEmpty bool) error {
+func LoadMain(configDir string, configPtr any, rejectEmpty bool) error {
 	var (
 		tBuf []byte
 	)
@@ -97,7 +97,7 @@ func LoadMain(configDir string, configPtr interface{}, rejectEmpty bool) error {
 	return m.Load(configPtr)
 }
 
-func LoadConfigs(configs []ConfigWithFormat, configPtr interface{}) error {
+func LoadConfigs(configs []ConfigWithFormat, configPtr any) error {
 	var (
 		tBuf, yBuf, jBuf []byte
 	)
@@ -134,7 +134,7 @@ func LoadConfigs(configs []ConfigWithFormat, configPtr interface{}) error {
 	return m.Load(configPtr)
 }
 
-func LoadSingleConfig(c ConfigWithFormat, configPtr interface{}) error {
+func LoadSingleConfig(c ConfigWithFormat, configPtr any) error {
 	loaders := []multiconfig.Loader{
 		&multiconfig.TagLoader{},
 		&multiconfig.EnvironmentLoader{},
@@ -158,8 +158,8 @@ func LoadSingleConfig(c ConfigWithFormat, configPtr interface{}) error {
 }
 
 // RootKeys decodes only the top-level keys of a single configuration.
-func RootKeys(c ConfigWithFormat) (map[string]interface{}, error) {
-	keys := make(map[string]interface{})
+func RootKeys(c ConfigWithFormat) (map[string]any, error) {
+	keys := make(map[string]any)
 	var err error
 	switch c.Format {
 	case YamlFormat:

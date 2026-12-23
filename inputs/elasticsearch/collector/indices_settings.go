@@ -129,7 +129,7 @@ func (cs *IndicesSettings) Describe(ch chan<- *prometheus.Desc) {
 	}
 }
 
-func (cs *IndicesSettings) getAndParseURL(u *url.URL, data interface{}) error {
+func (cs *IndicesSettings) getAndParseURL(u *url.URL, data any) error {
 	res, err := cs.client.Get(u.String())
 	if err != nil {
 		return fmt.Errorf("failed to get from %s://%s:%s%s: %s",

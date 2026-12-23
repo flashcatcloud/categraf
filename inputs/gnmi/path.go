@@ -1,6 +1,7 @@
 package gnmi
 
 import (
+	"maps"
 	"regexp"
 	"strings"
 
@@ -34,7 +35,7 @@ func newInfoFromString(path string) *pathInfo {
 	}
 
 	info := &pathInfo{}
-	for _, s := range strings.Split(path, "/") {
+	for s := range strings.SplitSeq(path, "/") {
 		if s != "" {
 			info.segments = append(info.segments, s)
 		}
@@ -96,9 +97,7 @@ func newInfoFromPath(paths ...*gnmiLib.Path) *pathInfo {
 				kv:    make(map[string]string, len(elem.Key)),
 				index: len(info.segments) - 1,
 			}
-			for k, v := range elem.Key {
-				keyInfo.kv[k] = v
-			}
+			maps.Copy(keyInfo.kv, elem.Key)
 			info.keyValues = append(info.keyValues, keyInfo)
 		}
 	}
@@ -128,9 +127,7 @@ func (pi *pathInfo) append(paths ...*gnmiLib.Path) *pathInfo {
 			kv:    make(map[string]string, len(elem.kv)),
 			index: elem.index,
 		}
-		for k, v := range elem.kv {
-			keyInfo.kv[k] = v
-		}
+		maps.Copy(keyInfo.kv, elem.kv)
 		path.keyValues = append(path.keyValues, keyInfo)
 	}
 
@@ -160,9 +157,7 @@ func (pi *pathInfo) append(paths ...*gnmiLib.Path) *pathInfo {
 				kv:    make(map[string]string, len(elem.Key)),
 				index: len(path.segments) - 1,
 			}
-			for k, v := range elem.Key {
-				keyInfo.kv[k] = v
-			}
+			maps.Copy(keyInfo.kv, elem.Key)
 			path.keyValues = append(path.keyValues, keyInfo)
 		}
 	}
@@ -192,9 +187,7 @@ func (pi *pathInfo) appendSegments(segments ...string) *pathInfo {
 			kv:    make(map[string]string, len(elem.kv)),
 			index: elem.index,
 		}
-		for k, v := range elem.kv {
-			keyInfo.kv[k] = v
-		}
+		maps.Copy(keyInfo.kv, elem.kv)
 		path.keyValues = append(path.keyValues, keyInfo)
 	}
 
@@ -330,10 +323,7 @@ func (pi *pathInfo) subPathMatch(path *pathInfo) (match, strong bool) {
 }
 
 func (pi *pathInfo) keepCommonPart(path *pathInfo) {
-	shortestLen := len(pi.segments)
-	if len(path.segments) < shortestLen {
-		shortestLen = len(path.segments)
-	}
+	shortestLen := min(len(path.segments), len(pi.segments))
 
 	// Compare the elements and stop as soon as they do mismatch
 	var matchLen int

@@ -35,7 +35,7 @@ func TestScheduler_CalcScatteredNextRun(t *testing.T) {
 	// agents := make([]string, 100) (unused)
 
 	offsets := make([]time.Duration, 100)
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		// Mock unique IPs
 		agent := string(rune(i)) // simple
 		next := s.calcScatteredNextRun(agent, interval)

@@ -54,7 +54,7 @@ func (fc *FileCount) Name() string {
 
 func (fc *FileCount) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(fc.Instances))
-	for i := 0; i < len(fc.Instances); i++ {
+	for i := range fc.Instances {
 		ret[i] = fc.Instances[i]
 	}
 	return ret
@@ -274,7 +274,7 @@ func (ins *Instance) count(slist *types.SampleList, basedir string, glob globpat
 				"directory": path,
 			}
 
-			gauge := map[string]interface{}{
+			gauge := map[string]any{
 				"count":      childCount[path],
 				"size_bytes": childSize[path],
 			}

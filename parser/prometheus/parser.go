@@ -3,7 +3,7 @@ package prometheus
 import (
 	"bytes"
 	"io"
-	"math"
+	"maps"
 	"mime"
 	"net/http"
 
@@ -179,28 +179,7 @@ func (p *Parser) makeLabels(m *dto.Metric) map[string]string {
 		result[lp.GetName()] = lp.GetValue()
 	}
 
-	for key, value := range p.DefaultTags {
-		result[key] = value
-	}
+	maps.Copy(result, p.DefaultTags)
 
 	return result
-}
-
-// Get name and value from metric
-func getNameAndValue(m *dto.Metric, metricName string) map[string]interface{} {
-	fields := make(map[string]interface{})
-	if m.Gauge != nil {
-		if !math.IsNaN(m.GetGauge().GetValue()) {
-			fields[metricName] = m.GetGauge().GetValue()
-		}
-	} else if m.Counter != nil {
-		if !math.IsNaN(m.GetCounter().GetValue()) {
-			fields[metricName] = m.GetCounter().GetValue()
-		}
-	} else if m.Untyped != nil {
-		if !math.IsNaN(m.GetUntyped().GetValue()) {
-			fields[metricName] = m.GetUntyped().GetValue()
-		}
-	}
-	return fields
 }

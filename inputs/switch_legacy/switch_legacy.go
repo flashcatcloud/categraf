@@ -51,7 +51,7 @@ func (s *Switch) MappingIP(ip string) string {
 
 func (s *Switch) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(s.Instances))
-	for i := 0; i < len(s.Instances); i++ {
+	for i := range s.Instances {
 		ret[i] = s.Instances[i]
 	}
 	return ret
@@ -62,7 +62,7 @@ func (s *Switch) Init() error {
 		return types.ErrInstancesEmpty
 	}
 
-	for i := 0; i < len(s.Instances); i++ {
+	for i := range s.Instances {
 		if err := s.Instances[i].RealInit(); err != nil {
 			return err
 		} else {
@@ -178,9 +178,9 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 func (ins *Instance) gatherCustoms(ips []string, slist *types.SampleList) {
 	wg := new(sync.WaitGroup)
 
-	for i := 0; i < len(ips); i++ {
+	for i := range ips {
 		ip := ips[i]
-		for j := 0; j < len(ins.Customs); j++ {
+		for j := range ins.Customs {
 			wg.Add(1)
 			go ins.custstat(wg, ip, slist, ins.Customs[j])
 		}
@@ -201,7 +201,7 @@ func (ins *Instance) custstat(wg *sync.WaitGroup, ip string, slist *types.Sample
 	var value float64
 	var err error
 	var snmpPDUs []go_snmp.SnmpPDU
-	for i := 0; i < ins.SnmpRetries; i++ {
+	for range ins.SnmpRetries {
 		snmpPDUs, err = sw.RunSnmp(ip, ins.Community, cust.OID, "get", int(ins.SnmpTimeoutMs))
 		if len(snmpPDUs) > 0 && err == nil {
 			value, err = conv.ToFloat64(snmpPDUs[0].Value)
@@ -218,13 +218,13 @@ func (ins *Instance) custstat(wg *sync.WaitGroup, ip string, slist *types.Sample
 
 func (ins *Instance) gatherMemMetrics(ips []string, slist *types.SampleList) {
 	result := cmap.New()
-	for i := 0; i < len(ips); i++ {
+	for i := range ips {
 		result.Set(ips[i], -1.0)
 	}
 
 	wg := new(sync.WaitGroup)
 	se := semaphore.NewSemaphore(ins.ConcurrencyForAddress)
-	for i := 0; i < len(ips); i++ {
+	for i := range ips {
 		ip := ips[i]
 		wg.Add(1)
 		se.Acquire()
@@ -262,13 +262,13 @@ func (ins *Instance) memstat(wg *sync.WaitGroup, sema *semaphore.Semaphore, ip s
 
 func (ins *Instance) gatherCpuMetrics(ips []string, slist *types.SampleList) {
 	result := cmap.New()
-	for i := 0; i < len(ips); i++ {
+	for i := range ips {
 		result.Set(ips[i], -1.0)
 	}
 
 	wg := new(sync.WaitGroup)
 	se := semaphore.NewSemaphore(ins.ConcurrencyForAddress)
-	for i := 0; i < len(ips); i++ {
+	for i := range ips {
 		ip := ips[i]
 		wg.Add(1)
 		se.Acquire()
@@ -313,13 +313,13 @@ type ChIfStat struct {
 
 func (ins *Instance) gatherFlowMetrics(ips []string, slist *types.SampleList) {
 	result := cmap.New()
-	for i := 0; i < len(ips); i++ {
+	for i := range ips {
 		result.Set(ips[i], nil)
 	}
 
 	wg := new(sync.WaitGroup)
 	se := semaphore.NewSemaphore(ins.ConcurrencyForAddress)
-	for i := 0; i < len(ips); i++ {
+	for i := range ips {
 		ip := ips[i]
 		wg.Add(1)
 		se.Acquire()
@@ -348,7 +348,7 @@ func (ins *Instance) gatherFlowMetrics(ips []string, slist *types.SampleList) {
 		stats := chifstat.IfStatsList
 		slist.PushFront(types.NewSample(inputName, "ifstat_use_time_sec", chifstat.UseTime.Seconds(), map[string]string{ins.parent.SwitchIdLabel: ins.parent.MappingIP(ip)}))
 
-		for i := 0; i < len(stats); i++ {
+		for i := range stats {
 			ifStat := stats[i]
 
 			if ifStat.IfName == "" {
@@ -601,14 +601,14 @@ func (ins *Instance) ifstat(wg *sync.WaitGroup, sema *semaphore.Semaphore, ip st
 
 func (ins *Instance) gatherPing(ips []string, slist *types.SampleList) []string {
 	pingResult := cmap.New()
-	for i := 0; i < len(ips); i++ {
+	for i := range ips {
 		// init ping result
 		pingResult.Set(ips[i], false)
 	}
 
 	wg := new(sync.WaitGroup)
 	se := semaphore.NewSemaphore(ins.ConcurrencyForAddress)
-	for i := 0; i < len(ips); i++ {
+	for i := range ips {
 		ip := ips[i]
 		wg.Add(1)
 		se.Acquire()
@@ -635,7 +635,7 @@ func (ins *Instance) gatherPing(ips []string, slist *types.SampleList) []string 
 }
 
 func (ins *Instance) parseIPs() (lst []string) {
-	for i := 0; i < len(ins.IPs); i++ {
+	for i := range ins.IPs {
 		item := ins.IPs[i]
 
 		aip := sw.ParseIp(item)
@@ -651,7 +651,7 @@ func (ins *Instance) ping(wg *sync.WaitGroup, sema *semaphore.Semaphore, ip stri
 		wg.Done()
 	}()
 
-	for i := 0; i < ins.PingRetries; i++ {
+	for range ins.PingRetries {
 		succ := sw.Ping(ip, int(ins.PingTimeoutMs), ins.PingModeFastping)
 		if succ {
 			result.Set(ip, succ)

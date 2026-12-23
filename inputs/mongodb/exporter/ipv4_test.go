@@ -61,7 +61,7 @@ func TestMongoDBIPv4TLSOCSP(t *testing.T) {
 				if status == ocsp.Good {
 					dsn += "&maxIdleTimeMS=10"
 				}
-				for rebuilt := 0; rebuilt < 2; rebuilt++ {
+				for range 2 {
 					ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 					client, httpClient, err := connect(ctx, dsn, "", "", true, netx.EnvPolicy())
 					if status == ocsp.Revoked {

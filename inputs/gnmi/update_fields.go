@@ -12,7 +12,7 @@ import (
 
 type updateField struct {
 	path  *pathInfo
-	value interface{}
+	value any
 }
 
 func newFieldsFromUpdate(path *pathInfo, update *gnmiLib.Update) ([]updateField, error) {
@@ -39,7 +39,7 @@ func newFieldsFromUpdate(path *pathInfo, update *gnmiLib.Update) ([]updateField,
 }
 
 func processJSON(path *pathInfo, data []byte) ([]updateField, error) {
-	var nested interface{}
+	var nested any
 	if err := json.Unmarshal(data, &nested); err != nil {
 		return nil, fmt.Errorf("failed to parse JSON value: %w", err)
 	}
@@ -59,11 +59,11 @@ func processJSON(path *pathInfo, data []byte) ([]updateField, error) {
 	return fields, nil
 }
 
-func flatten(nested interface{}) map[string]interface{} {
-	fields := make(map[string]interface{})
+func flatten(nested any) map[string]any {
+	fields := make(map[string]any)
 
 	switch n := nested.(type) {
-	case map[string]interface{}:
+	case map[string]any:
 		for k, child := range n {
 			for ck, cv := range flatten(child) {
 				key := k
@@ -73,7 +73,7 @@ func flatten(nested interface{}) map[string]interface{} {
 				fields[key] = cv
 			}
 		}
-	case []interface{}:
+	case []any:
 		for i, child := range n {
 			k := strconv.Itoa(i)
 			for ck, cv := range flatten(child) {
@@ -87,7 +87,7 @@ func flatten(nested interface{}) map[string]interface{} {
 	case nil:
 		return nil
 	default:
-		return map[string]interface{}{"": nested}
+		return map[string]any{"": nested}
 	}
 	return fields
 }

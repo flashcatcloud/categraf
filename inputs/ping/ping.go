@@ -178,7 +178,7 @@ func (p *Ping) Name() string {
 
 func (p *Ping) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(p.Instances))
-	for i := 0; i < len(p.Instances); i++ {
+	for i := range p.Instances {
 		ret[i] = p.Instances[i]
 	}
 	return ret
@@ -214,7 +214,7 @@ func (ins *Instance) nativeGather(slist *types.SampleList, target string) {
 
 	labels := map[string]string{"target": target}
 
-	fields := map[string]interface{}{}
+	fields := map[string]any{}
 
 	defer func() {
 		for field, value := range fields {

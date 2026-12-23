@@ -9,7 +9,7 @@ import (
 	kconfig "github.com/jcmturner/gokrb5/v8/config"
 	"github.com/jcmturner/gokrb5/v8/keytab"
 	"github.com/jcmturner/gokrb5/v8/spnego"
-	"io/ioutil"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -60,7 +60,7 @@ func (c *Component) IsProcessExisted() bool {
 	return len(string(res)) > 0
 }
 
-func (c *Component) GetData(requestURL string) (map[string]interface{}, error) {
+func (c *Component) GetData(requestURL string) (map[string]any, error) {
 
 	if c.UseSASL {
 		saslMechanism := strings.ToLower(c.SaslMechanism)
@@ -88,27 +88,27 @@ func (c *Component) GetData(requestURL string) (map[string]interface{}, error) {
 		return nil, fmt.Errorf("get data from %s returned status %s", requestURL, resp.Status)
 	}
 
-	data, err := ioutil.ReadAll(resp.Body)
+	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("read data from %s failed: %v", requestURL, err)
 	}
 
-	var f = make(map[string]interface{})
+	var f = make(map[string]any)
 	if err := json.Unmarshal(data, &f); err != nil {
 		return nil, fmt.Errorf("parse json failed: %v", err)
 	}
 	return f, nil
 }
 
-func (c *Component) FetchData(data map[string]interface{}) ([]MetricsData, error) {
+func (c *Component) FetchData(data map[string]any) ([]MetricsData, error) {
 	dataList := make([]MetricsData, 0)
-	var recursiveFetch func(data interface{}, hierarchy []string) interface{}
+	var recursiveFetch func(data any, hierarchy []string) any
 
-	recursiveFetch = func(data interface{}, hierarchy []string) interface{} {
+	recursiveFetch = func(data any, hierarchy []string) any {
 		switch dataType := reflect.ValueOf(data).Kind(); dataType {
 		case reflect.Map:
-			labels := c.generateLabelPairs(data.(map[string]interface{}))
-			for metricsKey, metricsValue := range data.(map[string]interface{}) {
+			labels := c.generateLabelPairs(data.(map[string]any))
+			for metricsKey, metricsValue := range data.(map[string]any) {
 				if hierarchy == nil {
 					hierarchy = make([]string, 0)
 				}
@@ -139,7 +139,7 @@ func (c *Component) FetchData(data map[string]interface{}) ([]MetricsData, error
 				}
 			}
 		case reflect.Slice:
-			for _, item := range data.([]interface{}) {
+			for _, item := range data.([]any) {
 				itemKind := reflect.ValueOf(item).Kind()
 				if itemKind == reflect.Map || itemKind == reflect.Slice {
 					recursiveFetch(item, hierarchy)
@@ -150,7 +150,7 @@ func (c *Component) FetchData(data map[string]interface{}) ([]MetricsData, error
 	}
 
 	if value, ok := data["beans"]; ok {
-		var nameList = value.([]interface{})
+		var nameList = value.([]any)
 		recursiveFetch(nameList, nil)
 	} else {
 		recursiveFetch(data, nil)
@@ -158,7 +158,7 @@ func (c *Component) FetchData(data map[string]interface{}) ([]MetricsData, error
 	return dataList, nil
 }
 
-func (c *Component) generateLabelPairs(nameDataMap map[string]interface{}) map[string]string {
+func (c *Component) generateLabelPairs(nameDataMap map[string]any) map[string]string {
 	labels := make(map[string]string)
 	if dictName, ok := nameDataMap["name"]; ok {
 		dictNameStr := dictName.(string)
@@ -169,12 +169,12 @@ func (c *Component) generateLabelPairs(nameDataMap map[string]interface{}) map[s
 	return labels
 }
 
-func (c *Component) filterMetricsValue(clearedMetricsKey string, metricsValue interface{}) (MetricsData, error) {
+func (c *Component) filterMetricsValue(clearedMetricsKey string, metricsValue any) (MetricsData, error) {
 	whiteList := c.metricsWhiteList
 	metricsData := MetricsData{}
 	strValue := fmt.Sprint(metricsValue)
 
-	isInWhiteList := whiteList.Any(func(index int, value interface{}) bool {
+	isInWhiteList := whiteList.Any(func(index int, value any) bool {
 		return strings.Compare(clearedMetricsKey, value.(string)) == 0
 	})
 
@@ -237,7 +237,7 @@ func kerberosRealm(configured string, conf *kconfig.Config) (string, error) {
 	return "", errors.New("no Kerberos realm: set realm, or default_realm or [realms] in krb5.conf")
 }
 
-func (e *Component) getDataWithSpnego(requestURL string) (map[string]interface{}, error) {
+func (e *Component) getDataWithSpnego(requestURL string) (map[string]any, error) {
 	SaslUsername := e.SaslUsername
 	if SaslUsername == "HTTP/_HOST" {
 		SaslUsername = fmt.Sprintf("HTTP/%s", hostName)
@@ -296,12 +296,12 @@ func (e *Component) getDataWithSpnego(requestURL string) (map[string]interface{}
 		return nil, fmt.Errorf("spnego request %s returned status %s", requestURL, resp.Status)
 	}
 
-	data, err := ioutil.ReadAll(resp.Body)
+	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		errInfo := fmt.Sprintf("error read data from response body %s", err)
 		return nil, errors.New(errInfo)
 	}
-	var f = make(map[string]interface{})
+	var f = make(map[string]any)
 	err = json.Unmarshal(data, &f)
 	if err != nil {
 		return nil, errors.New("parse json failed")

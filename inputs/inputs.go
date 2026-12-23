@@ -45,26 +45,26 @@ type InstancesGetter interface {
 	GetInstances() []Instance
 }
 
-func MayInit(t interface{}) error {
+func MayInit(t any) error {
 	if initializer, ok := t.(Initializer); ok {
 		return initializer.Init()
 	}
 	return nil
 }
 
-func MayGather(t interface{}, slist *types.SampleList) {
+func MayGather(t any, slist *types.SampleList) {
 	if gather, ok := t.(SampleGatherer); ok {
 		gather.Gather(slist)
 	}
 }
 
-func MayDrop(t interface{}) {
+func MayDrop(t any) {
 	if dropper, ok := t.(Dropper); ok {
 		dropper.Drop()
 	}
 }
 
-func MayGetInstances(t interface{}) []Instance {
+func MayGetInstances(t any) []Instance {
 	if instancesGetter, ok := t.(InstancesGetter); ok {
 		return instancesGetter.GetInstances()
 	}

@@ -1,6 +1,7 @@
 package types
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -14,7 +15,7 @@ import (
 type Sample struct {
 	Metric    string            `json:"metric"`
 	Timestamp time.Time         `json:"timestamp"`
-	Value     interface{}       `json:"value"`
+	Value     any               `json:"value"`
 	Labels    map[string]string `json:"labels"`
 }
 
@@ -24,7 +25,7 @@ var (
 	zeroTime       = time.Unix(0, 0)
 )
 
-func NewSample(prefix, metric string, value interface{}, labels ...map[string]string) *Sample {
+func NewSample(prefix, metric string, value any, labels ...map[string]string) *Sample {
 	s := &Sample{
 		Metric: metric,
 		Value:  value,
@@ -37,10 +38,8 @@ func NewSample(prefix, metric string, value interface{}, labels ...map[string]st
 		s.Metric = metricReplacer.Replace(s.Metric)
 	}
 
-	for i := 0; i < len(labels); i++ {
-		for k, v := range labels[i] {
-			s.Labels[k] = v
-		}
+	for i := range labels {
+		maps.Copy(s.Labels, labels[i])
 	}
 
 	return s

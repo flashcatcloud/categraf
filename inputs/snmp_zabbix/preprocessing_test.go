@@ -8,9 +8,9 @@ import (
 func TestApplyJavaScript_JSON(t *testing.T) {
 	type testCase struct {
 		name   string
-		value  interface{}
+		value  any
 		script string
-		check  func(t *testing.T, res interface{}, err error)
+		check  func(t *testing.T, res any, err error)
 	}
 
 	tests := []testCase{
@@ -21,7 +21,7 @@ func TestApplyJavaScript_JSON(t *testing.T) {
 		var obj = JSON.parse(value);
 		return obj.data;
 	`,
-			check: func(t *testing.T, res interface{}, err error) {
+			check: func(t *testing.T, res any, err error) {
 				if err != nil {
 					t.Fatalf("JSON.parse failed: %v", err)
 				}
@@ -45,7 +45,7 @@ func TestApplyJavaScript_JSON(t *testing.T) {
 		var obj = {a: 1, b: "test"};
 		return JSON.stringify(obj);
 	`,
-			check: func(t *testing.T, res interface{}, err error) {
+			check: func(t *testing.T, res any, err error) {
 				if err != nil {
 					t.Fatalf("JSON.stringify failed: %v", err)
 				}
@@ -66,7 +66,7 @@ func TestApplyJavaScript_JSON(t *testing.T) {
 		value = JSON.parse(value);
 		return value.data;
 	`,
-			check: func(t *testing.T, res interface{}, err error) {
+			check: func(t *testing.T, res any, err error) {
 				if err != nil {
 					t.Fatalf("User scenario failed: %v", err)
 				}
@@ -78,7 +78,6 @@ func TestApplyJavaScript_JSON(t *testing.T) {
 	}
 
 	for _, tc := range tests {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			res, err := applyJavaScript(tc.value, []string{tc.script})
 			tc.check(t, res, err)

@@ -17,12 +17,12 @@ func (ins *Instance) gatherCustomQueries(slist *types.SampleList, db *sql.DB, gl
 	wg := new(sync.WaitGroup)
 	defer wg.Wait()
 
-	for i := 0; i < len(ins.Queries); i++ {
+	for i := range ins.Queries {
 		wg.Add(1)
 		go ins.gatherOneQuery(slist, db, globalTags, wg, ins.Queries[i])
 	}
 
-	for i := 0; i < len(ins.GlobalQueries); i++ {
+	for i := range ins.GlobalQueries {
 		wg.Add(1)
 		go ins.gatherOneQuery(slist, db, globalTags, wg, ins.GlobalQueries[i])
 	}
@@ -56,7 +56,7 @@ func (ins *Instance) gatherOneQuery(slist *types.SampleList, db *sql.DB, globalT
 
 	for rows.Next() {
 		columns := make([]sql.RawBytes, len(cols))
-		columnPointers := make([]interface{}, len(cols))
+		columnPointers := make([]any, len(cols))
 		for i := range columns {
 			columnPointers[i] = &columns[i]
 		}
@@ -85,7 +85,7 @@ func (ins *Instance) parseRow(row map[string]string, query QueryConfig, slist *t
 	for _, label := range query.LabelFields {
 		labelValue, has := row[label]
 		if has {
-			labels[label] = strings.Replace(labelValue, " ", "_", -1)
+			labels[label] = strings.ReplaceAll(labelValue, " ", "_")
 		}
 	}
 
@@ -108,12 +108,12 @@ func (ins *Instance) parseRow(row map[string]string, query QueryConfig, slist *t
 }
 
 func cleanName(s string) string {
-	s = strings.Replace(s, " ", "_", -1) // Remove spaces
-	s = strings.Replace(s, "(", "", -1)  // Remove open parenthesis
-	s = strings.Replace(s, ")", "", -1)  // Remove close parenthesis
-	s = strings.Replace(s, "/", "", -1)  // Remove forward slashes
-	s = strings.Replace(s, "*", "", -1)  // Remove asterisks
-	s = strings.Replace(s, "%", "percent", -1)
+	s = strings.ReplaceAll(s, " ", "_") // Remove spaces
+	s = strings.ReplaceAll(s, "(", "")  // Remove open parenthesis
+	s = strings.ReplaceAll(s, ")", "")  // Remove close parenthesis
+	s = strings.ReplaceAll(s, "/", "")  // Remove forward slashes
+	s = strings.ReplaceAll(s, "*", "")  // Remove asterisks
+	s = strings.ReplaceAll(s, "%", "percent")
 	s = strings.ToLower(s)
 	return s
 }

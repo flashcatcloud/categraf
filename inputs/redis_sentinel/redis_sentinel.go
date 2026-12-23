@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/url"
 	"strconv"
@@ -46,7 +47,7 @@ func (r *RedisSentinel) Name() string {
 
 func (r *RedisSentinel) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(r.Instances))
-	for i := 0; i < len(r.Instances); i++ {
+	for i := range r.Instances {
 		ret[i] = r.Instances[i]
 	}
 	return ret
@@ -184,14 +185,12 @@ func (client *RedisSentinelClient) gatherInfoStats(slist *types.SampleList) erro
 func convertSentinelInfoOutput(
 	globalTags map[string]string,
 	rdr io.Reader,
-) (map[string]string, map[string]interface{}, error) {
+) (map[string]string, map[string]any, error) {
 	scanner := bufio.NewScanner(rdr)
 	rawFields := make(map[string]string)
 
 	tags := make(map[string]string, len(globalTags))
-	for k, v := range globalTags {
-		tags[k] = v
-	}
+	maps.Copy(tags, globalTags)
 
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -253,7 +252,7 @@ func (client *RedisSentinelClient) gatherSentinelStats(slist *types.SampleList, 
 	// It's safe to assume that if we fail parsing one item that the rest will fail too
 	// This is because we are iterating over a single server response
 	for _, sentinel := range sentinels {
-		sentinel, ok := sentinel.([]interface{})
+		sentinel, ok := sentinel.([]any)
 		if !ok {
 			return fmt.Errorf("unable to process sentinel response")
 		}
@@ -275,11 +274,9 @@ func convertSentinelSentinelsOutput(
 	globalTags map[string]string,
 	masterName string,
 	sentinelMaster map[string]string,
-) (map[string]string, map[string]interface{}, error) {
+) (map[string]string, map[string]any, error) {
 	tags := make(map[string]string, len(globalTags))
-	for k, v := range globalTags {
-		tags[k] = v
-	}
+	maps.Copy(tags, globalTags)
 
 	tags["sentinel_ip"] = sentinelMaster["ip"]
 	tags["sentinel_port"] = sentinelMaster["port"]
@@ -308,7 +305,7 @@ func (client *RedisSentinelClient) gatherReplicaStats(slist *types.SampleList, m
 	// It's safe to assume that if we fail parsing one item that the rest will fail too
 	// This is because we are iterating over a single server response
 	for _, replica := range replicas {
-		replica, ok := replica.([]interface{})
+		replica, ok := replica.([]any)
 		if !ok {
 			return fmt.Errorf("unable to process replica response")
 		}
@@ -330,11 +327,9 @@ func convertSentinelReplicaOutput(
 	globalTags map[string]string,
 	masterName string,
 	replica map[string]string,
-) (map[string]string, map[string]interface{}, error) {
+) (map[string]string, map[string]any, error) {
 	tags := make(map[string]string, len(globalTags))
-	for k, v := range globalTags {
-		tags[k] = v
-	}
+	maps.Copy(tags, globalTags)
 
 	tags["replica_ip"] = replica["ip"]
 	tags["replica_port"] = replica["port"]
@@ -364,7 +359,7 @@ func (client *RedisSentinelClient) gatherMasterStats(slist *types.SampleList) ([
 	// This is because we are iterating over a single server response
 	masterNames := make([]string, 0, len(masters))
 	for _, master := range masters {
-		master, ok := master.([]interface{})
+		master, ok := master.([]any)
 		if !ok {
 			return masterNames, fmt.Errorf("unable to process master response")
 		}
@@ -396,11 +391,9 @@ func convertSentinelMastersOutput(
 	globalTags map[string]string,
 	master map[string]string,
 	quorumErr error,
-) (map[string]string, map[string]interface{}, error) {
+) (map[string]string, map[string]any, error) {
 	tags := make(map[string]string, len(globalTags))
-	for k, v := range globalTags {
-		tags[k] = v
-	}
+	maps.Copy(tags, globalTags)
 
 	tags["master"] = master["name"]
 
@@ -415,7 +408,7 @@ func convertSentinelMastersOutput(
 }
 
 // Redis list format has string key/values adjacent, so convert to a map for easier use
-func toMap(vals []interface{}) map[string]string {
+func toMap(vals []any) map[string]string {
 	m := make(map[string]string)
 
 	for idx := 0; idx < len(vals)-1; idx += 2 {
@@ -430,8 +423,8 @@ func toMap(vals []interface{}) map[string]string {
 	return m
 }
 
-func castFieldValue(value string, fieldType configFieldType) (interface{}, error) {
-	var castedValue interface{}
+func castFieldValue(value string, fieldType configFieldType) (any, error) {
+	var castedValue any
 	var err error
 
 	switch fieldType {
@@ -452,11 +445,11 @@ func castFieldValue(value string, fieldType configFieldType) (interface{}, error
 	return castedValue, nil
 }
 
-func prepareFieldValues(fields map[string]string, typeMap map[string]configFieldType) (map[string]interface{}, error) {
-	preparedFields := make(map[string]interface{})
+func prepareFieldValues(fields map[string]string, typeMap map[string]configFieldType) (map[string]any, error) {
+	preparedFields := make(map[string]any)
 
 	for key, val := range fields {
-		key = strings.Replace(key, "-", "_", -1)
+		key = strings.ReplaceAll(key, "-", "_")
 
 		valType, ok := typeMap[key]
 		if !ok {

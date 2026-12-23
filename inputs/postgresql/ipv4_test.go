@@ -102,7 +102,7 @@ func TestPostgreSQLIPv4DNSAndFallback(t *testing.T) {
 				if value == "true" {
 					t.Setenv("PREFER_IPV4_STACK", "false")
 				}
-				for i := 0; i < 2; i++ {
+				for range 2 {
 					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 					conn, err := pgx.ConnectConfig(ctx, cfg.Copy())
 					if err != nil {

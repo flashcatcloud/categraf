@@ -132,7 +132,7 @@ func (r *receiver) restart(t *testing.T) *receiver {
 	r.srv.Close()
 	var ln net.Listener
 	var err error
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		if ln, err = net.Listen("tcp", addr); err == nil {
 			break
 		}
@@ -448,7 +448,7 @@ func TestPersistWriterIsolation(t *testing.T) {
 	bad.hang.Store(true)
 	p := newTestPersist(t, t.TempDir(), good.srv.URL, bad.srv.URL)
 	p.start()
-	for i := 0; i < 20; i++ {
+	for i := range 20 {
 		start := time.Now()
 		p.enqueue(series(i*10, i*10+10))
 		if d := time.Since(start); d > 100*time.Millisecond {
@@ -949,8 +949,7 @@ func BenchmarkPersistEnqueue(b *testing.B) {
 	}
 	defer p.closeQueues()
 	ts := series(0, 100000)
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		in := append([]prompb.TimeSeries(nil), ts...)
 		p.enqueue(in)
 	}
@@ -1022,11 +1021,11 @@ func TestPersistCloseAccountsForConcurrentWriteSamples(t *testing.T) {
 
 	const producers, per = 8, 400
 	var wg sync.WaitGroup
-	for g := 0; g < producers; g++ {
+	for g := range producers {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()
-			for i := 0; i < per; i++ {
+			for i := range per {
 				id := g*per + i
 				s := types.NewSample("", "m", id, map[string]string{"seq": strconv.Itoa(id)})
 				s.Timestamp = time.Now()

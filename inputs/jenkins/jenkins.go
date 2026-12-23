@@ -42,7 +42,7 @@ func (j *Jenkins) Name() string {
 
 func (j *Jenkins) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(j.Instances))
-	for i := 0; i < len(j.Instances); i++ {
+	for i := range j.Instances {
 		ret[i] = j.Instances[i]
 	}
 	return ret
@@ -197,7 +197,7 @@ func (ins *Instance) gatherNodeData(n node, slist *types.SampleList) error {
 	tags["source"] = ins.Source
 	tags["port"] = ins.Port
 
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 	fields[measurementNode+"num_executors"] = n.NumExecutors
 
 	if monitorData.HudsonNodeMonitorsResponseTimeMonitor != nil {
@@ -230,7 +230,7 @@ func (ins *Instance) gatherNodesData(slist *types.SampleList) {
 
 	// get total and busy executors
 	tags := map[string]string{"source": ins.Source, "port": ins.Port}
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 	fields["busy_executors"] = nodeResp.BusyExecutors
 	fields["total_executors"] = nodeResp.TotalExecutors
 	slist.PushSamples(inputName, fields, tags)
@@ -438,7 +438,7 @@ func (jr jobRequest) parentsString() string {
 
 func (ins *Instance) gatherJobBuild(jr jobRequest, b *buildResponse, slist *types.SampleList, timeStamp time.Time) {
 	tags := map[string]string{"name": jr.name, "parents": jr.parentsString(), "result": b.Result, "source": ins.Source, "port": ins.Port}
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 	fields[measurementJob+"duration"] = b.Duration
 	fields[measurementJob+"result_code"] = mapResultCode(b.Result)
 	fields[measurementJob+"number"] = b.Number
@@ -510,7 +510,7 @@ func (c *client) init() error {
 	return c.doGet(context.Background(), jobPath, new(jobResponse))
 }
 
-func (c *client) doGet(ctx context.Context, url string, v interface{}) error {
+func (c *client) doGet(ctx context.Context, url string, v any) error {
 	req, err := createGetRequest(c.baseURL+url, c.username, c.password, c.sessionCookie)
 	if err != nil {
 		return err

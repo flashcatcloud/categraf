@@ -50,9 +50,9 @@ const (
 // Tailer tails one file and sends messages to an output channel
 type Tailer struct {
 	startOffset   int64 // actual seek result before the first read
-	readOffset    int64
+	readOffset    atomic.Int64
 	decodedOffset int64
-	bytesRead     int64
+	bytesRead     atomic.Int64
 
 	// file contains the logs configuration for the file to parse (path, source, ...)
 	// If you are looking for the os.file use to read on the FS, see osFile.
@@ -187,7 +187,6 @@ func NewTailerWithCloseTimeout(outputChan chan *message.Message, file *File, sle
 		outputChan:      outputChan,
 		decoder:         decoder,
 		tagProvider:     tagProvider,
-		readOffset:      0,
 		sleepDuration:   sleepDuration,
 		closeTimeout:    closeTimeout,
 		stopReadCh:      make(chan struct{}),
@@ -600,7 +599,7 @@ func (t *Tailer) reportStopOutcome() {
 	decoderOutputBytes := t.decoderOutputBytes
 	t.mu.Unlock()
 
-	handedBytes := atomic.LoadInt64(&t.bytesRead)
+	handedBytes := t.bytesRead.Load()
 	decoderResidualBytes := handedBytes - decoderOutputBytes
 	hasDecoderResidual := decoderResidualBytes > 0
 	decoderUncertain := decoderResidualBytes < 0
@@ -682,7 +681,7 @@ func (t *Tailer) onStop() {
 		_ = t.osFile.Close()
 	}
 	t.decoder.Stop()
-	logx.Debugf("Closed %v for tailer key %v read %v bytes and %v lines", t.file.Path, t.file.GetScanKey(), atomic.LoadInt64(&t.bytesRead), t.decoder.GetLineCount())
+	logx.Debugf("Closed %v for tailer key %v read %v bytes and %v lines", t.file.Path, t.file.GetScanKey(), t.bytesRead.Load(), t.decoder.GetLineCount())
 	if unexpectedExit && cb != nil {
 		cb(t)
 	}
@@ -761,18 +760,18 @@ func (t *Tailer) forwardMessages() {
 }
 
 func (t *Tailer) incrementReadOffset(n int) {
-	atomic.AddInt64(&t.readOffset, int64(n))
+	t.readOffset.Add(int64(n))
 }
 
 // SetReadOffset sets the position of the last byte read in the
 // file
 func (t *Tailer) SetReadOffset(off int64) {
-	atomic.StoreInt64(&t.readOffset, off)
+	t.readOffset.Store(off)
 }
 
 // GetReadOffset returns the position of the last byte read in file
 func (t *Tailer) GetReadOffset() int64 {
-	return atomic.LoadInt64(&t.readOffset)
+	return t.readOffset.Load()
 }
 
 // SetDecodedOffset sets the position of the last byte decoded in the
@@ -805,7 +804,7 @@ func (t *Tailer) wait() {
 }
 
 func (t *Tailer) recordBytes(n int64) {
-	atomic.AddInt64(&t.bytesRead, n)
+	t.bytesRead.Add(n)
 	if source := t.source.Load(); source != nil {
 		source.BytesRead.Add(n)
 		if source.ParentSource != nil {

@@ -117,7 +117,7 @@ type clusterSettingsSection struct {
 type clusterSettingsCluster struct {
 	Routing clusterSettingsRouting `json:"routing"`
 	// This can be either a JSON object (which does not contain the value we are interested in) or a string
-	MaxShardsPerNode interface{} `json:"max_shards_per_node"`
+	MaxShardsPerNode any `json:"max_shards_per_node"`
 }
 
 // clusterSettingsRouting is a representation of a Elasticsearch Cluster shard routing configuration
@@ -139,9 +139,9 @@ type clusterSettingsDisk struct {
 
 // clusterSettingsWatermark is representation of Elasticsearch Cluster shard routing disk allocation watermark settings
 type clusterSettingsWatermark struct {
-	FloodStage interface{} `json:"flood_stage"`
-	High       interface{} `json:"high"`
-	Low        interface{} `json:"low"`
+	FloodStage any `json:"flood_stage"`
+	High       any `json:"high"`
+	Low        any `json:"low"`
 }
 
 func (c *ClusterSettingsCollector) Update(ctx context.Context, ch chan<- prometheus.Metric) error {
@@ -311,11 +311,11 @@ func (c *ClusterSettingsCollector) Update(ctx context.Context, ch chan<- prometh
 	return nil
 }
 
-func parseWatermarkValue(value interface{}) (string, error) {
+func parseWatermarkValue(value any) (string, error) {
 	switch v := value.(type) {
 	case string:
 		return v, nil
-	case map[string]interface{}:
+	case map[string]any:
 		if val, ok := v["value"].(string); ok {
 			return val, nil
 		}
@@ -341,9 +341,7 @@ func getValueInBytes(value string) (float64, error) {
 	}
 
 	for _, uv := range unitValues {
-		if strings.HasSuffix(value, uv.unit) {
-			numberStr := strings.TrimSuffix(value, uv.unit)
-
+		if numberStr, ok := strings.CutSuffix(value, uv.unit); ok {
 			number, err := strconv.ParseFloat(numberStr, 64)
 			if err != nil {
 				return 0, err
@@ -356,8 +354,8 @@ func getValueInBytes(value string) (float64, error) {
 }
 
 func getValueAsRatio(value string) (float64, error) {
-	if strings.HasSuffix(value, "%") {
-		percentValue, err := strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(value, "%")))
+	if percentStr, ok := strings.CutSuffix(value, "%"); ok {
+		percentValue, err := strconv.Atoi(strings.TrimSpace(percentStr))
 		if err != nil {
 			return 0, err
 		}

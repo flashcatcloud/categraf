@@ -119,7 +119,7 @@ func GetCatMaster(client *http.Client, user, password, s string) (string, error)
 		return "", err
 	}
 
-	masterID := strings.Split(string(response), " ")[0]
+	masterID, _, _ := strings.Cut(string(response), " ")
 
 	return masterID, nil
 }

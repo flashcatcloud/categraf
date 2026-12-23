@@ -3,6 +3,7 @@ package prometheus
 import (
 	"context"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -154,7 +155,7 @@ func (p *Prometheus) Name() string {
 
 func (p *Prometheus) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(p.Instances))
-	for i := 0; i < len(p.Instances); i++ {
+	for i := range p.Instances {
 		ret[i] = p.Instances[i]
 	}
 	return ret
@@ -170,7 +171,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	urlwg := new(sync.WaitGroup)
 	defer urlwg.Wait()
 
-	for i := 0; i < len(ins.URLs); i++ {
+	for i := range ins.URLs {
 		u, err := url.Parse(ins.URLs[i])
 		if err != nil {
 			logx.Errorf("failed to parse prometheus scrape url: %v error: %v", ins.URLs[i], err)
@@ -188,7 +189,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 		return
 	}
 
-	for i := 0; i < len(urls); i++ {
+	for i := range urls {
 		urlwg.Add(1)
 		go ins.gatherUrl(urlwg, slist, urls[i])
 	}
@@ -217,9 +218,7 @@ func (ins *Instance) gatherUrl(urlwg *sync.WaitGroup, slist *types.SampleList, u
 		return
 	}
 
-	for key, val := range uri.Tags {
-		labels[key] = val
-	}
+	maps.Copy(labels, uri.Tags)
 
 	res, err := ins.client.Do(req)
 	if err != nil {

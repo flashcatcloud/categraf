@@ -1,5 +1,4 @@
 //go:build linux
-// +build linux
 
 package iptables
 
@@ -39,7 +38,7 @@ func (ipt *Iptables) Name() string {
 
 func (ipt *Iptables) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(ipt.Instances))
-	for i := 0; i < len(ipt.Instances); i++ {
+	for i := range ipt.Instances {
 		ret[i] = ipt.Instances[i]
 	}
 	return ret
@@ -149,7 +148,7 @@ func (ins *Instance) parseAndGather(data string, slist *types.SampleList) error 
 		comment := matches[4]
 
 		tags := map[string]string{"table": ins.Table, "chain": mchain[1], "target": target, "ruleid": comment}
-		fields := make(map[string]interface{})
+		fields := make(map[string]any)
 
 		var err error
 		fields["pkts"], err = strconv.ParseUint(pkts, 10, 64)

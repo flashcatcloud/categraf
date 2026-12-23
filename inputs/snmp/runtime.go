@@ -264,8 +264,7 @@ func isTransportFailure(err error) bool {
 	if err == nil {
 		return false
 	}
-	var netErr net.Error
-	if errors.As(err, &netErr) {
+	if _, ok := errors.AsType[net.Error](err); ok {
 		return true
 	}
 	if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) {

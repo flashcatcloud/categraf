@@ -1,5 +1,4 @@
 //go:build linux
-// +build linux
 
 package kernel
 
@@ -73,7 +72,7 @@ func (s *KernelStats) Gather(slist *types.SampleList) {
 		return
 	}
 
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 
 	fields["entropy_avail"] = entropyValue
 

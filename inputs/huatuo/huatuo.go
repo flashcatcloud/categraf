@@ -59,7 +59,7 @@ func (h *Huatuo) Name() string {
 
 func (h *Huatuo) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(h.Instances))
-	for i := 0; i < len(h.Instances); i++ {
+	for i := range h.Instances {
 		ret[i] = h.Instances[i]
 	}
 	return ret
@@ -69,9 +69,9 @@ type Instance struct {
 	config.InstanceConfig
 
 	// Mode 1: Local Managed
-	InstallPath      string                 `toml:"install_path"`
-	HuatuoTarball    string                 `toml:"huatuo_tarball"`
-	ConfigOverwrites map[string]interface{} `toml:"config_overwrites"`
+	InstallPath      string         `toml:"install_path"`
+	HuatuoTarball    string         `toml:"huatuo_tarball"`
+	ConfigOverwrites map[string]any `toml:"config_overwrites"`
 
 	// Mode 2: Remote/Unmanaged
 	URL     string          `toml:"url"`
@@ -88,20 +88,20 @@ type Instance struct {
 	lock       sync.Mutex
 }
 
-func setNestedMap(m map[string]interface{}, path string, val interface{}) {
+func setNestedMap(m map[string]any, path string, val any) {
 	parts := strings.Split(path, ".")
 	current := m
-	for i := 0; i < len(parts)-1; i++ {
+	for i := range len(parts) - 1 {
 		part := parts[i]
 		next, ok := current[part]
 		if !ok || next == nil {
-			nextMap := make(map[string]interface{})
+			nextMap := make(map[string]any)
 			current[part] = nextMap
 			current = nextMap
-		} else if nextMap, ok := next.(map[string]interface{}); ok {
+		} else if nextMap, ok := next.(map[string]any); ok {
 			current = nextMap
 		} else {
-			nextMap := make(map[string]interface{})
+			nextMap := make(map[string]any)
 			current[part] = nextMap
 			current = nextMap
 		}
@@ -279,7 +279,7 @@ func (ins *Instance) setupConfig() error {
 	}
 
 	// If file found, read and process
-	var data map[string]interface{}
+	var data map[string]any
 	if targetFile != "" {
 		content, err := os.ReadFile(targetFile)
 		if err != nil {
@@ -308,7 +308,7 @@ func (ins *Instance) setupConfig() error {
 	// Detect port from Map (if available)
 	addr := ":19704" // default
 	if data != nil {
-		if apiServer, ok := data["APIServer"].(map[string]interface{}); ok {
+		if apiServer, ok := data["APIServer"].(map[string]any); ok {
 			if val, ok := apiServer["TCPAddr"].(string); ok {
 				addr = val
 			}

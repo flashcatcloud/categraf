@@ -34,14 +34,14 @@ func (pq ItemHeap) Swap(i, j int) {
 	pq[j].index = j
 }
 
-func (pq *ItemHeap) Push(x interface{}) {
+func (pq *ItemHeap) Push(x any) {
 	n := len(*pq)
 	item := x.(*ScheduledTask)
 	item.index = n
 	*pq = append(*pq, item)
 }
 
-func (pq *ItemHeap) Pop() interface{} {
+func (pq *ItemHeap) Pop() any {
 	old := *pq
 	n := len(old)
 	item := old[n-1]

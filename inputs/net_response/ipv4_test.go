@@ -38,7 +38,7 @@ func TestTCPAndUDPPolicy(t *testing.T) {
 			}
 			_, port, _ := net.SplitHostPort(address)
 			ins := &Instance{Timeout: config.Duration(time.Second), ReadTimeout: config.Duration(time.Second), Send: "probe", Expect: "fixture"}
-			var fields map[string]interface{}
+			var fields map[string]any
 			var err error
 			if protocol == "tcp" {
 				_, fields, err = ins.TCPGather("example.com.:" + port)

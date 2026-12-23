@@ -110,7 +110,7 @@ return JSON.stringify(transformedArray);
 		"{#SNMPINDEX}": index, // "102.11"
 		"{#SNMPVALUE}": "Fan 1",
 	}
-	lldWrapper := map[string]interface{}{
+	lldWrapper := map[string]any{
 		"data": []map[string]string{inputItem},
 	}
 	jsonBytes, _ := json.Marshal(lldWrapper)
@@ -123,7 +123,7 @@ return JSON.stringify(transformedArray);
 	resStr := res.(string)
 	t.Logf("JS Output: %s", resStr)
 
-	var output []map[string]interface{}
+	var output []map[string]any
 	json.Unmarshal([]byte(resStr), &output)
 
 	if len(output) > 0 {
