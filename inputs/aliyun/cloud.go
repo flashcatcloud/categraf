@@ -8,7 +8,6 @@ import (
 	"time"
 
 	cms20190101 "github.com/alibabacloud-go/cms-20190101/v8/client"
-	"github.com/alibabacloud-go/tea/tea"
 
 	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
@@ -304,19 +303,19 @@ func (ins *Instance) sendMetrics(metric internalTypes.Metric, wg *sync.WaitGroup
 	ctx := context.Background()
 	req := new(cms20190101.DescribeMetricListRequest)
 	if len(metric.MetricName) != 0 {
-		req.MetricName = tea.String(metric.MetricName)
+		req.MetricName = new(metric.MetricName)
 	}
 	if len(metric.Namespace) != 0 {
-		req.Namespace = tea.String(metric.Namespace)
+		req.Namespace = new(metric.Namespace)
 	}
 	if len(metric.Dimensions) != 0 {
-		req.Dimensions = tea.String(metric.Dimensions)
+		req.Dimensions = new(metric.Dimensions)
 	}
 	if !ins.windowEnd.IsZero() {
-		req.EndTime = tea.String(ins.windowEnd.Format(timefmt))
+		req.EndTime = new(ins.windowEnd.Format(timefmt))
 	}
 	if !ins.windowStart.IsZero() {
-		req.StartTime = tea.String(ins.windowStart.Format(timefmt))
+		req.StartTime = new(ins.windowStart.Format(timefmt))
 	}
 	n, points, err := ins.client.GetMetric(ctx, req, lmtr)
 	slist.PushFront(types.NewSample(inputName, "cms_request_count", n, map[string]string{
@@ -437,7 +436,7 @@ func (ins *Instance) fetchNamespaceMetrics(slist *types.SampleList, namespaces [
 	result := make([]internalTypes.Metric, 0, 100)
 	for i, namespace := range namespaces {
 		params = &cms20190101.DescribeMetricMetaListRequest{
-			Namespace: tea.String(namespaces[i]),
+			Namespace: new(namespaces[i]),
 		}
 
 		n, resp, err := ins.client.ListMetrics(context.Background(), params)

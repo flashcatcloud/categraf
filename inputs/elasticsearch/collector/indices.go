@@ -656,10 +656,7 @@ func (i *Indices) fetchAndDecodeIndexStats(ctx context.Context) (indexStatsRespo
 
 		for k := 0; k < len(i.indicesIncluded); k += batchSize {
 			uu := *i.url
-			end := k + batchSize
-			if end > len(i.indicesIncluded) {
-				end = len(i.indicesIncluded) // Ensure not to cross the line
-			}
+			end := min(k+batchSize, len(i.indicesIncluded)) // Ensure not to cross the line
 			// Use slicing to directly obtain data for the current batch
 			batch := i.indicesIncluded[k:end]
 			// Process the data of the current batch

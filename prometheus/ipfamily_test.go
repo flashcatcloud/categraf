@@ -60,7 +60,7 @@ func TestRemoteWriteIPv6Policy(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for i := 0; i < 2; i++ {
+			for i := range 2 {
 				if _, err := client.Store(context.Background(), nil, i); err != nil {
 					t.Fatal(err)
 				}

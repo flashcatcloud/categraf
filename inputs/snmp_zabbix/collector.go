@@ -125,10 +125,7 @@ func (c *SNMPCollector) collectFromAgent(ctx context.Context, agent string, item
 	}
 
 	for i := 0; i < len(items); i += batchSize {
-		end := i + batchSize
-		if end > len(items) {
-			end = len(items)
-		}
+		end := min(i+batchSize, len(items))
 
 		batchItems := items[i:end]
 

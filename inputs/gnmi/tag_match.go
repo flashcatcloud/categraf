@@ -106,7 +106,7 @@ func (h *handler) selectTagSubscription(actual *pathInfo) (int, error) {
 
 func validateTagSubscriptions(subs []TagSubscription) error {
 	for i := range subs {
-		for j := 0; j < i; j++ {
+		for j := range i {
 			a, b := subs[i].sourcePath, subs[j].sourcePath
 			if !sameTagSegments(a, b) || !tagKeysOverlap(a, b) {
 				continue

@@ -68,7 +68,7 @@ func (m *icmpMonitor) run(ctx context.Context) {
 	jobs := make(chan string)
 	done := make(chan string, workers)
 	var wg sync.WaitGroup
-	for i := 0; i < workers; i++ {
+	for range workers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

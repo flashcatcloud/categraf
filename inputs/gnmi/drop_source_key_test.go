@@ -19,8 +19,8 @@ func TestDropSourceKeyAfterTagLookup(t *testing.T) {
 				h := newOriginTestHandler(t,
 					[]Subscription{{Name: "gnmi_roce_input", Origin: "openconfig-qos", Path: queue + "/state"}},
 					[]TagSubscription{
-						{Subscription: Subscription{Name: "ifname", Origin: "openconfig-qos", Path: base + "/name", DisableConcatenation: true}, Match: match, Elements: []string{"interface"}, DropSourceKey: drop},
-						{Subscription: Subscription{Name: "qename", Origin: "openconfig-qos", Path: queue + "/name", DisableConcatenation: true}, Match: "elements", Elements: []string{"interface", "queue"}, DropSourceKey: drop},
+						{Name: "ifname", Origin: "openconfig-qos", Path: base + "/name", DisableConcatenation: true, Match: match, Elements: []string{"interface"}, DropSourceKey: drop},
+						{Name: "qename", Origin: "openconfig-qos", Path: queue + "/name", DisableConcatenation: true, Match: "elements", Elements: []string{"interface", "queue"}, DropSourceKey: drop},
 					})
 				list := types.NewSampleList()
 				h.handleSubscribeResponseUpdate(list, &gnmiLib.SubscribeResponse_Update{Update: &gnmiLib.Notification{
@@ -106,7 +106,7 @@ func TestDropSourceKeySafety(t *testing.T) {
 		{name: "different interface", leaf: "name", value: "queue0", metric: root + "[name=Ethernet2]/input/queues/queue[name=queue0]/state/value"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			sub := TagSubscription{Subscription: Subscription{Name: "qename", Origin: "openconfig-qos", Path: queue + "/" + tc.leaf, DisableConcatenation: !tc.concatenate}, Match: "elements", Elements: []string{"interface", "queue"}, DropSourceKey: true}
+			sub := TagSubscription{Name: "qename", Origin: "openconfig-qos", Path: queue + "/" + tc.leaf, DisableConcatenation: !tc.concatenate, Match: "elements", Elements: []string{"interface", "queue"}, DropSourceKey: true}
 			if tc.generic {
 				sub.Origin = ""
 			}

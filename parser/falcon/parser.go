@@ -57,7 +57,7 @@ func (p *Parser) Parse(input []byte, slist *types.SampleList) error {
 	for i := 0; i < len(samples); i++ {
 		labels := make(map[string]string)
 		tagarr := strings.Split(samples[i].Tags, ",")
-		for j := 0; j < len(tagarr); j++ {
+		for j := range tagarr {
 			pair := strings.TrimSpace(tagarr[j])
 			if pair == "" {
 				continue

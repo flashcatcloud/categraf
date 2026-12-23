@@ -188,7 +188,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 		return
 	}
 
-	for i := 0; i < len(urls); i++ {
+	for i := range urls {
 		urlwg.Add(1)
 		go ins.gatherUrl(urlwg, slist, urls[i])
 	}

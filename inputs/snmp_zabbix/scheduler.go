@@ -119,11 +119,8 @@ func (s *ItemScheduler) runLoop(ctx context.Context) {
 
 		if task.NextRun.After(now) {
 			// Not ready yet
-			wait := task.NextRun.Sub(now)
 			// Cap the wait time to avoid long sleeps blocking shutdown (though we check stopCh above)
-			if wait > 5*time.Second {
-				wait = 5 * time.Second
-			}
+			wait := min(task.NextRun.Sub(now), 5*time.Second)
 			s.mu.Unlock()
 			time.Sleep(wait)
 			continue
@@ -463,19 +460,13 @@ func (s *ItemScheduler) CollectInternalMetrics(slist *types.SampleList) {
 		if sch.IsLost {
 			elapsed := now.Sub(sch.LostSince)
 			if !sch.IsDisabled && sch.DisableTTL != 0 {
-				rem := sch.DisableTTL - elapsed
-				if rem < 0 {
-					rem = 0
-				}
+				rem := max(sch.DisableTTL-elapsed, 0)
 				dtags := copyTags(tags)
 				dtags["action"] = "disable"
 				slist.PushFront(types.NewSample("", "snmp_zabbix_item_remaining_seconds", rem.Seconds(), dtags))
 			}
 			if sch.DeleteTTL != 0 {
-				rem := sch.DeleteTTL - elapsed
-				if rem < 0 {
-					rem = 0
-				}
+				rem := max(sch.DeleteTTL-elapsed, 0)
 				dtags := copyTags(tags)
 				dtags["action"] = "delete"
 				slist.PushFront(types.NewSample("", "snmp_zabbix_item_remaining_seconds", rem.Seconds(), dtags))

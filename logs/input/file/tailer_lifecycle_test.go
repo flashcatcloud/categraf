@@ -131,7 +131,7 @@ func TestTailerBlockedDownstreamDeletedFileForceStopsOnTimeout(t *testing.T) {
 	path := filepath.Join(dir, "stuck.log")
 	// Write enough data across multiple 4KB chunks so read() blocks on decoder.InputChan as well.
 	var sb strings.Builder
-	for i := 0; i < 600; i++ {
+	for i := range 600 {
 		sb.WriteString(fmt.Sprintf("2026-12-08T10:00:00Z line-%04d %s\n", i, strings.Repeat("x", 64)))
 	}
 	writeTestFile(t, path, []byte(sb.String()))
@@ -197,7 +197,7 @@ func TestTailerIrreversibleDiscardWhenDownstreamRecoversAtTimeout(t *testing.T) 
 	dir := t.TempDir()
 	path := filepath.Join(dir, "discard-race.log")
 	var sb strings.Builder
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		sb.WriteString(fmt.Sprintf("msg-%03d\n", i))
 	}
 	writeTestFile(t, path, []byte(sb.String()))
@@ -808,7 +808,7 @@ func TestTailerConcurrentSetDecodedOffsetAndForwardRace(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "decoded-race.log")
 	var sb strings.Builder
-	for i := 0; i < 200; i++ {
+	for range 200 {
 		sb.WriteString("payload-line\n")
 	}
 	writeTestFile(t, path, []byte(sb.String()))

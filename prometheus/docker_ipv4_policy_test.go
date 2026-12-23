@@ -55,7 +55,7 @@ func TestDockerAndSwarmTCPPolicy(t *testing.T) {
 				// Reconnect with the same discoverer after closing server-side idle pools.
 				// Changing the environment must not replace the constructor's policy.
 				t.Setenv("PREFER_IPV4_STACK", "false")
-				for i := 0; i < 2; i++ {
+				for range 2 {
 					if targets := nextDiscoveryTargets(t, d); len(targets) == 0 {
 						t.Fatal("discovery returned no targets")
 					}

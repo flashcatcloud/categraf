@@ -9,7 +9,7 @@ func SnakeCase(in string) string {
 	length := len(runes)
 
 	var out []rune
-	for i := 0; i < length; i++ {
+	for i := range length {
 		if runes[i] == '.' {
 			continue
 		}

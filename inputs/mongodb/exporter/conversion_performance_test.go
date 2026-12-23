@@ -9,7 +9,7 @@ import (
 
 func TestSpecialConversions(t *testing.T) {
 	input := &rawMetric{fqName: "mongodb_ss_opLatencies_reads_ops", val: 7, vt: prometheus.CounterValue}
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		got := metricRenameAndLabel(input, specialConversions)
 		if len(got) != 1 {
 			t.Fatalf("got %d conversions", len(got))
@@ -29,7 +29,7 @@ func TestCompatibleConversions(t *testing.T) {
 		{&rawMetric{fqName: "mongodb_ss_asserts", val: 3, vt: prometheus.CounterValue, ln: []string{"assert_type"}, lv: []string{"regular"}}, "mongodb_asserts_total", []string{"type"}, []string{"regular"}},
 		{&rawMetric{fqName: "mongodb_ss_wt_cache_bytes_currently_in_the_cache", val: 3, vt: prometheus.CounterValue}, "mongodb_mongod_wiredtiger_cache_bytes", []string{"type"}, []string{"total"}},
 	}
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		for _, tt := range tests {
 			got := metricRenameAndLabel(tt.input, conversions)
 			if len(got) != 1 {

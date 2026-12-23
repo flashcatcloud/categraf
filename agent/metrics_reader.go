@@ -103,10 +103,7 @@ func (r *InputReader) startInput() {
 
 			logx.Debugf("%s: after gather once, duration: %v", r.inputName, time.Since(start))
 
-			next := interval - time.Since(start)
-			if next < 0 {
-				next = 0
-			}
+			next := max(interval-time.Since(start), 0)
 			timer.Reset(next)
 		}
 	}
@@ -135,7 +132,7 @@ func (r *InputReader) gatherOnce() {
 
 	atomic.AddUint64(&r.runCounter, 1)
 
-	for i := 0; i < len(instances); i++ {
+	for i := range instances {
 		if !instances[i].Initialized() {
 			continue
 		}

@@ -41,12 +41,13 @@ func NewXIDCollector(counters []Counter,
 		return nil, fmt.Errorf(dcgmExpXIDErrorsCount + " collector is disabled")
 	}
 
-	collector := xidCollector{}
-	collector.expCollector = newExpCollector(counters,
-		hostname,
-		[]dcgm.Short{dcgm.DCGM_FI_DEV_XID_ERRORS},
-		config,
-		fieldEntityGroupTypeSystemInfo)
+	collector := xidCollector{
+		expCollector: newExpCollector(counters,
+			hostname,
+			[]dcgm.Short{dcgm.DCGM_FI_DEV_XID_ERRORS},
+			config,
+			fieldEntityGroupTypeSystemInfo),
+	}
 
 	collector.counter = counters[slices.IndexFunc(counters, func(c Counter) bool {
 		return c.FieldName == dcgmExpXIDErrorsCount

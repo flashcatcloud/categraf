@@ -1391,11 +1391,7 @@ func NewStatLine(oldMongo, newMongo MongoStatus, key string, all bool, sampleSec
 			if me.State == 2 {
 				// OptimeDate.Unix() type is int64
 				lag := master.OptimeDate.Unix() - me.OptimeDate.Unix()
-				if lag < 0 {
-					returnVal.ReplLag = 0
-				} else {
-					returnVal.ReplLag = lag
-				}
+				returnVal.ReplLag = max(lag, 0)
 			}
 
 			// Prepartions for the average health state of the replica-set

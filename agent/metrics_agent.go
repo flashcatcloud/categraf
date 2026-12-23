@@ -729,7 +729,7 @@ func prepareInput(name, sum string, input inputs.Input, requireAll bool) error {
 	if instances != nil {
 		empty := true
 		var initErr error
-		for i := 0; i < len(instances); i++ {
+		for i := range instances {
 			if err := instances[i].InitInternalConfig(); err != nil {
 				logx.Errorf("failed to init input: %s (%T)", name, err)
 				initErr = err
@@ -818,7 +818,7 @@ func (ma *MetricsAgent) DeregisterInput(name string, sum string) {
 func parseFilter(filterStr string) map[string]struct{} {
 	filters := strings.Split(filterStr, ":")
 	filtermap := make(map[string]struct{})
-	for i := 0; i < len(filters); i++ {
+	for i := range filters {
 		if strings.TrimSpace(filters[i]) == "" {
 			continue
 		}

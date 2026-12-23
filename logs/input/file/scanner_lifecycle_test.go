@@ -34,7 +34,7 @@ func TestScannerRepeatedArchivingAndSamePathRecreation(t *testing.T) {
 
 	sources.AddSource(src)
 
-	for round := 0; round < 3; round++ {
+	for round := range 3 {
 		datPath := filepath.Join(dir, fmt.Sprintf("osw_%d.dat", round))
 		writeTestFile(t, datPath, []byte(fmt.Sprintf("round-%d-line\n", round)))
 
@@ -438,7 +438,7 @@ func TestScannerLifecycleUnstartedDuplicateConcurrentAndBackoffStop(t *testing.T
 	// Concurrent Start/Stop stress.
 	s2 := NewScanner(sources, 10, 1000, 5, newTestPipelineProvider(make(chan *message.Message)), newTestRegistry(), 5*time.Millisecond, false, 20*time.Millisecond, 30*time.Millisecond)
 	var wg sync.WaitGroup
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
@@ -514,7 +514,7 @@ func TestScannerMultiScannerGaugeRaceAccuracy(t *testing.T) {
 	baseGauge := testutil.ToFloat64(scannerStoppingTailers)
 
 	var wg sync.WaitGroup
-	for idx := 0; idx < 3; idx++ {
+	for idx := range 3 {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()

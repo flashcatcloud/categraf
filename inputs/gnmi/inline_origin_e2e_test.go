@@ -27,8 +27,8 @@ func TestInlineOriginTagSubscriptionAndConcatenation(t *testing.T) {
 		{Name: "gnmi_interface_speed", Path: "/rg-interfaces:interfaces-state/interface/speed", DisableConcatenation: true},
 	}
 	tagsubs := []TagSubscription{
-		{Subscription: Subscription{Name: "hostname", Path: "/rg-system:system/hostname", DisableConcatenation: true}, Match: "unconditional"},
-		{Subscription: Subscription{Name: "ifname", Path: "/rg-interfaces:interfaces-state/interface/name", DisableConcatenation: true}, Match: "name"},
+		{Name: "hostname", Path: "/rg-system:system/hostname", DisableConcatenation: true, Match: "unconditional"},
+		{Name: "ifname", Path: "/rg-interfaces:interfaces-state/interface/name", DisableConcatenation: true, Match: "name"},
 	}
 	for i := range subs {
 		if err := subs[i].buildFullPath(&Instance{}); err != nil {

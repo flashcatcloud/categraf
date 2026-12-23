@@ -42,7 +42,7 @@ func TestRedisInstanceFamilyPolicy(t *testing.T) {
 
 	ping := func(ins *Instance) {
 		t.Helper()
-		for i := 0; i < 2; i++ { // The fixture closes after PING: each Ping redials.
+		for range 2 { // The fixture closes after PING: each Ping redials.
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			err := ins.client.Ping(ctx).Err()
 			cancel()

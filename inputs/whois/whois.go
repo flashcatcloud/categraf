@@ -153,7 +153,7 @@ func (ins *Instance) queryDomain(domain string, slist *types.SampleList) {
 	var err error
 	maxRetries := 3
 
-	for retry := 0; retry < maxRetries; retry++ {
+	for retry := range maxRetries {
 		if retry > 0 {
 			sleepTime := time.Duration(retry) * 3 * time.Second
 			time.Sleep(sleepTime)

@@ -273,13 +273,13 @@ func getCoreArray(bitmask []uint64) []uint {
 	var cores []uint
 	bits := make([]uint64, dcgm.MAX_CPU_CORE_BITMASK_COUNT)
 
-	for i := 0; i < len(bitmask); i++ {
+	for i := range bitmask {
 		bits[i] = uint64(bitmask[i])
 	}
 
 	b := bitset.From(bits)
 
-	for i := uint(0); i < dcgm.MAX_NUM_CPU_CORES; i++ {
+	for i := range dcgm.MAX_NUM_CPU_CORES {
 		if b.Test(i) {
 			cores = append(cores, uint(i))
 		}
@@ -334,7 +334,7 @@ func InitializeNvSwitchInfo(sysInfo SystemInfo, sOpt DeviceOptions) (SystemInfo,
 		return sysInfo, err
 	}
 
-	for i := 0; i < len(switches); i++ {
+	for i := range switches {
 		var matchingLinks []dcgm.NvLinkStatus
 		for _, link := range links {
 			if link.ParentType == dcgm.FE_SWITCH && link.ParentId == uint(switches[i]) {

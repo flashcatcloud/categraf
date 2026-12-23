@@ -138,7 +138,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 	}
 
 	wg := new(sync.WaitGroup)
-	for i := 0; i < len(hosts); i++ {
+	for i := range hosts {
 		wg.Add(1)
 		go ins.gatherOneHost(wg, slist, hosts[i])
 	}

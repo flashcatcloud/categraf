@@ -178,7 +178,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 func (ins *Instance) gatherCustoms(ips []string, slist *types.SampleList) {
 	wg := new(sync.WaitGroup)
 
-	for i := 0; i < len(ips); i++ {
+	for i := range ips {
 		ip := ips[i]
 		for j := 0; j < len(ins.Customs); j++ {
 			wg.Add(1)
@@ -218,13 +218,13 @@ func (ins *Instance) custstat(wg *sync.WaitGroup, ip string, slist *types.Sample
 
 func (ins *Instance) gatherMemMetrics(ips []string, slist *types.SampleList) {
 	result := cmap.New()
-	for i := 0; i < len(ips); i++ {
+	for i := range ips {
 		result.Set(ips[i], -1.0)
 	}
 
 	wg := new(sync.WaitGroup)
 	se := semaphore.NewSemaphore(ins.ConcurrencyForAddress)
-	for i := 0; i < len(ips); i++ {
+	for i := range ips {
 		ip := ips[i]
 		wg.Add(1)
 		se.Acquire()
@@ -262,13 +262,13 @@ func (ins *Instance) memstat(wg *sync.WaitGroup, sema *semaphore.Semaphore, ip s
 
 func (ins *Instance) gatherCpuMetrics(ips []string, slist *types.SampleList) {
 	result := cmap.New()
-	for i := 0; i < len(ips); i++ {
+	for i := range ips {
 		result.Set(ips[i], -1.0)
 	}
 
 	wg := new(sync.WaitGroup)
 	se := semaphore.NewSemaphore(ins.ConcurrencyForAddress)
-	for i := 0; i < len(ips); i++ {
+	for i := range ips {
 		ip := ips[i]
 		wg.Add(1)
 		se.Acquire()
@@ -313,13 +313,13 @@ type ChIfStat struct {
 
 func (ins *Instance) gatherFlowMetrics(ips []string, slist *types.SampleList) {
 	result := cmap.New()
-	for i := 0; i < len(ips); i++ {
+	for i := range ips {
 		result.Set(ips[i], nil)
 	}
 
 	wg := new(sync.WaitGroup)
 	se := semaphore.NewSemaphore(ins.ConcurrencyForAddress)
-	for i := 0; i < len(ips); i++ {
+	for i := range ips {
 		ip := ips[i]
 		wg.Add(1)
 		se.Acquire()
@@ -348,7 +348,7 @@ func (ins *Instance) gatherFlowMetrics(ips []string, slist *types.SampleList) {
 		stats := chifstat.IfStatsList
 		slist.PushFront(types.NewSample(inputName, "ifstat_use_time_sec", chifstat.UseTime.Seconds(), map[string]string{ins.parent.SwitchIdLabel: ins.parent.MappingIP(ip)}))
 
-		for i := 0; i < len(stats); i++ {
+		for i := range stats {
 			ifStat := stats[i]
 
 			if ifStat.IfName == "" {

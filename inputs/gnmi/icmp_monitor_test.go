@@ -41,7 +41,7 @@ func TestICMPMonitorBoundedAndCanceled(t *testing.T) {
 	defer cancel()
 	done := make(chan struct{})
 	go func() { m.run(ctx); close(done) }()
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		select {
 		case <-p.started:
 		case <-time.After(time.Second):
@@ -95,11 +95,11 @@ func TestICMPMonitorDeduplicatesPorts(t *testing.T) {
 func TestICMPMonitorConcurrentSnapshots(t *testing.T) {
 	m := newICMPMonitor([]string{"a"}, icmpOptions{Count: 3}, time.Second, 1, nil)
 	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for j := 0; j < 100; j++ {
+			for range 100 {
 				m.store("a", icmpResult{Sent: 3, Received: 3}, nil, time.Now())
 				m.snapshot("a")
 			}
@@ -136,7 +136,7 @@ func TestICMPMonitorFairDispatch(t *testing.T) {
 	go func() { m.run(ctx); close(done) }()
 	defer func() { cancel(); <-done }()
 	seen := map[string]bool{}
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		select {
 		case host := <-p.started:
 			if seen[host] {

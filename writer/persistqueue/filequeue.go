@@ -119,14 +119,7 @@ type fileQueue struct {
 }
 
 func chunkSizeFor(maxBytes int64) int64 {
-	s := maxBytes / 8
-	if s > maxChunkSize {
-		s = maxChunkSize
-	}
-	if s < minChunkSize {
-		s = minChunkSize
-	}
-	return s
+	return max(min(maxBytes/8, maxChunkSize), minChunkSize)
 }
 
 func chunkName(seq uint64) string {
@@ -212,10 +205,7 @@ func (fq *fileQueue) load() error {
 		}
 		fq.chunks = fq.chunks[i:]
 		if len(fq.chunks) > 0 && fq.chunks[0].seq == mi.ReaderChunk && mi.ReaderOffset > 0 {
-			fq.rOff = mi.ReaderOffset
-			if fq.rOff > fq.chunks[0].size {
-				fq.rOff = fq.chunks[0].size
-			}
+			fq.rOff = min(mi.ReaderOffset, fq.chunks[0].size)
 		}
 	}
 

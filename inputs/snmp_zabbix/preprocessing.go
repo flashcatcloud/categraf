@@ -297,7 +297,7 @@ func applyMacFormat(value any, params []string) (any, error) {
 
 	// 格式化MAC地址
 	parts := make([]string, 6)
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		parts[i] = fmt.Sprintf("%02X", macBytes[i])
 	}
 

@@ -52,7 +52,7 @@ func (ins *Greenplum) Gather(slist *types.SampleList) {
 		return
 	}
 	line := len(gpstate) / 7
-	for i := 0; i < line; i++ {
+	for i := range line {
 		gptags := map[string]string{
 			"Mirror":  gpstate[i*7+2],
 			"Datadir": gpstate[i*7+3],

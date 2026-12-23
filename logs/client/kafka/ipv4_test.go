@@ -40,7 +40,7 @@ func TestDestinationIPv4CanonicalDNS(t *testing.T) {
 	defer destinations.Stop()
 	endpoint := logsconfig.Endpoint{Addr: net.JoinHostPort("bootstrap.invalid.", port), Topic: "logs", APIKey: "test-key"}
 	// A rebuilt client must repeat canonicalization without changing shared cfg.
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		d, err := newDestination(endpoint, JSONContentType, destinations, time.Second, 1)
 		if err != nil {
 			t.Fatal(err)

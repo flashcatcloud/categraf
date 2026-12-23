@@ -10,7 +10,6 @@ import (
 
 	"flashcat.cloud/categraf/pkg/logx"
 	cms "github.com/alibabacloud-go/cms-20190101/v8/client"
-	"github.com/alibabacloud-go/tea/tea"
 )
 
 // The request log runs for every request, before its error is checked, so
@@ -25,8 +24,8 @@ func TestRequestDebugLogMissingFields(t *testing.T) {
 	m := &Manager{}
 	m.requestDebugLog(&cms.DescribeMetricListRequest{}, nil, 1, time.Millisecond)
 	m.requestDebugLog(&cms.DescribeMetricListRequest{}, &cms.DescribeMetricListResponse{}, 2, time.Millisecond)
-	m.requestDebugLog(&cms.DescribeMetricListRequest{Namespace: tea.String("acs_ecs_dashboard"), MetricName: tea.String("CPUUtilization")},
-		&cms.DescribeMetricListResponse{Body: &cms.DescribeMetricListResponseBody{RequestId: tea.String("req-1")}}, 3, time.Millisecond)
+	m.requestDebugLog(&cms.DescribeMetricListRequest{Namespace: new("acs_ecs_dashboard"), MetricName: new("CPUUtilization")},
+		&cms.DescribeMetricListResponse{Body: &cms.DescribeMetricListResponseBody{RequestId: new("req-1")}}, 3, time.Millisecond)
 
 	out := buf.String()
 	for _, want := range []string{"page:1", "page:2", "namespace:acs_ecs_dashboard, metric name:CPUUtilization, page:3, request id:req-1"} {

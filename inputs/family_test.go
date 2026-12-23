@@ -28,8 +28,6 @@ func (f *familyTestInput) GetInstances() []Instance {
 	return out
 }
 
-func strp(s string) *string { return &s }
-
 func newFamilyTestInput(plugin *string, instances ...*string) *familyTestInput {
 	in := &familyTestInput{}
 	in.IPFamily = plugin
@@ -65,8 +63,8 @@ func freeze(t *testing.T, env string, g config.Global) {
 
 func TestPrepareInputFamilyInheritance(t *testing.T) {
 	withCapability(t, "family_test", FamilyCapability{Mode: FamilySupported})
-	freeze(t, "", config.Global{IPFamily: strp("ipv4")})
-	in := newFamilyTestInput(strp("ipv6"), nil, strp("auto"), strp("ipv4"))
+	freeze(t, "", config.Global{IPFamily: new("ipv4")})
+	in := newFamilyTestInput(new("ipv6"), nil, new("auto"), new("ipv4"))
 	if err := PrepareInputFamily("local.family_test", in); err != nil {
 		t.Fatal(err)
 	}
@@ -95,10 +93,10 @@ func TestPrepareInputFamilyInheritance(t *testing.T) {
 func TestPrepareInputFamilyInvalidValue(t *testing.T) {
 	withCapability(t, "family_test", FamilyCapability{Mode: FamilySupported})
 	freeze(t, "", config.Global{})
-	if err := PrepareInputFamily("local.family_test", newFamilyTestInput(strp(""))); err == nil {
+	if err := PrepareInputFamily("local.family_test", newFamilyTestInput(new(""))); err == nil {
 		t.Fatal("empty plugin ip_family accepted")
 	}
-	err := PrepareInputFamily("local.family_test", newFamilyTestInput(nil, nil, strp("IPv6")))
+	err := PrepareInputFamily("local.family_test", newFamilyTestInput(nil, nil, new("IPv6")))
 	if err == nil || !strings.Contains(err.Error(), "instances[1]") {
 		t.Fatalf("err = %v", err)
 	}
@@ -115,18 +113,18 @@ func TestPrepareInputFamilyStrict(t *testing.T) {
 		ins    *string
 		reject bool
 	}{
-		{"local ignores global", FamilyLocal, "", config.Global{IPFamily: strp("ipv6")}, nil, nil, false},
-		{"supported", FamilySupported, "", config.Global{IPFamily: strp("ipv6")}, strp("ipv4"), strp("ipv6"), false},
+		{"local ignores global", FamilyLocal, "", config.Global{IPFamily: new("ipv6")}, nil, nil, false},
+		{"supported", FamilySupported, "", config.Global{IPFamily: new("ipv6")}, new("ipv4"), new("ipv6"), false},
 		{"env-only with env", FamilyEnvOnly, "true", config.Global{}, nil, nil, false},
-		{"env-only ipv4 with env", FamilyEnvOnly, "true", config.Global{IPFamily: strp("ipv4")}, nil, nil, false},
-		{"env-only global ipv6 strict", FamilyEnvOnly, "", config.Global{IPFamily: strp("ipv6")}, nil, nil, true},
-		{"env-only global ipv6 relaxed", FamilyEnvOnly, "", config.Global{IPFamily: strp("ipv6"), IPFamilyStrict: &relaxed}, nil, nil, false},
-		{"env-only plugin ignores relaxed", FamilyEnvOnly, "", config.Global{IPFamilyStrict: &relaxed}, strp("ipv6"), nil, true},
-		{"env-only instance ignores relaxed", FamilyEnvOnly, "", config.Global{IPFamilyStrict: &relaxed}, nil, strp("ipv4"), true},
+		{"env-only ipv4 with env", FamilyEnvOnly, "true", config.Global{IPFamily: new("ipv4")}, nil, nil, false},
+		{"env-only global ipv6 strict", FamilyEnvOnly, "", config.Global{IPFamily: new("ipv6")}, nil, nil, true},
+		{"env-only global ipv6 relaxed", FamilyEnvOnly, "", config.Global{IPFamily: new("ipv6"), IPFamilyStrict: &relaxed}, nil, nil, false},
+		{"env-only plugin ignores relaxed", FamilyEnvOnly, "", config.Global{IPFamilyStrict: &relaxed}, new("ipv6"), nil, true},
+		{"env-only instance ignores relaxed", FamilyEnvOnly, "", config.Global{IPFamilyStrict: &relaxed}, nil, new("ipv4"), true},
 		{"external env warns", FamilyExternal, "true", config.Global{}, nil, nil, false},
-		{"external global strict", FamilyExternal, "", config.Global{IPFamily: strp("ipv4")}, nil, nil, true},
-		{"external auto without env", FamilyExternal, "", config.Global{IPFamily: strp("auto")}, nil, nil, false},
-		{"unregistered global strict", FamilyUnregistered, "", config.Global{IPFamily: strp("ipv4")}, nil, nil, true},
+		{"external global strict", FamilyExternal, "", config.Global{IPFamily: new("ipv4")}, nil, nil, true},
+		{"external auto without env", FamilyExternal, "", config.Global{IPFamily: new("auto")}, nil, nil, false},
+		{"unregistered global strict", FamilyUnregistered, "", config.Global{IPFamily: new("ipv4")}, nil, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.mode == FamilyUnregistered {

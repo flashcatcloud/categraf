@@ -112,7 +112,7 @@ func heartbeat(ctx context.Context) {
 
 	if resp.AssignTasks != nil {
 		count := len(resp.AssignTasks)
-		for i := 0; i < count; i++ {
+		for i := range count {
 			at := resp.AssignTasks[i]
 			assigned[at.Id] = struct{}{}
 			Locals.AssignTask(at)

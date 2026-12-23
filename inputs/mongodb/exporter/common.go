@@ -20,7 +20,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/AlekSi/pointer"
 	"github.com/pkg/errors"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -73,7 +72,7 @@ func listCollections(ctx context.Context, client *mongo.Client, database string,
 //
 // - exclude: List of databases to be excluded. Useful to ignore system databases.
 func databases(ctx context.Context, client *mongo.Client, filterInNamespaces []string, exclude []string) ([]string, error) {
-	opts := &options.ListDatabasesOptions{NameOnly: pointer.ToBool(true), AuthorizedDatabases: pointer.ToBool(true)}
+	opts := &options.ListDatabasesOptions{NameOnly: new(true), AuthorizedDatabases: new(true)}
 
 	filter := bson.D{}
 

@@ -108,7 +108,7 @@ func TestCaptureCountsOwnARP(t *testing.T) {
 // link where the packet channel is full when the handle closes.
 func TestCaptureStopReleasesGoroutines(t *testing.T) {
 	before := runtime.NumGoroutine()
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		h := newFakeHandle()
 		h.endless = arpFrame(t, layers.ARPRequest, "10.0.0.2")
 		c := Start(h, layers.LinkTypeEthernet, "10.0.0.1")

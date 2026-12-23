@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"flashcat.cloud/categraf/config"
 	"flashcat.cloud/categraf/inputs"
 	"flashcat.cloud/categraf/pkg/cfg"
 	"flashcat.cloud/categraf/types"
@@ -203,13 +202,11 @@ func TestGatherUsesHTTPConfiguration(t *testing.T) {
 			Name: "healthy",
 			Path: "{.healthy}",
 		}},
-		HTTPCommonConfig: config.HTTPCommonConfig{
-			Method:   http.MethodPost,
-			Username: "user",
-			Password: "password",
-			Body:     `{"query":"health"}`,
-			Headers:  map[string]string{"X-Test": "json-exporter"},
-		},
+		Method:   http.MethodPost,
+		Username: "user",
+		Password: "password",
+		Body:     `{"query":"health"}`,
+		Headers:  map[string]string{"X-Test": "json-exporter"},
 	}
 
 	if err := ins.Init(); err != nil {
@@ -285,9 +282,7 @@ func TestInitPreservesCaseInsensitiveAcceptHeader(t *testing.T) {
 	ins := &Instance{
 		Targets: []string{"http://example.com"},
 		Metrics: []Metric{{Name: "value", Path: "{.value}"}},
-		HTTPCommonConfig: config.HTTPCommonConfig{
-			Headers: map[string]string{"accept": "application/vnd.example+json"},
-		},
+		Headers: map[string]string{"accept": "application/vnd.example+json"},
 	}
 	if err := ins.Init(); err != nil {
 		t.Fatalf("Init() error = %v", err)

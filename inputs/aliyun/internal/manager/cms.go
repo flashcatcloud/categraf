@@ -103,7 +103,7 @@ func (m *Manager) dataPointConverter(metricName, ns, datapoints string) ([]types
 		for attrName, attrValue := range attributes {
 			if attrValue != nil {
 				point.MetricName = fmt.Sprintf("%s_%s", stringx.SnakeCase(metricName), attrName)
-				point.Value = tea.Float64(*attrValue)
+				point.Value = new(*attrValue)
 				result = append(result, point)
 			}
 		}

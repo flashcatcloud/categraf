@@ -79,7 +79,7 @@ func pushgateway(c *gin.Context) {
 
 	now := time.Now()
 
-	for i := 0; i < count; i++ {
+	for i := range count {
 		// handle timestamp
 		if samples[i].Timestamp.IsZero() {
 			samples[i].Timestamp = now

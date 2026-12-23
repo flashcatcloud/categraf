@@ -78,7 +78,6 @@ func TestApplyJavaScript_JSON(t *testing.T) {
 	}
 
 	for _, tc := range tests {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			res, err := applyJavaScript(tc.value, []string{tc.script})
 			tc.check(t, res, err)

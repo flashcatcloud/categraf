@@ -74,7 +74,7 @@ func TestEC2ContainerCredentialsPolicy(t *testing.T) {
 			if value == "true" {
 				t.Setenv("PREFER_IPV4_STACK", "false")
 			}
-			for i := 0; i < 2; i++ {
+			for range 2 {
 				nextDiscoveryTargets(t, d)
 				server.CloseClientConnections()
 			}

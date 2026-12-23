@@ -163,7 +163,7 @@ func GetArchInfo() (systemInfo map[string]any, err error) {
 
 func convert_windows_string(winput []uint16) string {
 	var retstring string
-	for i := 0; i < len(winput); i++ {
+	for i := range winput {
 		if winput[i] == 0 {
 			break
 		}

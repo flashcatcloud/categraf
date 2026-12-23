@@ -206,7 +206,7 @@ func TestSharedICMPRespectsCapsAndDrop(t *testing.T) {
 		done := make(chan struct{})
 		plugin.icmpCancel, plugin.icmpDone = cancel, done
 		go func() { plugin.icmp.run(ctx); close(done) }()
-		for i := 0; i < limit; i++ {
+		for range limit {
 			select {
 			case <-probe.started:
 			case <-time.After(3 * time.Second):

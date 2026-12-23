@@ -547,7 +547,7 @@ func (e *Endpoint) complexMetadataSelect(ctx context.Context, res *resourceKind,
 	n := len(sampledObjects)
 	if n > maxMetadataSamples {
 		// Shuffle samples into the maxMetadataSamples positions
-		for i := 0; i < maxMetadataSamples; i++ {
+		for i := range maxMetadataSamples {
 			j := int(rand.Int31n(int32(i + 1)))
 			t := sampledObjects[i]
 			sampledObjects[i] = sampledObjects[j]
@@ -944,17 +944,11 @@ func (e *Endpoint) chunkify(ctx context.Context, res *resourceKind, now time.Tim
 	}
 	defer te.Wait()
 
-	maxMetrics := e.Parent.MaxQueryMetrics
-	if maxMetrics < 1 {
-		maxMetrics = 1
-	}
+	maxMetrics := max(e.Parent.MaxQueryMetrics, 1)
 	if res.realTime || maxMetrics > maxRealtimeMetrics {
 		maxMetrics = maxRealtimeMetrics
 	}
-	maxObjects := e.Parent.MaxQueryObjects
-	if maxObjects < 1 {
-		maxObjects = 1
-	}
+	maxObjects := max(e.Parent.MaxQueryObjects, 1)
 
 	// Workaround for vCenter weirdness. Cluster metrics seem to count multiple times
 	// when checking query size, so keep it at a low value.
@@ -1058,10 +1052,7 @@ func (e *Endpoint) collectResource(ctx context.Context, resourceType string, sli
 		s := time.Duration(res.sampling) * time.Second
 		rawInterval := localNow.Sub(res.lastColl)
 		paddedInterval := rawInterval + time.Duration(res.sampling/2)*time.Second
-		estInterval = paddedInterval.Truncate(s)
-		if estInterval < s {
-			estInterval = s
-		}
+		estInterval = max(paddedInterval.Truncate(s), s)
 		logx.Debugf("resourceType %s Raw interval %s, padded: %s, estimated: %s", resourceType, rawInterval, paddedInterval, estInterval)
 	}
 	logx.Debugf("resourceType %s Interval estimated to %s", resourceType, estInterval)

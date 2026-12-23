@@ -1492,13 +1492,9 @@ func TestGatherDoesNotMutateMappingsAndMappingsOverrideLabels(t *testing.T) {
 	}
 	require.NoError(t, rt.storeConnection(conn))
 	ins := &Instance{
-		InstanceConfig: config.InstanceConfig{
-			InternalConfig: config.InternalConfig{
-				Labels: map[string]string{
-					"site": "global",
-					"env":  "prod",
-				},
-			},
+		Labels: map[string]string{
+			"site": "global",
+			"env":  "prod",
 		},
 		Agents:        []string{agent},
 		AgentHostTag:  "agent_host",

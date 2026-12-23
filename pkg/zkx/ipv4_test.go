@@ -18,7 +18,7 @@ func TestHostProviderAndReconnectPolicy(t *testing.T) {
 	if err := provider.Init([]string{"example.com.:" + port}); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		address, _ := provider.Next()
 		host, _, _ := net.SplitHostPort(address)
 		if net.ParseIP(host).To4() == nil {

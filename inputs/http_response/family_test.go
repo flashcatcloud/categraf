@@ -49,7 +49,7 @@ func TestConfiguredFamily(t *testing.T) {
 			}
 			// The policy is captured by Init and kept on reconnects.
 			t.Setenv("PREFER_IPV4_STACK", "false")
-			for i := 0; i < 2; i++ {
+			for range 2 {
 				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 				req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 				if err != nil {

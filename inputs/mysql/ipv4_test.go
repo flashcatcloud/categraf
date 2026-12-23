@@ -51,7 +51,7 @@ func TestMySQLIPv4TLSAndPoolReconnect(t *testing.T) {
 				}
 				defer db.Close()
 				db.SetMaxIdleConns(0) // Each Ping exercises a pool replenishment.
-				for i := 0; i < 2; i++ {
+				for range 2 {
 					ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 					err := db.PingContext(ctx)
 					cancel()

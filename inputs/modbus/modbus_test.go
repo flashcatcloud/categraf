@@ -87,13 +87,9 @@ func TestGather(t *testing.T) {
 	serv.HoldingRegisters[2] = 0
 
 	ins := &Instance{
-		InstanceConfig: config.InstanceConfig{
-			InternalConfig: config.InternalConfig{
-				Labels: map[string]string{
-					"instance_label": "should_exist",
-					"name":           "override_name",
-				},
-			},
+		Labels: map[string]string{
+			"instance_label": "should_exist",
+			"name":           "override_name",
 		},
 		Name:              "test_gather",
 		Controller:        fmt.Sprintf("tcp://127.0.0.1:%d", port),

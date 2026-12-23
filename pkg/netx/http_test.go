@@ -140,7 +140,7 @@ func TestHTTPTransportSharedHTTP2(t *testing.T) {
 				resp.Body.Close()
 			}
 			// Clone the same source repeatedly, rather than cloning a prior result.
-			for i := 0; i < 3; i++ {
+			for i := range 3 {
 				transport := HTTPTransportFromEnv(original)
 				transport.TLSClientConfig.RootCAs = roots
 				client := &http.Client{Transport: transport, Timeout: 2 * time.Second}
@@ -161,7 +161,7 @@ func TestHTTPTransportSharedHTTP2(t *testing.T) {
 	original := &http.Transport{}
 	defer original.CloseIdleConnections()
 	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -196,7 +196,7 @@ func TestHTTPTransportKeepsHTTP1Only(t *testing.T) {
 		if explicitMap {
 			original.TLSNextProto = make(map[string]func(string, *tls.Conn) http.RoundTripper)
 		}
-		for i := 0; i < 2; i++ {
+		for range 2 {
 			transport := HTTPTransportFromEnv(original)
 			client := &http.Client{Transport: transport, Timeout: 2 * time.Second}
 			resp, err := client.Get(server.URL)

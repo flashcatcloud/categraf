@@ -37,7 +37,7 @@ func NewSample(prefix, metric string, value any, labels ...map[string]string) *S
 		s.Metric = metricReplacer.Replace(s.Metric)
 	}
 
-	for i := 0; i < len(labels); i++ {
+	for i := range labels {
 		for k, v := range labels[i] {
 			s.Labels[k] = v
 		}

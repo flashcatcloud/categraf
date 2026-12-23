@@ -62,7 +62,7 @@ func TestNestedJSONLeafAliases(t *testing.T) {
 }
 
 func TestNestedJSONTagSuffixes(t *testing.T) {
-	h := newOriginTestHandler(t, nil, []TagSubscription{{Subscription: Subscription{Name: "info", Path: "/system"}, Match: "unconditional"}})
+	h := newOriginTestHandler(t, nil, []TagSubscription{{Name: "info", Path: "/system", Match: "unconditional"}})
 	list := types.NewSampleList()
 	h.handleSubscribeResponseUpdate(list, &gnmiLib.SubscribeResponse_Update{Update: &gnmiLib.Notification{
 		Prefix: originTestPath(t, "", "/system"),

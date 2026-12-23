@@ -77,7 +77,7 @@ func (sl *SafeList[T]) PopBackAll() []T {
 	}
 
 	items := make([]T, 0, count)
-	for i := 0; i < count; i++ {
+	for range count {
 		data := sl.L.Remove(sl.L.Back())
 		item, ok := data.(T)
 		if ok {

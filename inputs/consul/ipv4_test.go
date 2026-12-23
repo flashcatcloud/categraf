@@ -31,7 +31,7 @@ func TestConsulSDKIPv4(t *testing.T) {
 			if value == "true" {
 				t.Setenv("PREFER_IPV4_STACK", "false")
 			}
-			for i := 0; i < 2; i++ {
+			for range 2 {
 				if _, _, err := ins.client.Health().State("any", nil); err != nil {
 					t.Fatal(err)
 				}

@@ -95,7 +95,7 @@ func TestGatherLiveCPUUsage(t *testing.T) {
 	if _, ok := c.lastStats["cpu-total"]; !ok || len(c.lastStats) < 2 {
 		t.Fatalf("missing total or per-CPU counters: %v", c.lastStats)
 	}
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		time.Sleep(250 * time.Millisecond)
 		got := gatherCPUUsage(c)
 		if len(got["cpu-total"]) != 11 {

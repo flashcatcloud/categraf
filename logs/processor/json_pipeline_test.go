@@ -17,8 +17,7 @@ func TestJSONEncoderPipelineDefaults(t *testing.T) {
 	t.Cleanup(func() { config.Config.Store(prev); config.HostInfo = host })
 	config.HostInfo = &config.HostInfoCache{}
 	config.HostInfo.SetHostname("agent")
-	logs := config.Logs{SendType: "kafka", Accuracy: "s"}
-	logs.Topic = "X"
+	logs := config.Logs{SendType: "kafka", Accuracy: "s", Topic: "X"}
 	kafka := NewJSONEncoder(logs)
 	logs.Topic, logs.Accuracy, logs.SendType = "Y", "ms", "http"
 	logs.APIKey = "test-only"

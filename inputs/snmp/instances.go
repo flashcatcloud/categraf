@@ -584,7 +584,7 @@ func Ping(ip string, timeout int, policy netx.FamilyPolicy, networks ...string) 
 		total = 4
 		lost  = 0
 	)
-	for i := 0; i < total; i++ {
+	for range total {
 		rtt, err := fastPingRtt(ip, timeout, policy, networks...)
 		if err != nil {
 			lost++
