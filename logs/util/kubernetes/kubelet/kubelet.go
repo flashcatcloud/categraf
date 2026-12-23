@@ -90,7 +90,7 @@ func NewKubeUtil() *KubeUtil {
 	ku := &KubeUtil{
 		rawConnectionInfo:    make(map[string]string),
 		podListCacheDuration: 5 * time.Second,
-		podUnmarshaller:      newPodUnmarshaller(),
+		podUnmarshaller:      newPodUnmarshaller(config.PodExpirationDuration()),
 	}
 
 	waitOnMissingContainer := 0
@@ -188,8 +188,8 @@ func (ku *KubeUtil) GetNodename(ctx context.Context) (string, error) {
 }
 
 // GetLocalPodList returns the list of pods running on the node.
-// Pods terminated for more than 15 minutes are filtered out to keep
-// the podlist size down: see json.go
+// Pods terminated for longer than kubernetes_pod_expiration_duration are
+// filtered out to keep the podlist size down: see json.go
 func (ku *KubeUtil) GetLocalPodList(ctx context.Context) ([]*kubernetes.Pod, error) {
 	var ok bool
 	pods := kubernetes.PodList{}

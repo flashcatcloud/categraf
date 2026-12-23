@@ -33,10 +33,11 @@ type podUnmarshaller struct {
 	timeNowFunction       func() time.Time // Allows to mock time in tests
 }
 
-func newPodUnmarshaller() *podUnmarshaller {
+// newPodUnmarshaller keeps all terminated pods when podExpirationDuration is zero
+func newPodUnmarshaller(podExpirationDuration time.Duration) *podUnmarshaller {
 	pu := &podUnmarshaller{
 		jsonConfig:            jsonConfig.Froze(),
-		podExpirationDuration: 15 * time.Minute,
+		podExpirationDuration: podExpirationDuration,
 		timeNowFunction:       time.Now,
 	}
 	// Bind to the Go type rather than its name, so a moved or renamed type
@@ -68,8 +69,8 @@ func (pu *podUnmarshaller) filteringDecoder(ptr unsafe.Pointer, iter *jsoniter.I
 		pod := &kubernetes.Pod{}
 		iter.ReadVal(pod)
 
-		// Quick exit for running/pending containers
-		if pod.Status.Phase == "Running" || pod.Status.Phase == "Pending" {
+		// Quick exit when expiration is disabled and for running/pending containers
+		if pu.podExpirationDuration == 0 || pod.Status.Phase == "Running" || pod.Status.Phase == "Pending" {
 			p.Items = append(p.Items, pod)
 			return true
 		}
@@ -94,7 +95,10 @@ func (pu *podUnmarshaller) filteringDecoder(ptr unsafe.Pointer, iter *jsoniter.I
 
 	iter.ReadObjectCB(func(iter *jsoniter.Iterator, field string) bool {
 		if field == "items" {
-			// consider null pod list as an error
+			// Reject a null pod list on purpose: the kubelet may return it
+			// transiently, and accepting it would stop every running tailer.
+			// On a node that really has no pods, the sources of removed pods
+			// are kept until a pod shows up again.
 			if iter.WhatIsNext() == jsoniter.NilValue {
 				return false
 			}

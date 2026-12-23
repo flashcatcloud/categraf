@@ -39,7 +39,7 @@ func TestPodUnmarshallerFiltersExpiredPods(t *testing.T) {
 		{"unknown finish time", "Failed", `{"state":{"terminated":{"finishedAt":null}}}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			pu := newPodUnmarshaller()
+			pu := newPodUnmarshaller(15 * time.Minute)
 			pu.timeNowFunction = func() time.Time { return now }
 
 			// The trailing running pod checks that filtering does not disturb its neighbours.
@@ -67,12 +67,23 @@ func TestPodUnmarshallerFiltersExpiredPods(t *testing.T) {
 	}
 }
 
+func TestPodUnmarshallerKeepsTerminatedPodsWhenExpirationDisabled(t *testing.T) {
+	data := `{"items":[{"status":{"phase":"Succeeded","containerStatuses":[{"state":{"terminated":{"finishedAt":"2001-01-01T00:00:00Z"}}}]}}]}`
+	var pods kubernetes.PodList
+	if err := newPodUnmarshaller(0).unmarshal([]byte(data), &pods); err != nil {
+		t.Fatal(err)
+	}
+	if len(pods.Items) != 1 {
+		t.Errorf("got %d pods, want 1", len(pods.Items))
+	}
+}
+
 func TestPodUnmarshallerRejectsNullPodList(t *testing.T) {
 	var pods kubernetes.PodList
-	if err := newPodUnmarshaller().unmarshal([]byte(`{"items":null}`), &pods); err == nil {
+	if err := newPodUnmarshaller(15*time.Minute).unmarshal([]byte(`{"items":null}`), &pods); err == nil {
 		t.Error("null pod list accepted")
 	}
-	if err := newPodUnmarshaller().unmarshal([]byte(`{"items":[]}`), &pods); err != nil {
+	if err := newPodUnmarshaller(15*time.Minute).unmarshal([]byte(`{"items":[]}`), &pods); err != nil {
 		t.Errorf("empty pod list rejected: %v", err)
 	}
 }

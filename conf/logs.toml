@@ -74,6 +74,11 @@ enable_collect_container=false
 
 # 是否采集所有pod的stdout stderr
 collect_container_all = true
+
+# Pod 的容器全部终止超过该时长（秒）后停止采集，未读完的日志不再补采
+# 不配置或 0 表示 900，-1 表示不过期，直到 Pod 被删除
+# kubernetes_pod_expiration_duration = 900
+
 # 容器日志解析, 支持的参数: docker/containerd/podman
 container_logs_parser="containerd"
   ## glog processing rules

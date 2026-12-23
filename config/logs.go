@@ -17,6 +17,8 @@ const (
 	Docker                  = "docker"
 	Kubernetes              = "kubernetes"
 	DefaultFileCloseTimeout = 60
+
+	defaultPodExpirationDuration = 15 * time.Minute
 )
 
 type (
@@ -80,6 +82,8 @@ type (
 		KubeletHTTPSPort int    `json:"kubernetes_https_kubelet_port" toml:"kubernetes_https_kubelet_port"`
 		KubeletTokenPath string `json:"kubelet_auth_token_path" toml:"kubelet_auth_token_path"`
 		KubeletCAPath    string `json:"kubelet_client_ca" toml:"kubelet_client_ca"`
+		// PodExpirationDuration is in seconds: 0 means the default, a negative value disables expiration.
+		PodExpirationDuration int `json:"kubernetes_pod_expiration_duration" toml:"kubernetes_pod_expiration_duration"`
 	}
 )
 
@@ -146,6 +150,9 @@ func (l *Logs) Validate() error {
 	if int64(l.FileCloseTimeout) > math.MaxInt64/int64(time.Second) {
 		return fmt.Errorf("logs.file_close_timeout %d overflows duration", l.FileCloseTimeout)
 	}
+	if int64(l.PodExpirationDuration) > math.MaxInt64/int64(time.Second) {
+		return fmt.Errorf("logs.kubernetes_pod_expiration_duration %d overflows duration", l.PodExpirationDuration)
+	}
 	return nil
 }
 
@@ -156,6 +163,19 @@ func FileCloseTimeout() time.Duration {
 		return time.Duration(DefaultFileCloseTimeout) * time.Second
 	}
 	return time.Duration(c.Logs.FileCloseTimeout) * time.Second
+}
+
+// PodExpirationDuration returns how long a terminated pod stays in the kubelet pod list.
+// Zero means terminated pods never expire.
+func PodExpirationDuration() time.Duration {
+	c := Config.Load()
+	switch {
+	case c == nil || c.Logs.PodExpirationDuration == 0:
+		return defaultPodExpirationDuration
+	case c.Logs.PodExpirationDuration < 0:
+		return 0
+	}
+	return time.Duration(c.Logs.PodExpirationDuration) * time.Second
 }
 
 func LogFrameSize() int {
