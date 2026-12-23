@@ -1390,7 +1390,8 @@ func fieldNonStandardConvertInt64(v string) int64 {
 		v64 = v64 * 1024 * 1024
 		return v64
 	} else if strings.HasSuffix(lowerV, "k") || strings.HasSuffix(lowerV, "kb") {
-		v64, _ := strconv.ParseInt(lowerV[0:strings.LastIndex(lowerV, "m")], 10, 64)
+		number, _, _ := strings.CutLast(lowerV, "k")
+		v64, _ := strconv.ParseInt(number, 10, 64)
 		v64 = v64 * 1024
 		return v64
 	} else {

@@ -6,6 +6,8 @@ func TestFieldNonStandardConvertInt64(t *testing.T) {
 	for value, want := range map[string]int64{
 		"":      0,
 		"42":    42,
+		"5k":    5 << 10,
+		"5KB":   5 << 10,
 		"2m":    2 << 20,
 		"2MB":   2 << 20,
 		"3g":    3 << 30,
