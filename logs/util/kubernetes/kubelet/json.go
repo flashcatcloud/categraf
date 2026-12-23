@@ -12,6 +12,7 @@ import (
 	"unsafe"
 
 	jsoniter "github.com/json-iterator/go"
+	"github.com/modern-go/reflect2"
 
 	"flashcat.cloud/categraf/pkg/kubernetes"
 )
@@ -23,8 +24,8 @@ var jsonConfig = jsoniter.Config{
 	ObjectFieldMustBeSimpleString: true,
 }
 
-// podUnmarshaller handles unmarshalling and filtering the podlist contents
-// according to the kubernetes_pod_expiration_duration setting. It uses jsoniter
+// podUnmarshaller handles unmarshalling the podlist contents, filtering
+// out pods terminated for longer than podExpirationDuration. It uses jsoniter
 // under the hood, with a custom decoder.
 type podUnmarshaller struct {
 	jsonConfig            jsoniter.API
@@ -34,21 +35,24 @@ type podUnmarshaller struct {
 
 func newPodUnmarshaller() *podUnmarshaller {
 	pu := &podUnmarshaller{
-		podExpirationDuration: 15 * 60 * time.Second, // ("kubernetes_pod_expiration_duration") * time.Second,
+		jsonConfig:            jsonConfig.Froze(),
+		podExpirationDuration: 15 * time.Minute,
 		timeNowFunction:       time.Now,
 	}
-
-	if pu.podExpirationDuration > 0 {
-		jsoniter.RegisterTypeDecoderFunc("kubelet.PodList", pu.filteringDecoder)
-	} else {
-		// Force-unregister for unit tests to pick up the right state
-		jsoniter.RegisterTypeDecoder("kubelet.PodList", nil)
-	}
-
-	// Build a new frozen config to invalidate type decoder cache
-	pu.jsonConfig = jsonConfig.Froze()
+	// Bind to the Go type rather than its name, so a moved or renamed type
+	// cannot silently bypass the filter.
+	pu.jsonConfig.RegisterExtension(jsoniter.DecoderExtension{
+		reflect2.TypeOf(kubernetes.PodList{}): podListDecoder(pu.filteringDecoder),
+	})
 
 	return pu
+}
+
+// podListDecoder adapts a function to jsoniter.ValDecoder
+type podListDecoder func(ptr unsafe.Pointer, iter *jsoniter.Iterator)
+
+func (d podListDecoder) Decode(ptr unsafe.Pointer, iter *jsoniter.Iterator) {
+	d(ptr, iter)
 }
 
 // unmarshal is a drop-in replacement for json.Unmarshall

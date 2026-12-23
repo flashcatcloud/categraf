@@ -188,8 +188,8 @@ func (ku *KubeUtil) GetNodename(ctx context.Context) (string, error) {
 }
 
 // GetLocalPodList returns the list of pods running on the node.
-// If kubernetes_pod_expiration_duration is set, old exited pods
-// will be filtered out to keep the podlist size down: see json.go
+// Pods terminated for more than 15 minutes are filtered out to keep
+// the podlist size down: see json.go
 func (ku *KubeUtil) GetLocalPodList(ctx context.Context) ([]*kubernetes.Pod, error) {
 	var ok bool
 	pods := kubernetes.PodList{}
