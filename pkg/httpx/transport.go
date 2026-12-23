@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"flashcat.cloud/categraf/pkg/logx"
 	"flashcat.cloud/categraf/pkg/netx"
 )
 
@@ -36,15 +35,6 @@ func logSafeURLString(url *url.URL) string {
 		return ""
 	}
 	return url.Scheme + "://" + url.Host
-}
-
-func warnOnce(warnMap map[string]bool, key string, format string, params ...any) {
-	NoProxyMapMutex.Lock()
-	defer NoProxyMapMutex.Unlock()
-	if _, ok := warnMap[key]; !ok {
-		warnMap[key] = true
-		logx.Warnf(format, params...)
-	}
 }
 
 // CreateHTTPTransport creates an *http.Transport for use in the agent

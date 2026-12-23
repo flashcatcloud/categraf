@@ -14,11 +14,11 @@ type Network struct{}
 
 const name = "network"
 
-func (self *Network) Name() string {
+func (n *Network) Name() string {
 	return name
 }
 
-func (self *Network) Collect() (result any, err error) {
+func (n *Network) Collect() (result any, err error) {
 	result, err = getNetworkInfo()
 	if err != nil {
 		return

@@ -103,7 +103,7 @@ func (d *DiscoveryEngine) ExecuteDiscovery(ctx context.Context, agent string, ru
 	var discoveries []DiscoveryItem
 	// 如果发现规则本身有预处理步骤，则执行它们
 	if len(rule.Preprocessing) > 0 {
-		var valueForPreprocessing any = rawResult
+		valueForPreprocessing := rawResult
 		if discoveryItems, ok := rawResult.([]DiscoveryItem); ok {
 			flattenedData := make([]map[string]string, 0, len(discoveryItems))
 			for _, item := range discoveryItems {

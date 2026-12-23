@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"io"
 	"maps"
-	"math"
 	"mime"
 	"net/http"
 
@@ -183,23 +182,4 @@ func (p *Parser) makeLabels(m *dto.Metric) map[string]string {
 	maps.Copy(result, p.DefaultTags)
 
 	return result
-}
-
-// Get name and value from metric
-func getNameAndValue(m *dto.Metric, metricName string) map[string]any {
-	fields := make(map[string]any)
-	if m.Gauge != nil {
-		if !math.IsNaN(m.GetGauge().GetValue()) {
-			fields[metricName] = m.GetGauge().GetValue()
-		}
-	} else if m.Counter != nil {
-		if !math.IsNaN(m.GetCounter().GetValue()) {
-			fields[metricName] = m.GetCounter().GetValue()
-		}
-	} else if m.Untyped != nil {
-		if !math.IsNaN(m.GetUntyped().GetValue()) {
-			fields[metricName] = m.GetUntyped().GetValue()
-		}
-	}
-	return fields
 }

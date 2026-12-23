@@ -129,17 +129,6 @@ var defaultConfig = IPMIConfig{
 	Collectors: []CollectorName{IPMICollectorName, DCMICollectorName, BMCCollectorName, ChassisCollectorName},
 }
 
-func checkOverflow(m map[string]any, ctx string) error {
-	if len(m) > 0 {
-		var keys []string
-		for k := range m {
-			keys = append(keys, k)
-		}
-		return fmt.Errorf("unknown fields in %s: %s", ctx, strings.Join(keys, ", "))
-	}
-	return nil
-}
-
 func (c IPMIConfig) GetCollectors() []Collector {
 	result := []Collector{}
 	for _, co := range c.Collectors {

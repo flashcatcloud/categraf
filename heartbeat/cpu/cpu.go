@@ -9,11 +9,11 @@ type Cpu struct{}
 
 const name = "cpu"
 
-func (self *Cpu) Name() string {
+func (c *Cpu) Name() string {
 	return name
 }
 
-func (self *Cpu) Collect() (result any, err error) {
+func (c *Cpu) Collect() (result any, err error) {
 	result, err = getCpuInfo()
 	return
 }

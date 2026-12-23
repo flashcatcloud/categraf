@@ -106,7 +106,7 @@ func ApplyPreprocessingWithContext(value any, preprocessing []PreprocessStep, co
 		return value, nil
 	}
 
-	var result any = value
+	result := value
 	var err error
 
 	for i, step := range preprocessing {
