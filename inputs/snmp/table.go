@@ -1375,15 +1375,18 @@ func fieldNonStandardConvertInt64(v string) int64 {
 	lowerV := strings.ToLower(v)
 
 	if strings.HasSuffix(lowerV, "g") || strings.HasSuffix(lowerV, "gb") {
-		v64, _ := strconv.ParseInt(lowerV[0:strings.LastIndex(lowerV, "g")], 10, 64)
+		number, _, _ := strings.CutLast(lowerV, "g")
+		v64, _ := strconv.ParseInt(number, 10, 64)
 		v64 = v64 * 1024 * 1024 * 1024
 		return v64
 	} else if strings.HasSuffix(lowerV, "t") || strings.HasSuffix(lowerV, "tb") {
-		v64, _ := strconv.ParseInt(lowerV[0:strings.LastIndex(lowerV, "t")], 10, 64)
+		number, _, _ := strings.CutLast(lowerV, "t")
+		v64, _ := strconv.ParseInt(number, 10, 64)
 		v64 = v64 * 1024 * 1024 * 1024 * 1024
 		return v64
 	} else if strings.HasSuffix(lowerV, "m") || strings.HasSuffix(lowerV, "mb") {
-		v64, _ := strconv.ParseInt(lowerV[0:strings.LastIndex(lowerV, "m")], 10, 64)
+		number, _, _ := strings.CutLast(lowerV, "m")
+		v64, _ := strconv.ParseInt(number, 10, 64)
 		v64 = v64 * 1024 * 1024
 		return v64
 	} else if strings.HasSuffix(lowerV, "k") || strings.HasSuffix(lowerV, "kb") {

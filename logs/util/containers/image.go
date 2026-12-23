@@ -33,25 +33,20 @@ func SplitImageName(image string) (string, string, string, error) {
 		return "", "", "", ErrImageIsSha256
 	}
 	long := image
-	if pos := strings.LastIndex(long, "@sha"); pos > 0 {
+	if name, _, ok := strings.CutLast(long, "@sha"); ok && name != "" {
 		// Remove @sha suffix when orchestrator is sha-pinning
-		long = long[0:pos]
+		long = name
 	}
 
-	var short, tag string
-	lastColon := strings.LastIndex(long, ":")
-	lastSlash := strings.LastIndex(long, "/")
-
-	if lastColon > -1 && lastColon > lastSlash {
-		// We have a tag
-		tag = long[lastColon+1:]
-		long = long[:lastColon]
+	var tag string
+	// A colon before the last slash belongs to the registry port
+	if name, after, ok := strings.CutLast(long, ":"); ok && !strings.Contains(after, "/") {
+		long, tag = name, after
 	}
-	if lastSlash > -1 {
+	short := long
+	if _, base, ok := strings.CutLast(long, "/"); ok {
 		// we have a prefix / registry
-		short = long[lastSlash+1:]
-	} else {
-		short = long
+		short = base
 	}
 	return long, short, tag, nil
 }

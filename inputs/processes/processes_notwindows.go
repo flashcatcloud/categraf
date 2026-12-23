@@ -155,13 +155,12 @@ func (p *Processes) gatherFromProc(fields map[string]any) error {
 		}
 
 		// Parse out data after (<cmd name>)
-		i := bytes.LastIndex(data, []byte(")"))
-		if i == -1 {
+		_, state, ok := bytes.CutLast(data, []byte(")"))
+		if !ok {
 			continue
 		}
-		data = data[i+2:]
 
-		stats := bytes.Fields(data)
+		stats := bytes.Fields(state)
 		if len(stats) < 3 {
 			return fmt.Errorf("something is terribly wrong with %s", filename)
 		}

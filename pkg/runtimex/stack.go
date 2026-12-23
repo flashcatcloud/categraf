@@ -65,11 +65,11 @@ func function(pc uintptr) []byte {
 	//	*T.ptrmethod
 	// Also the package path might contains dot (e.g. code.google.com/...),
 	// so first eliminate the path prefix
-	if lastslash := bytes.LastIndex(name, slash); lastslash >= 0 {
-		name = name[lastslash+1:]
+	if _, base, ok := bytes.CutLast(name, slash); ok {
+		name = base
 	}
-	if period := bytes.Index(name, dot); period >= 0 {
-		name = name[period+1:]
+	if _, symbol, ok := bytes.Cut(name, dot); ok {
+		name = symbol
 	}
 	name = bytes.Replace(name, centerDot, dot, -1)
 	return name

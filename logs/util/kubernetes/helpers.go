@@ -21,12 +21,11 @@ const Digits = "1234567890"
 // ParseDeploymentForReplicaSet gets the deployment name from a replicaset,
 // or returns an empty string if no parent deployment is found.
 func ParseDeploymentForReplicaSet(name string) string {
-	lastDash := strings.LastIndexAny(name, "-")
-	if lastDash == -1 {
+	owner, suffix, ok := strings.CutLast(name, "-")
+	if !ok {
 		// No dash
 		return ""
 	}
-	suffix := name[lastDash+1:]
 	if len(suffix) < 3 {
 		// Suffix is variable length but we cutoff at 3+ characters
 		return ""
@@ -37,19 +36,18 @@ func ParseDeploymentForReplicaSet(name string) string {
 		return ""
 	}
 
-	return name[:lastDash]
+	return owner
 }
 
 // ParseCronJobForJob gets the cronjob name from a job,
 // or returns an empty string if no parent cronjob is found.
 // https://github.com/kubernetes/kubernetes/blob/b4e3bd381bd4d7c0db1959341b39558b45187345/pkg/controller/cronjob/utils.go#L156
 func ParseCronJobForJob(name string) string {
-	lastDash := strings.LastIndexAny(name, "-")
-	if lastDash == -1 {
+	owner, suffix, ok := strings.CutLast(name, "-")
+	if !ok {
 		// No dash
 		return ""
 	}
-	suffix := name[lastDash+1:]
 	if len(suffix) < 3 {
 		// Suffix is variable length but we cutoff at 3+ characters
 		return ""
@@ -60,7 +58,7 @@ func ParseCronJobForJob(name string) string {
 		return ""
 	}
 
-	return name[:lastDash]
+	return owner
 }
 
 // StringInRuneset tests whether all runes of a string are in a given subset

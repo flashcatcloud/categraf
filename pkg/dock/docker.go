@@ -6,26 +6,14 @@ import "strings"
 // routines:
 // https://github.com/docker/distribution/blob/release/2.7/reference/normalize.go
 func ParseImage(image string) (string, string) {
-	domain := ""
-	remainder := ""
-
-	i := strings.IndexRune(image, '/')
-
-	if i == -1 || (!strings.ContainsAny(image[:i], ".:") && image[:i] != "localhost") {
-		remainder = image
-	} else {
-		domain, remainder = image[:i], image[i+1:]
+	domain, remainder, found := strings.Cut(image, "/")
+	if !found || (!strings.ContainsAny(domain, ".:") && domain != "localhost") {
+		domain, remainder = "", image
 	}
 
-	imageName := ""
-	imageVersion := "unknown"
-
-	i = strings.LastIndex(remainder, ":")
-	if i > -1 {
-		imageVersion = remainder[i+1:]
-		imageName = remainder[:i]
-	} else {
-		imageName = remainder
+	imageName, imageVersion, tagged := strings.CutLast(remainder, ":")
+	if !tagged {
+		imageVersion = "unknown"
 	}
 
 	if domain != "" {

@@ -542,9 +542,8 @@ func (c *SNMPCollector) buildTags(agent string, item MonitorItem) map[string]str
 
 			if strings.Contains(keyBase, "if.") {
 				tags["interface_index"] = param
-				keyIdx := strings.LastIndex(param, ".")
-				if keyIdx != -1 && keyIdx != len(param)-1 {
-					tags["snmp_index"] = param[keyIdx+1:]
+				if _, index, _ := strings.CutLast(param, "."); index != "" {
+					tags["snmp_index"] = index
 				}
 			} else if strings.Contains(keyBase, "fs.") {
 				tags["filesystem_index"] = param

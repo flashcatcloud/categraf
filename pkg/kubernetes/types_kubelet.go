@@ -11,9 +11,9 @@ import (
 
 // Pod contains fields for unmarshalling a Pod
 type Pod struct {
-	Spec     Spec        `json:"spec,omitempty"`
-	Status   Status      `json:"status,omitempty"`
-	Metadata PodMetadata `json:"metadata,omitempty"`
+	Spec     Spec        `json:"spec"`
+	Status   Status      `json:"status"`
+	Metadata PodMetadata `json:"metadata"`
 }
 
 // PodList contains fields for unmarshalling a PodList
