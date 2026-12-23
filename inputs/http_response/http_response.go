@@ -227,7 +227,7 @@ func (h *HTTPResponse) Name() string {
 
 func (h *HTTPResponse) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(h.Instances))
-	for i := 0; i < len(h.Instances); i++ {
+	for i := range h.Instances {
 		if len(h.Instances[i].Mappings) == 0 {
 			h.Instances[i].Mappings = h.Mappings
 		} else {

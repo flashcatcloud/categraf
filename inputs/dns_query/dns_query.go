@@ -52,7 +52,7 @@ func (c *DnsQuery) Name() string {
 
 func (dq *DnsQuery) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(dq.Instances))
-	for i := 0; i < len(dq.Instances); i++ {
+	for i := range dq.Instances {
 		ret[i] = dq.Instances[i]
 	}
 	return ret

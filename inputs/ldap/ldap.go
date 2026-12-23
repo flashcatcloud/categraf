@@ -216,7 +216,7 @@ func (l *LDAP) Name() string {
 
 func (l *LDAP) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(l.Instances))
-	for i := 0; i < len(l.Instances); i++ {
+	for i := range l.Instances {
 		ret[i] = l.Instances[i]
 	}
 	return ret

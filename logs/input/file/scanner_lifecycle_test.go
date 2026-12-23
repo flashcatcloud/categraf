@@ -36,7 +36,7 @@ func TestScannerRepeatedArchivingAndSamePathRecreation(t *testing.T) {
 
 	for round := range 3 {
 		datPath := filepath.Join(dir, fmt.Sprintf("osw_%d.dat", round))
-		writeTestFile(t, datPath, []byte(fmt.Sprintf("round-%d-line\n", round)))
+		writeTestFile(t, datPath, fmt.Appendf(nil, "round-%d-line\n", round))
 
 		waitUntil(t, time.Second, fmt.Sprintf("active tailer for round %d", round), func() bool {
 			inputs := src.GetInputs()

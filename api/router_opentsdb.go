@@ -157,7 +157,7 @@ func openTSDB(c *gin.Context) {
 	ignoreGlobalLabels := settings(c).IgnoreGlobalLabels || QueryBoolWithValues("ignore_global_labels")(c)
 	count := len(list)
 	series := make([]prompb.TimeSeries, 0, count)
-	for i := 0; i < len(list); i++ {
+	for i := range list {
 		if err := list[i].Clean(ts); err != nil {
 			logx.Debugf("clean opentsdb sample: %v", err)
 			if fail == 0 {

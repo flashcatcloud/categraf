@@ -371,7 +371,7 @@ func (t *Task) newCommand() (*exec.Cmd, error) {
 
 	args := t.Args
 	if args != "" {
-		args = strings.Replace(args, ",,", "' '", -1)
+		args = strings.ReplaceAll(args, ",,", "' '")
 		args = "'" + args + "'"
 	}
 

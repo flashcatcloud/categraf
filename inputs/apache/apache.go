@@ -51,7 +51,7 @@ func (a *Apache) Name() string {
 
 func (a *Apache) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(a.Instances))
-	for i := 0; i < len(a.Instances); i++ {
+	for i := range a.Instances {
 		ret[i] = a.Instances[i]
 	}
 	return ret

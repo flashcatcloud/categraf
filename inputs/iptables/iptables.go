@@ -38,7 +38,7 @@ func (ipt *Iptables) Name() string {
 
 func (ipt *Iptables) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(ipt.Instances))
-	for i := 0; i < len(ipt.Instances); i++ {
+	for i := range ipt.Instances {
 		ret[i] = ipt.Instances[i]
 	}
 	return ret

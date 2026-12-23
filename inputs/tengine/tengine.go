@@ -109,7 +109,7 @@ func (t *Tengine) Name() string {
 
 func (t *Tengine) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(t.Instances))
-	for i := 0; i < len(t.Instances); i++ {
+	for i := range t.Instances {
 		if len(t.Instances[i].Mappings) == 0 {
 			t.Instances[i].Mappings = t.Mappings
 		} else {

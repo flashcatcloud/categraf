@@ -401,7 +401,7 @@ func applyRegex(value any, params []string) (any, error) {
 
 	// 替换输出模板中的反向引用
 	result := output
-	for i := 0; i < len(matches) && i < 10; i++ {
+	for i := range min(len(matches), 10) {
 		placeholder := fmt.Sprintf("\\%d", i)
 		result = strings.ReplaceAll(result, placeholder, matches[i])
 	}

@@ -85,7 +85,7 @@ func pageCaculator(totalCount int) (size, num int32) {
 
 func (m *Manager) dataPointConverter(metricName, ns, datapoints string) ([]types.Point, error) {
 	points := make([]types.Point, 0, 100)
-	datapoints = strings.Replace(datapoints, "\"Value\":\"\"", "\"Value\":0", -1)
+	datapoints = strings.ReplaceAll(datapoints, "\"Value\":\"\"", "\"Value\":0")
 	err := json.Unmarshal([]byte(datapoints), &points)
 	if err != nil {
 		return nil, err

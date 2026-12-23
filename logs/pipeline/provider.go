@@ -77,7 +77,7 @@ func (p *provider) Start() {
 	// This requires the auditor to be started before.
 	p.outputChan = p.auditor.Channel()
 
-	for i := 0; i < p.numberOfPipelines; i++ {
+	for i := range p.numberOfPipelines {
 		pipeline, err := NewPipeline(p.outputChan, p.processingRules, p.endpoints, p.destinationsContext, p.diagnosticMessageReceiver, p.serverless)
 		if err != nil {
 			logx.Errorf("failed to create pipeline %d: %v", i, err)

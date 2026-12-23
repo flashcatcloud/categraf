@@ -42,7 +42,7 @@ func (wh *Whois) Name() string {
 func (wh *Whois) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(wh.Instances))
 	inputLabels := wh.GetLabels()
-	for i := 0; i < len(wh.Instances); i++ {
+	for i := range wh.Instances {
 		if len(wh.Instances[i].Labels) == 0 {
 			wh.Instances[i].Labels = inputLabels
 		} else {

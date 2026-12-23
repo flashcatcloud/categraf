@@ -96,7 +96,7 @@ func (pt *SQLServer) Name() string {
 
 func (pt *SQLServer) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(pt.Instances))
-	for i := 0; i < len(pt.Instances); i++ {
+	for i := range pt.Instances {
 		ret[i] = pt.Instances[i]
 	}
 	return ret
@@ -325,7 +325,7 @@ func (s *Instance) accRow(query Query, slist *types.SampleList, row scanner, lab
 		columnMap[column] = new(any)
 	}
 	// populate the array of interface{} with the pointers in the right order
-	for i := 0; i < len(columnMap); i++ {
+	for i := range len(columnMap) {
 		columnVars = append(columnVars, columnMap[query.OrderedColumns[i]])
 	}
 	// deconstruct array of variables and send to Scan

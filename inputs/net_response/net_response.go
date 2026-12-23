@@ -86,7 +86,7 @@ func (ins *Instance) Init() error {
 		ins.Expect = ""
 	}
 
-	for i := 0; i < len(ins.Targets); i++ {
+	for i := range ins.Targets {
 		target := ins.Targets[i]
 
 		host, port, err := net.SplitHostPort(target)
@@ -135,7 +135,7 @@ func (n *NetResponse) Name() string {
 
 func (n *NetResponse) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(n.Instances))
-	for i := 0; i < len(n.Instances); i++ {
+	for i := range n.Instances {
 		m := make(map[string]map[string]string)
 		maps.Copy(m, n.Mappings)
 		maps.Copy(m, n.Instances[i].Mappings)
@@ -313,7 +313,7 @@ func (ins *Instance) UDPGather(address string) (map[string]string, map[string]an
 	}
 	if ins.Expect == "" {
 		t := math.Max(float64(time.Duration(ins.ReadTimeout)/time.Second), 3)
-		for i := 0; i < int(t); i++ {
+		for range int(t) {
 			time.Sleep(1 * time.Second)
 			_, err = conn.Write(msg)
 			if err != nil {

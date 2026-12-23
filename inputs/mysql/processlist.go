@@ -137,8 +137,8 @@ func (ins *Instance) gatherProcesslistByState(slist *types.SampleList, db *sql.D
 func findThreadState(rawCommand, rawState string) string {
 	var (
 		// replace '_' symbol with space
-		command = strings.Replace(strings.ToLower(rawCommand), "_", " ", -1)
-		state   = strings.Replace(strings.ToLower(rawState), "_", " ", -1)
+		command = strings.ReplaceAll(strings.ToLower(rawCommand), "_", " ")
+		state   = strings.ReplaceAll(strings.ToLower(rawState), "_", " ")
 	)
 	// if the state is already valid, then return it
 	if _, ok := generalThreadStates[state]; ok {

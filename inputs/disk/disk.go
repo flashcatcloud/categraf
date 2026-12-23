@@ -60,7 +60,7 @@ func (s *DiskStats) Gather(slist *types.SampleList) {
 		if du.DeviceError == 1 {
 			tags := map[string]string{
 				"path":   du.Path,
-				"device": strings.Replace(partitions[i].Device, "/dev/", "", -1),
+				"device": strings.ReplaceAll(partitions[i].Device, "/dev/", ""),
 				"fstype": du.Fstype,
 			}
 			fields := map[string]any{
@@ -79,7 +79,7 @@ func (s *DiskStats) Gather(slist *types.SampleList) {
 		mountOpts := MountOptions(partitions[i].Opts)
 		tags := map[string]string{
 			"path":   du.Path,
-			"device": strings.Replace(partitions[i].Device, "/dev/", "", -1),
+			"device": strings.ReplaceAll(partitions[i].Device, "/dev/", ""),
 			"fstype": du.Fstype,
 			"mode":   mountOpts.Mode(),
 		}

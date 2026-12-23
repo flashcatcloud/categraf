@@ -149,7 +149,7 @@ func (t *Tomcat) Name() string {
 
 func (t *Tomcat) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(t.Instances))
-	for i := 0; i < len(t.Instances); i++ {
+	for i := range t.Instances {
 		ret[i] = t.Instances[i]
 	}
 	return ret

@@ -72,7 +72,7 @@ func TestChunkifyQueryLimits(t *testing.T) {
 				e.metricNameLookup[id] = fmt.Sprintf("metric-%d", i)
 				res.metrics = append(res.metrics, gtypes.PerfMetricId{CounterId: id})
 			}
-			for i := 0; i < tc.objects; i++ {
+			for i := range tc.objects {
 				id := fmt.Sprintf("object-%d", i)
 				res.objects[id] = &objectRef{ref: gtypes.ManagedObjectReference{Type: "ResourcePool", Value: id}}
 				if tc.splitTimeBuckets {

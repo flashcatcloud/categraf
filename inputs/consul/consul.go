@@ -119,7 +119,7 @@ func (c *Consul) Name() string {
 
 func (c *Consul) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(c.Instances))
-	for i := 0; i < len(c.Instances); i++ {
+	for i := range c.Instances {
 		ret[i] = c.Instances[i]
 	}
 	return ret

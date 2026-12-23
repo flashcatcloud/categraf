@@ -134,7 +134,7 @@ func prometheusize(s string) string {
 // removing one trailing "_", collapsing `__+` to "_" and removing one leading "_".
 func sanitizeMetricName(s string) []byte {
 	b := make([]byte, 0, len(s))
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		if c := s[i]; isMetricNameChar(c) {
 			b = append(b, c)
 		} else if i == 0 || isMetricNameChar(s[i-1]) {

@@ -32,7 +32,7 @@ func (pt *Ethtool) Name() string {
 
 func (pt *Ethtool) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(pt.Instances))
-	for i := 0; i < len(pt.Instances); i++ {
+	for i := range pt.Instances {
 		ret[i] = pt.Instances[i]
 	}
 	return ret

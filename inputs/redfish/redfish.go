@@ -43,7 +43,7 @@ func (r *Redfish) Name() string {
 
 func (r *Redfish) GetInstances() []inputs.Instance {
 	out := make([]inputs.Instance, len(r.Instances))
-	for i := 0; i < len(r.Instances); i++ {
+	for i := range r.Instances {
 		out[i] = r.Instances[i]
 	}
 	return out

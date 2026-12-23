@@ -42,7 +42,7 @@ func (j *Jenkins) Name() string {
 
 func (j *Jenkins) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(j.Instances))
-	for i := 0; i < len(j.Instances); i++ {
+	for i := range j.Instances {
 		ret[i] = j.Instances[i]
 	}
 	return ret

@@ -45,7 +45,7 @@ func (ngx *Nginx) Name() string {
 
 func (ngx *Nginx) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(ngx.Instances))
-	for i := 0; i < len(ngx.Instances); i++ {
+	for i := range ngx.Instances {
 		if len(ngx.Instances[i].Mappings) == 0 {
 			ngx.Instances[i].Mappings = ngx.Mappings
 		} else {

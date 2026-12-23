@@ -38,7 +38,7 @@ func (n *Nats) Name() string {
 
 func (n *Nats) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(n.Instances))
-	for i := 0; i < len(n.Instances); i++ {
+	for i := range n.Instances {
 		ret[i] = n.Instances[i]
 	}
 	return ret

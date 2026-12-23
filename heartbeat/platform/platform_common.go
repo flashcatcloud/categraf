@@ -42,7 +42,7 @@ func getPlatformInfo() (platformInfo map[string]any, err error) {
 		platformInfo = make(map[string]any)
 	}
 
-	platformInfo["goV"] = strings.Replace(runtime.Version(), "go", "", -1)
+	platformInfo["goV"] = strings.ReplaceAll(runtime.Version(), "go", "")
 	// If this errors, swallow the error.
 	// It will usually mean that Python is not on the PATH
 	// and we don't care about that.

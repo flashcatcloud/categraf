@@ -267,7 +267,7 @@ func changedFields(a, b *ConfigType) []string {
 			x, y = x.Elem(), y.Elem()
 		}
 		if prefix == "writers" && x.Kind() == reflect.Slice && x.Len() == y.Len() {
-			for i := 0; i < x.Len(); i++ {
+			for i := range x.Len() {
 				walk(prefix, x.Index(i), y.Index(i))
 			}
 			return
@@ -276,7 +276,7 @@ func changedFields(a, b *ConfigType) []string {
 			keys = append(keys, prefix)
 			return
 		}
-		for i := 0; i < x.NumField(); i++ {
+		for i := range x.NumField() {
 			f := x.Type().Field(i)
 			if !f.IsExported() {
 				continue

@@ -74,14 +74,14 @@ func (o *Oracle) Name() string {
 }
 
 func (o *Oracle) Drop() {
-	for i := 0; i < len(o.Instances); i++ {
+	for i := range o.Instances {
 		o.Instances[i].Drop()
 	}
 }
 
 func (o *Oracle) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(o.Instances))
-	for i := 0; i < len(o.Instances); i++ {
+	for i := range o.Instances {
 		o.Instances[i].GlobalMetrics = o.Metrics
 		ret[i] = o.Instances[i]
 	}
@@ -172,13 +172,13 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 
 	waitMetrics := new(sync.WaitGroup)
 
-	for i := 0; i < len(ins.Metrics); i++ {
+	for i := range ins.Metrics {
 		m := ins.Metrics[i]
 		waitMetrics.Add(1)
 		go ins.scrapeMetric(waitMetrics, slist, m, tags)
 	}
 
-	for i := 0; i < len(ins.GlobalMetrics); i++ {
+	for i := range ins.GlobalMetrics {
 		m := ins.GlobalMetrics[i]
 		waitMetrics.Add(1)
 		go ins.scrapeMetric(waitMetrics, slist, m, tags)
@@ -258,7 +258,7 @@ func (ins *Instance) parseRow(row map[string]string, metricConf MetricConfig, sl
 	for _, label := range metricConf.LabelFields {
 		labelValue, has := row[label]
 		if has {
-			labels[label] = strings.Replace(labelValue, " ", "_", -1)
+			labels[label] = strings.ReplaceAll(labelValue, " ", "_")
 		}
 	}
 
@@ -282,12 +282,12 @@ func (ins *Instance) parseRow(row map[string]string, metricConf MetricConfig, sl
 
 // Oracle gives us some ugly names back. This function cleans things up for Prometheus.
 func cleanName(s string) string {
-	s = strings.Replace(s, " ", "_", -1) // Remove spaces
-	s = strings.Replace(s, "(", "", -1)  // Remove open parenthesis
-	s = strings.Replace(s, ")", "", -1)  // Remove close parenthesis
-	s = strings.Replace(s, "/", "", -1)  // Remove forward slashes
-	s = strings.Replace(s, "*", "", -1)  // Remove asterisks
-	s = strings.Replace(s, "%", "percent", -1)
+	s = strings.ReplaceAll(s, " ", "_") // Remove spaces
+	s = strings.ReplaceAll(s, "(", "")  // Remove open parenthesis
+	s = strings.ReplaceAll(s, ")", "")  // Remove close parenthesis
+	s = strings.ReplaceAll(s, "/", "")  // Remove forward slashes
+	s = strings.ReplaceAll(s, "*", "")  // Remove asterisks
+	s = strings.ReplaceAll(s, "%", "percent")
 	s = strings.ToLower(s)
 	return s
 }

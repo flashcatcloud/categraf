@@ -62,7 +62,7 @@ func (pt *PhpFpm) Name() string {
 
 func (pt *PhpFpm) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(pt.Instances))
-	for i := 0; i < len(pt.Instances); i++ {
+	for i := range pt.Instances {
 		ret[i] = pt.Instances[i]
 	}
 	return ret

@@ -49,7 +49,7 @@ func (s *SnmpZabbix) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(s.Instances))
 	inputLabels := s.GetLabels()
 	logx.Debugf("snmp_zabbix input labels:%+v", inputLabels)
-	for i := 0; i < len(s.Instances); i++ {
+	for i := range s.Instances {
 		if len(s.Instances[i].Labels) == 0 {
 			s.Instances[i].Labels = inputLabels
 		} else {

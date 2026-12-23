@@ -53,7 +53,7 @@ func TestCollectMetricLabels(t *testing.T) {
 func BenchmarkCollectorDescParsing(b *testing.B) {
 	desc := `Desc{fqName: "mongodb_collection_documents", help: "Collection documents", constLabels: {cluster="production",region="west"}, variableLabels: {database,collection}}`
 	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		if _, err := DescName(desc); err != nil {
 			b.Fatal(err)
 		}

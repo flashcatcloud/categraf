@@ -949,8 +949,7 @@ func BenchmarkPersistEnqueue(b *testing.B) {
 	}
 	defer p.closeQueues()
 	ts := series(0, 100000)
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		in := append([]prompb.TimeSeries(nil), ts...)
 		p.enqueue(in)
 	}

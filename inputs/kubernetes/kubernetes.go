@@ -43,7 +43,7 @@ func (k *Kubernetes) Name() string {
 
 func (k *Kubernetes) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(k.Instances))
-	for i := 0; i < len(k.Instances); i++ {
+	for i := range k.Instances {
 		ret[i] = k.Instances[i]
 	}
 	return ret

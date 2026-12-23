@@ -296,7 +296,7 @@ func InitializeCPUInfo(sysInfo SystemInfo, sOpt DeviceOptions) (SystemInfo, erro
 		return sysInfo, fmt.Errorf("no CPUs to monitor")
 	}
 
-	for i := 0; i < int(hierarchy.NumCpus); i++ {
+	for i := range int(hierarchy.NumCpus) {
 		cores := getCoreArray([]uint64(hierarchy.Cpus[i].OwnedCores))
 
 		cpu := CPUInfo{
@@ -790,7 +790,7 @@ func AddAllGPUInstances(sysInfo SystemInfo, addFlexibly bool) []MonitoringInfo {
 			}
 			monitoring = append(monitoring, mi)
 		} else {
-			for j := 0; j < len(sysInfo.GPUs[i].GPUInstances); j++ {
+			for j := range sysInfo.GPUs[i].GPUInstances {
 				mi := MonitoringInfo{
 					dcgm.GroupEntityPair{
 						EntityGroupId: dcgm.FE_GPU_I,

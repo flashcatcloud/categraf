@@ -24,7 +24,7 @@ func convert_windows_string_list(winput []uint16) []string {
 	var rsindex = 0
 
 	retstrings = append(retstrings, "")
-	for i := 0; i < (len(winput) - 1); i++ {
+	for i := range len(winput) - 1 {
 		if winput[i] == 0 {
 			if winput[i+1] == 0 {
 				return retstrings

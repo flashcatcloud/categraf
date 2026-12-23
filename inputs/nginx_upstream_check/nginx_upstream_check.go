@@ -41,7 +41,7 @@ func (r *NginxUpstreamCheck) Name() string {
 
 func (r *NginxUpstreamCheck) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(r.Instances))
-	for i := 0; i < len(r.Instances); i++ {
+	for i := range r.Instances {
 		ret[i] = r.Instances[i]
 	}
 	return ret

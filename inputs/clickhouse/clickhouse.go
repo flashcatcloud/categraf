@@ -105,14 +105,14 @@ func (ck *ClickHouse) Name() string {
 
 func (ck *ClickHouse) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(ck.Instances))
-	for i := 0; i < len(ck.Instances); i++ {
+	for i := range ck.Instances {
 		ret[i] = ck.Instances[i]
 	}
 	return ret
 }
 
 func (ck *ClickHouse) Drop() {
-	for i := 0; i < len(ck.Instances); i++ {
+	for i := range ck.Instances {
 		if ck.Instances[i].HTTPClient != nil {
 			ck.Instances[i].HTTPClient.CloseIdleConnections()
 		}
@@ -195,7 +195,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 			return
 		}
 
-		for i := 0; i < len(ins.Metrics); i++ {
+		for i := range ins.Metrics {
 			m := ins.Metrics[i]
 			connIdx := i % len(connects)
 			waitMetrics.Add(1)
@@ -609,12 +609,12 @@ func (ins *Instance) execCustomQuery(conn *connect, waitMetrics *sync.WaitGroup,
 	return nil
 }
 func cleanName(s string) string {
-	s = strings.Replace(s, " ", "_", -1) // Remove spaces
-	s = strings.Replace(s, "(", "", -1)  // Remove open parenthesis
-	s = strings.Replace(s, ")", "", -1)  // Remove close parenthesis
-	s = strings.Replace(s, "/", "", -1)  // Remove forward slashes
-	s = strings.Replace(s, "*", "", -1)  // Remove asterisks
-	s = strings.Replace(s, "%", "percent", -1)
+	s = strings.ReplaceAll(s, " ", "_") // Remove spaces
+	s = strings.ReplaceAll(s, "(", "")  // Remove open parenthesis
+	s = strings.ReplaceAll(s, ")", "")  // Remove close parenthesis
+	s = strings.ReplaceAll(s, "/", "")  // Remove forward slashes
+	s = strings.ReplaceAll(s, "*", "")  // Remove asterisks
+	s = strings.ReplaceAll(s, "%", "percent")
 	s = strings.ToLower(s)
 	return s
 }

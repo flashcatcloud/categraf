@@ -54,7 +54,7 @@ func (p *Parser) Parse(input []byte, slist *types.SampleList) error {
 		samples = append(samples, s)
 	}
 
-	for i := 0; i < len(samples); i++ {
+	for i := range samples {
 		labels := make(map[string]string)
 		tagarr := strings.Split(samples[i].Tags, ",")
 		for j := range tagarr {

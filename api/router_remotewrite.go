@@ -58,7 +58,7 @@ func remoteWrite(c *gin.Context) {
 func duplicateLabelKey(series prompb.TimeSeries) bool {
 	labelKeys := make(map[string]struct{})
 
-	for j := 0; j < len(series.Labels); j++ {
+	for j := range series.Labels {
 		if _, has := labelKeys[series.Labels[j].Name]; has {
 			return true
 		} else {

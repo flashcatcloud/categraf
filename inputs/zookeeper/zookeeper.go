@@ -101,7 +101,7 @@ func (z *Zookeeper) Name() string {
 
 func (z *Zookeeper) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(z.Instances))
-	for i := 0; i < len(z.Instances); i++ {
+	for i := range z.Instances {
 		ret[i] = z.Instances[i]
 	}
 	return ret

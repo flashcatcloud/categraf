@@ -59,7 +59,7 @@ func (h *Huatuo) Name() string {
 
 func (h *Huatuo) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(h.Instances))
-	for i := 0; i < len(h.Instances); i++ {
+	for i := range h.Instances {
 		ret[i] = h.Instances[i]
 	}
 	return ret
@@ -91,7 +91,7 @@ type Instance struct {
 func setNestedMap(m map[string]any, path string, val any) {
 	parts := strings.Split(path, ".")
 	current := m
-	for i := 0; i < len(parts)-1; i++ {
+	for i := range len(parts) - 1 {
 		part := parts[i]
 		next, ok := current[part]
 		if !ok || next == nil {

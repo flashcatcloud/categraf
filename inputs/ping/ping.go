@@ -178,7 +178,7 @@ func (p *Ping) Name() string {
 
 func (p *Ping) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(p.Instances))
-	for i := 0; i < len(p.Instances); i++ {
+	for i := range p.Instances {
 		ret[i] = p.Instances[i]
 	}
 	return ret

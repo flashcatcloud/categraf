@@ -474,7 +474,7 @@ func (c *GNMI) Clone() inputs.Input {
 
 func (c *GNMI) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(c.Instances))
-	for i := 0; i < len(c.Instances); i++ {
+	for i := range c.Instances {
 		ret[i] = c.Instances[i]
 	}
 	return ret

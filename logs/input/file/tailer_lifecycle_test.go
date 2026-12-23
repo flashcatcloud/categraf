@@ -132,7 +132,7 @@ func TestTailerBlockedDownstreamDeletedFileForceStopsOnTimeout(t *testing.T) {
 	// Write enough data across multiple 4KB chunks so read() blocks on decoder.InputChan as well.
 	var sb strings.Builder
 	for i := range 600 {
-		sb.WriteString(fmt.Sprintf("2026-12-08T10:00:00Z line-%04d %s\n", i, strings.Repeat("x", 64)))
+		fmt.Fprintf(&sb, "2026-12-08T10:00:00Z line-%04d %s\n", i, strings.Repeat("x", 64))
 	}
 	writeTestFile(t, path, []byte(sb.String()))
 
@@ -198,7 +198,7 @@ func TestTailerIrreversibleDiscardWhenDownstreamRecoversAtTimeout(t *testing.T) 
 	path := filepath.Join(dir, "discard-race.log")
 	var sb strings.Builder
 	for i := range 100 {
-		sb.WriteString(fmt.Sprintf("msg-%03d\n", i))
+		fmt.Fprintf(&sb, "msg-%03d\n", i)
 	}
 	writeTestFile(t, path, []byte(sb.String()))
 

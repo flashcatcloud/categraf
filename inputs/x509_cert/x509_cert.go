@@ -159,7 +159,7 @@ func (ins *X509Cert) Name() string {
 
 func (ins *X509Cert) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(ins.Instances))
-	for i := 0; i < len(ins.Instances); i++ {
+	for i := range ins.Instances {
 		ret[i] = ins.Instances[i]
 	}
 	return ret

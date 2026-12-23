@@ -80,7 +80,7 @@ func (e *Exporter) Name() string {
 
 func (e *Exporter) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(e.Instances))
-	for i := 0; i < len(e.Instances); i++ {
+	for i := range e.Instances {
 		ret[i] = e.Instances[i]
 	}
 	return ret
@@ -90,7 +90,7 @@ func (e *Exporter) GetInstances() []inputs.Instance {
 func (*Exporter) ExclusiveInitKey() string { return config.Config.Load().GetHostname() }
 
 func (e *Exporter) Drop() {
-	for i := 0; i < len(e.Instances); i++ {
+	for i := range e.Instances {
 		e.Instances[i].Drop()
 	}
 }

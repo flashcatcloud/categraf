@@ -47,7 +47,7 @@ func (r *RedisSentinel) Name() string {
 
 func (r *RedisSentinel) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(r.Instances))
-	for i := 0; i < len(r.Instances); i++ {
+	for i := range r.Instances {
 		ret[i] = r.Instances[i]
 	}
 	return ret
@@ -449,7 +449,7 @@ func prepareFieldValues(fields map[string]string, typeMap map[string]configField
 	preparedFields := make(map[string]any)
 
 	for key, val := range fields {
-		key = strings.Replace(key, "-", "_", -1)
+		key = strings.ReplaceAll(key, "-", "_")
 
 		valType, ok := typeMap[key]
 		if !ok {

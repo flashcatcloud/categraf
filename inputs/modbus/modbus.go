@@ -52,7 +52,7 @@ func (m *Modbus) Name() string {
 
 func (m *Modbus) GetInstances() []inputs.Instance {
 	res := make([]inputs.Instance, len(m.Instances))
-	for i := 0; i < len(m.Instances); i++ {
+	for i := range m.Instances {
 		res[i] = m.Instances[i]
 	}
 	return res
@@ -399,7 +399,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 func (ins *Instance) readSlaveData(slaveID byte, requests requestSet) error {
 	ins.handler.SetSlave(slaveID)
 
-	for retry := 0; retry < ins.Retries; retry++ {
+	for range ins.Retries {
 		err := ins.gatherFields(requests)
 		if err == nil {
 			return nil

@@ -398,9 +398,9 @@ func (c *ConfigType) GetHostname() string {
 		return name
 	}
 
-	ret = strings.Replace(ret, "$hostname", name, -1)
-	ret = strings.Replace(ret, "$ip", c.GetHostIP(), -1)
-	ret = strings.Replace(ret, "$sn", c.GetHostSN(), -1)
+	ret = strings.ReplaceAll(ret, "$hostname", name)
+	ret = strings.ReplaceAll(ret, "$ip", c.GetHostIP())
+	ret = strings.ReplaceAll(ret, "$sn", c.GetHostSN())
 	ret = os.Expand(ret, GetEnv)
 
 	return ret

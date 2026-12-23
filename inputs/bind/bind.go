@@ -51,7 +51,7 @@ func (b *Bind) Clone() inputs.Input {
 
 func (b *Bind) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(b.Instances))
-	for i := 0; i < len(b.Instances); i++ {
+	for i := range b.Instances {
 		ret[i] = b.Instances[i]
 	}
 	return ret

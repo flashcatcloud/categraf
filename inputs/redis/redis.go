@@ -101,14 +101,14 @@ func (r *Redis) Name() string {
 
 func (r *Redis) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(r.Instances))
-	for i := 0; i < len(r.Instances); i++ {
+	for i := range r.Instances {
 		ret[i] = r.Instances[i]
 	}
 	return ret
 }
 
 func (r *Redis) Drop() {
-	for i := 0; i < len(r.Instances); i++ {
+	for i := range r.Instances {
 		if r.Instances[i].client != nil {
 			r.Instances[i].client.Close()
 		}

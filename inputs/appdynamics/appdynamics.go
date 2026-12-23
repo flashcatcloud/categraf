@@ -36,14 +36,14 @@ func (ad *AppDynamics) Name() string {
 
 func (ad *AppDynamics) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(ad.Instances))
-	for i := 0; i < len(ad.Instances); i++ {
+	for i := range ad.Instances {
 		ret[i] = ad.Instances[i]
 	}
 	return ret
 }
 
 func (ad *AppDynamics) Drop() {
-	for i := 0; i < len(ad.Instances); i++ {
+	for i := range ad.Instances {
 		ad.Instances[i].Drop()
 	}
 }

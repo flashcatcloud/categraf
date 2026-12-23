@@ -131,6 +131,6 @@ func function(pc uintptr) []byte {
 	if _, symbol, ok := bytes.Cut(name, dot); ok {
 		name = symbol
 	}
-	name = bytes.Replace(name, centerDot, dot, -1)
+	name = bytes.ReplaceAll(name, centerDot, dot)
 	return name
 }

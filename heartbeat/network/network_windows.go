@@ -36,7 +36,7 @@ func parseIpConfig(out string) (networkInfo map[string]any, err error) {
 		// The line below is here in case we have to convert some Unicode to ASCII
 		// It shouldn't do anything on Windows but when running the tests (for
 		// Windows) on a Unix based-system, it's essential.
-		line = strings.Replace(line, "\x00", "", -1)
+		line = strings.ReplaceAll(line, "\x00", "")
 
 		if strings.Contains(line, "IPv4") {
 			ip = line
@@ -75,17 +75,17 @@ func parseIpConfig(out string) (networkInfo map[string]any, err error) {
 		networkInfo["macaddress"] = strings.Trim(strings.Trim(elt[1], "\r"), "(Preferred) ")
 	}
 	if strings.Contains(elt[1], "(首选)") {
-		networkInfo["macaddress"] = strings.Replace(strings.Trim(elt[1], "\r"), "(首选) ", "", -1)
+		networkInfo["macaddress"] = strings.ReplaceAll(strings.Trim(elt[1], "\r"), "(首选) ", "")
 	}
 
 	// But some interfaces still don't like IPv6 (or have it turned off)
 	elt = strings.Split(ipv6, ": ")
 	if len(elt) >= 2 {
 		if strings.Contains(elt[1], "(Preferred)") {
-			networkInfo["ipaddressv6"] = strings.Replace(strings.Trim(elt[1], "\r"), "(Preferred) ", "", -1)
+			networkInfo["ipaddressv6"] = strings.ReplaceAll(strings.Trim(elt[1], "\r"), "(Preferred) ", "")
 		}
 		if strings.Contains(elt[1], "(首选)") {
-			networkInfo["ipaddressv6"] = strings.Replace(strings.Trim(elt[1], "\r"), "(首选) ", "", -1)
+			networkInfo["ipaddressv6"] = strings.ReplaceAll(strings.Trim(elt[1], "\r"), "(首选) ", "")
 		}
 	} else {
 		networkInfo["ipaddressv6"] = ""

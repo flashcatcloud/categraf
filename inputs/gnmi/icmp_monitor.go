@@ -116,7 +116,7 @@ func (m *icmpMonitor) run(ctx context.Context) {
 		case <-ticker.C:
 			now := m.now()
 			start := next
-			for offset := 0; offset < len(m.keys); offset++ {
+			for offset := range m.keys {
 				index := (start + offset) % len(m.keys)
 				key := m.keys[index]
 				settings := m.targets[key].settings

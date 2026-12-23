@@ -63,7 +63,7 @@ func (d *Docker) Name() string {
 
 func (d *Docker) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(d.Instances))
-	for i := 0; i < len(d.Instances); i++ {
+	for i := range d.Instances {
 		ret[i] = d.Instances[i]
 	}
 	return ret

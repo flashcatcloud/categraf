@@ -90,7 +90,7 @@ func (s *Snmp) Name() string {
 
 func (s *Snmp) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(s.Instances))
-	for i := 0; i < len(s.Instances); i++ {
+	for i := range s.Instances {
 		if len(s.Instances[i].Mappings) == 0 {
 			s.Instances[i].Mappings = s.Mappings
 		} else {

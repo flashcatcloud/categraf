@@ -163,7 +163,7 @@ func (ins *Instance) Init() error {
 
 func (cw *CloudWatch) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(cw.Instances))
-	for i := 0; i < len(cw.Instances); i++ {
+	for i := range cw.Instances {
 		ret[i] = cw.Instances[i]
 	}
 	return ret

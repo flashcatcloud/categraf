@@ -139,9 +139,9 @@ func (ins *Instance) Init() error {
 		ins.EcsAgentHostTag = "agent_hostname"
 	}
 	ins.metaCache = cache.NewBasicCache[string]()
-	for i := 0; i < len(ins.Filters); i++ {
+	for i := range ins.Filters {
 		ins.Filters[i].MetricRegexp = make(map[string]*regexp.Regexp)
-		for j := 0; j < len(ins.Filters[i].MetricNames); j++ {
+		for j := range ins.Filters[i].MetricNames {
 			metricname := ins.Filters[i].MetricNames[j]
 			ins.Filters[i].MetricRegexp[metricname] = regexp.MustCompile(metricname)
 		}
@@ -158,7 +158,7 @@ func (ins *Instance) Init() error {
 
 func (s *Aliyun) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(s.Instances))
-	for i := 0; i < len(s.Instances); i++ {
+	for i := range s.Instances {
 		ret[i] = s.Instances[i]
 	}
 	return ret
