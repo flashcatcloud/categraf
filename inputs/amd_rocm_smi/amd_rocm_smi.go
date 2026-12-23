@@ -155,7 +155,7 @@ func gatherROCmSMI(ret []byte, slist *types.SampleList) error {
 
 type metric struct {
 	tags   map[string]string
-	fields map[string]interface{}
+	fields map[string]any
 }
 
 func genTagsFields(gpus map[string]GPU, system map[string]sysInfo) []metric {
@@ -165,7 +165,7 @@ func genTagsFields(gpus map[string]GPU, system map[string]sysInfo) []metric {
 			tags := map[string]string{
 				"name": cardID,
 			}
-			fields := map[string]interface{}{}
+			fields := map[string]any{}
 
 			totVRAM, _ := strconv.ParseInt(payload.GpuVRAMTotalMemory, 10, 64)
 			usdVRAM, _ := strconv.ParseInt(payload.GpuVRAMTotalUsedMemory, 10, 64)
@@ -200,7 +200,7 @@ func setTagIfUsed(m map[string]string, k, v string) {
 	}
 }
 
-func setIfUsed(t string, m map[string]interface{}, k, v string) {
+func setIfUsed(t string, m map[string]any, k, v string) {
 	vals := strings.Fields(v)
 	if len(vals) < 1 {
 		return

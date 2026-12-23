@@ -70,7 +70,7 @@ func NewMetricsServer(c *Config, metrics chan string, registry *Registry) (*Metr
 	return serverv1, func() {}, nil
 }
 
-func (s *MetricsServer) Run(stop chan interface{}, wg *sync.WaitGroup) {
+func (s *MetricsServer) Run(stop chan any, wg *sync.WaitGroup) {
 	defer wg.Done()
 
 	logger := logx.Plugin("dcgm")

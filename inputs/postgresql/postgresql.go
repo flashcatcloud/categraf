@@ -446,8 +446,8 @@ func (ins *Instance) scrapeMetric(waitMetrics *sync.WaitGroup, slist *types.Samp
 	}
 
 	for rows.Next() {
-		columns := make([]interface{}, len(cols))
-		columnPointers := make([]interface{}, len(cols))
+		columns := make([]any, len(cols))
+		columnPointers := make([]any, len(cols))
 		for i := range columns {
 			columnPointers[i] = &columns[i]
 		}
@@ -462,7 +462,7 @@ func (ins *Instance) scrapeMetric(waitMetrics *sync.WaitGroup, slist *types.Samp
 		// storing it in the map with the name of the column as the key.
 		m := make(map[string]string)
 		for i, colName := range cols {
-			val := columnPointers[i].(*interface{})
+			val := columnPointers[i].(*any)
 			m[strings.ToLower(colName)] = fmt.Sprint(*val)
 		}
 
@@ -525,18 +525,18 @@ func cleanName(s string) string {
 }
 
 type scanner interface {
-	Scan(dest ...interface{}) error
+	Scan(dest ...any) error
 }
 
 func (ins *Instance) accRow(row scanner, slist *types.SampleList, prefix string, columns, valueColumns, labelColumns []string) error {
-	var columnVars []interface{}
+	var columnVars []any
 	var dbname bytes.Buffer
 
 	// this is where we'll store the column name with its *interface{}
-	columnMap := make(map[string]*interface{})
+	columnMap := make(map[string]*any)
 
 	for _, column := range columns {
-		columnMap[column] = new(interface{})
+		columnMap[column] = new(any)
 	}
 
 	// populate the array of interface{} with the pointers in the right order
@@ -586,7 +586,7 @@ func (ins *Instance) accRow(row scanner, slist *types.SampleList, prefix string,
 		}
 	}
 
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 
 	for _, valueKey := range valueColumns {
 		if columnMap[valueKey] != nil && !ignoredColumns[valueKey] {

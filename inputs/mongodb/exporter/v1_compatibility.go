@@ -1378,7 +1378,7 @@ func dbstatsMetrics(ctx context.Context, client *mongo.Client, l *logrus.Logger)
 	return metrics
 }
 
-func walkTo(m primitive.M, path []string) interface{} {
+func walkTo(m primitive.M, path []string) any {
 	val, ok := m[path[0]]
 	if !ok {
 		return nil
@@ -1388,7 +1388,7 @@ func walkTo(m primitive.M, path []string) interface{} {
 		switch v := val.(type) {
 		case primitive.M:
 			val = walkTo(v, path[1:])
-		case map[string]interface{}:
+		case map[string]any:
 			val = walkTo(v, path[1:])
 		default:
 			return nil

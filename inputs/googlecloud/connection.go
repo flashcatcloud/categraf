@@ -172,7 +172,7 @@ func (ins *Instance) readTimeSeriesValue(slist *types.SampleList, filter string)
 		metric := strings.ReplaceAll(labels["metric_type"], "/", "_")
 		// metric = strings.ReplaceAll(labels["metric_type"], ".googleapis.com/", "")
 		samples := make([]*types.Sample, 0, len(resp.GetPoints()))
-		var val interface{}
+		var val any
 		for _, point := range resp.GetPoints() {
 			val = 0
 			pointTS := time.Unix(point.GetInterval().GetEndTime().GetSeconds(), 0)

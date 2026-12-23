@@ -145,7 +145,7 @@ func (r *Retrier) doTry() *Error {
 	return r.wrapError(err)
 }
 
-func (r *Retrier) errorf(format string, a ...interface{}) *Error {
+func (r *Retrier) errorf(format string, a ...any) *Error {
 	return r.wrapError(fmt.Errorf(format, a...))
 }
 

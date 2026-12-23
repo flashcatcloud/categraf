@@ -102,7 +102,7 @@ func (pt *SQLServer) GetInstances() []inputs.Instance {
 }
 
 type scanner interface {
-	Scan(dest ...interface{}) error
+	Scan(dest ...any) error
 }
 
 // Start initialize a list of connection pools
@@ -315,13 +315,13 @@ func (s *Instance) gatherServer(pool *sql.DB, query Query, slist *types.SampleLi
 }
 
 func (s *Instance) accRow(query Query, slist *types.SampleList, row scanner, labels map[string]string) error {
-	var columnVars []interface{}
-	var fields = make(map[string]interface{})
+	var columnVars []any
+	var fields = make(map[string]any)
 
 	// store the column name with its *interface{}
-	columnMap := make(map[string]*interface{})
+	columnMap := make(map[string]*any)
 	for _, column := range query.OrderedColumns {
-		columnMap[column] = new(interface{})
+		columnMap[column] = new(any)
 	}
 	// populate the array of interface{} with the pointers in the right order
 	for i := 0; i < len(columnMap); i++ {
@@ -405,7 +405,7 @@ func (s *Instance) accHealth(healthMetrics map[string]*HealthMetric, slist *type
 			"serverName":            sqlInstance,
 			"databaseName":          databaseName,
 		}
-		fields := map[string]interface{}{
+		fields := map[string]any{
 			healthMetricAttemptedQueries:  connectionStats.AttemptedQueries,
 			healthMetricSuccessfulQueries: connectionStats.SuccessfulQueries,
 			healthMetricDatabaseType:      s.getDatabaseTypeToLog(),

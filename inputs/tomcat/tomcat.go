@@ -201,7 +201,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 			"type": mp.Type,
 		}
 
-		tcmpFields := map[string]interface{}{
+		tcmpFields := map[string]any{
 			"jvm_memorypool_init":      mp.UsageInit,
 			"jvm_memorypool_committed": mp.UsageCommitted,
 			"jvm_memorypool_max":       mp.UsageMax,
@@ -222,7 +222,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 			"name": name,
 		}
 
-		tccFields := map[string]interface{}{
+		tccFields := map[string]any{
 			"connector_max_threads":          c.ThreadInfo.MaxThreads,
 			"connector_current_thread_count": c.ThreadInfo.CurrentThreadCount,
 			"connector_current_threads_busy": c.ThreadInfo.CurrentThreadsBusy,

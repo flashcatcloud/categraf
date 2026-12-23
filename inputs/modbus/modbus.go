@@ -76,7 +76,7 @@ type rs485Config struct {
 	RxDuringTx         bool            `toml:"rx_during_tx"`
 }
 
-type fieldConverterFunc func(bytes []byte) interface{}
+type fieldConverterFunc func(bytes []byte) any
 
 type requestSet struct {
 	coil     []request
@@ -100,7 +100,7 @@ type field struct {
 	length      uint16
 	omit        bool
 	converter   fieldConverterFunc
-	value       interface{}
+	value       any
 	tags        map[string]string
 }
 
@@ -534,6 +534,6 @@ func (ins *Instance) collectFields(slist *types.SampleList, baseTags map[string]
 	}
 }
 
-func (ins *Instance) Printf(format string, v ...interface{}) {
+func (ins *Instance) Printf(format string, v ...any) {
 	logx.Debugf(format, v...)
 }

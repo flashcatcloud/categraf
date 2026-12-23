@@ -47,7 +47,7 @@ func (s *SystemStats) Gather(slist *types.SampleList) {
 		return
 	}
 
-	fields := map[string]interface{}{
+	fields := map[string]any{
 		"load1":        loadavg.Load1,
 		"load5":        loadavg.Load5,
 		"load15":       loadavg.Load15,

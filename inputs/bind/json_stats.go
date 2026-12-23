@@ -89,7 +89,7 @@ func (b *Instance) addStatsJSON(stats jsonStats, slist *types.SampleList, urlTag
 	addJSONCounter(slist, tags, stats.ZoneStats)
 
 	// Memory stats
-	fields := map[string]interface{}{
+	fields := map[string]any{
 		"total_use":    stats.Memory.TotalUse,
 		"in_use":       stats.Memory.InUse,
 		"block_size":   stats.Memory.BlockSize,
@@ -102,7 +102,7 @@ func (b *Instance) addStatsJSON(stats jsonStats, slist *types.SampleList, urlTag
 	if b.GatherMemoryContexts {
 		for _, c := range stats.Memory.Contexts {
 			tags := map[string]string{"url": urlTag, "id": c.ID, "name": c.Name, "source": host, "port": port}
-			fields := map[string]interface{}{"total": c.Total, "in_use": c.InUse}
+			fields := map[string]any{"total": c.Total, "in_use": c.InUse}
 
 			slist.PushSamples("bind_memory_context", fields, tags)
 		}

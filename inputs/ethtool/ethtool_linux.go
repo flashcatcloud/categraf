@@ -193,7 +193,7 @@ func (ins *Instance) gatherEthtoolStats(iface NamespacedInterface, slist *types.
 
 	tags[tagDriverName] = driverName
 
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 	stats, err := ins.command.Stats(iface)
 	if err != nil {
 		logx.Errorf("[%q] stats: [%s]", iface.Name, err)

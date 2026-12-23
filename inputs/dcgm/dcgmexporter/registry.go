@@ -76,7 +76,7 @@ func (r *Registry) Gather() (MetricsByCounter, error) {
 
 	output := MetricsByCounter{}
 
-	sm.Range(func(key, value interface{}) bool {
+	sm.Range(func(key, value any) bool {
 		output[key.(Counter)] = value.([]Metric)
 		return true // continue iteration
 	})

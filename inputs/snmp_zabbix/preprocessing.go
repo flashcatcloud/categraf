@@ -31,10 +31,10 @@ type PreprocessingContext struct {
 
 // HistoryValue 历史值记录
 type HistoryValue struct {
-	Value     interface{}
+	Value     any
 	Timestamp time.Time
 	// 用于计算速率
-	LastValue     interface{}
+	LastValue     any
 	LastTimestamp time.Time
 }
 
@@ -65,7 +65,7 @@ func (pc *PreprocessingContext) GetHistory(key string) (*HistoryValue, bool) {
 }
 
 // UpdateHistory 更新历史值
-func (pc *PreprocessingContext) UpdateHistory(key string, value interface{}, timestamp time.Time) {
+func (pc *PreprocessingContext) UpdateHistory(key string, value any, timestamp time.Time) {
 	pc.mu.Lock()
 	defer pc.mu.Unlock()
 
@@ -101,12 +101,12 @@ func (e *PreprocessingError) Error() string {
 }
 
 // ApplyPreprocessingWithContext 带上下文的预处理（扩展现有函数）
-func ApplyPreprocessingWithContext(value interface{}, preprocessing []PreprocessStep, context *PreprocessingContext, itemKey string, agent string) (interface{}, error) {
+func ApplyPreprocessingWithContext(value any, preprocessing []PreprocessStep, context *PreprocessingContext, itemKey string, agent string) (any, error) {
 	if len(preprocessing) == 0 {
 		return value, nil
 	}
 
-	var result interface{} = value
+	var result any = value
 	var err error
 
 	for i, step := range preprocessing {
@@ -120,7 +120,7 @@ func ApplyPreprocessingWithContext(value interface{}, preprocessing []Preprocess
 }
 
 // 用于处理发现阶段的预处理
-func ApplyDiscoveryPreprocessing(rawResult interface{}, steps []PreprocessStep) (interface{}, error) {
+func ApplyDiscoveryPreprocessing(rawResult any, steps []PreprocessStep) (any, error) {
 	var result = rawResult
 	var err error
 
@@ -134,7 +134,7 @@ func ApplyDiscoveryPreprocessing(rawResult interface{}, steps []PreprocessStep) 
 }
 
 // 作为发现阶段预处理的分发器
-func applyDiscoveryPreprocessingStep(value interface{}, step PreprocessStep) (interface{}, error) {
+func applyDiscoveryPreprocessingStep(value any, step PreprocessStep) (any, error) {
 	// 注意：发现阶段的预处理不使用上下文
 	switch step.Type {
 	case "SNMP_WALK_TO_JSON", "16":
@@ -150,7 +150,7 @@ func applyDiscoveryPreprocessingStep(value interface{}, step PreprocessStep) (in
 }
 
 // applyPreprocessingStep 应用单个预处理步骤
-func applyPreprocessingStep(value interface{}, step PreprocessStep, context *PreprocessingContext, itemKey string, agent string, stepIndex int) (interface{}, error) {
+func applyPreprocessingStep(value any, step PreprocessStep, context *PreprocessingContext, itemKey string, agent string, stepIndex int) (any, error) {
 	switch step.Type {
 	case "MULTIPLIER", "5": // 5 是 Zabbix 中 MULTIPLIER 的数字类型
 		return applyMultiplier(value, step.Parameters)
@@ -193,7 +193,7 @@ func applyPreprocessingStep(value interface{}, step PreprocessStep, context *Pre
 }
 
 // applyMultiplier 应用乘数
-func applyMultiplier(value interface{}, params []string) (interface{}, error) {
+func applyMultiplier(value any, params []string) (any, error) {
 	if len(params) == 0 {
 		return value, nil
 	}
@@ -213,7 +213,7 @@ func applyMultiplier(value interface{}, params []string) (interface{}, error) {
 }
 
 // applyHexToDecimal 十六进制转十进制
-func applyHexToDecimal(value interface{}) (interface{}, error) {
+func applyHexToDecimal(value any) (any, error) {
 	var hexStr string
 
 	switch v := value.(type) {
@@ -249,7 +249,7 @@ func applyHexToDecimal(value interface{}) (interface{}, error) {
 }
 
 // applyMacFormat 格式化MAC地址
-func applyMacFormat(value interface{}, params []string) (interface{}, error) {
+func applyMacFormat(value any, params []string) (any, error) {
 	separator := ":"
 	if len(params) > 0 {
 		separator = params[0]
@@ -305,7 +305,7 @@ func applyMacFormat(value interface{}, params []string) (interface{}, error) {
 }
 
 // applyIpFormat 格式化IP地址
-func applyIpFormat(value interface{}) (interface{}, error) {
+func applyIpFormat(value any) (any, error) {
 	switch v := value.(type) {
 	case string:
 		// 已经是字符串格式，尝试验证
@@ -339,7 +339,7 @@ func applyIpFormat(value interface{}) (interface{}, error) {
 }
 
 // parseIPFromString 从字符串解析IP
-func parseIPFromString(s string) (interface{}, error) {
+func parseIPFromString(s string) (any, error) {
 	// 尝试从OID格式提取 (如 1.3.6.1.2.1.4.22.1.2.1.192.168.1.1)
 	parts := strings.Split(s, ".")
 	if len(parts) >= 4 {
@@ -364,7 +364,7 @@ func parseIPFromString(s string) (interface{}, error) {
 }
 
 // extractIPFromValue 从值中提取IP地址
-func extractIPFromValue(s string) (interface{}, error) {
+func extractIPFromValue(s string) (any, error) {
 	// 正则匹配IP地址
 	ipRegex := regexp.MustCompile(`(\d{1,3}\.){3}\d{1,3}`)
 	if match := ipRegex.FindString(s); match != "" {
@@ -377,7 +377,7 @@ func extractIPFromValue(s string) (interface{}, error) {
 }
 
 // applyRegex 应用正则表达式
-func applyRegex(value interface{}, params []string) (interface{}, error) {
+func applyRegex(value any, params []string) (any, error) {
 	if len(params) < 1 {
 		return nil, fmt.Errorf("regex pattern not specified")
 	}
@@ -410,7 +410,7 @@ func applyRegex(value interface{}, params []string) (interface{}, error) {
 }
 
 // applySimpleChange 计算简单变化（当前值 - 上次值）
-func applySimpleChange(value interface{}, context *PreprocessingContext, key string) (interface{}, error) {
+func applySimpleChange(value any, context *PreprocessingContext, key string) (any, error) {
 	if context == nil {
 		return nil, fmt.Errorf("context required for SIMPLE_CHANGE")
 	}
@@ -441,7 +441,7 @@ func applySimpleChange(value interface{}, context *PreprocessingContext, key str
 }
 
 // applyChangePerSecond 计算每秒变化率
-func applyChangePerSecond(value interface{}, context *PreprocessingContext, key string) (interface{}, error) {
+func applyChangePerSecond(value any, context *PreprocessingContext, key string) (any, error) {
 	if context == nil {
 		return nil, fmt.Errorf("context required for CHANGE_PER_SECOND")
 	}
@@ -487,7 +487,7 @@ func applyChangePerSecond(value interface{}, context *PreprocessingContext, key 
 }
 
 // applyTrim 应用字符串修剪
-func applyTrim(value interface{}, trimType string) (interface{}, error) {
+func applyTrim(value any, trimType string) (any, error) {
 	strVal := fmt.Sprintf("%v", value)
 
 	switch trimType {
@@ -503,7 +503,7 @@ func applyTrim(value interface{}, trimType string) (interface{}, error) {
 }
 
 // applySNMPWalkToJSON 将SNMP walk结果转换为JSON
-func applySNMPWalkToJSON(value interface{}, params []string) (interface{}, error) {
+func applySNMPWalkToJSON(value any, params []string) (any, error) {
 	allPdus, ok := value.([][]gosnmp.SnmpPDU)
 	if !ok {
 		return nil, fmt.Errorf("SNMP_WALK_TO_JSON expects [][]gosnmp.SnmpPDU input, got %T", value)
@@ -537,7 +537,7 @@ func applySNMPWalkToJSON(value interface{}, params []string) (interface{}, error
 	}
 
 	// 使用 SNMP Index 作为 key 来聚合结果
-	indexedResults := make(map[string]map[string]interface{})
+	indexedResults := make(map[string]map[string]any)
 
 	// 提取器函数
 	extract := func(fullOID, baseOID string) string {
@@ -561,7 +561,7 @@ func applySNMPWalkToJSON(value interface{}, params []string) (interface{}, error
 			}
 
 			if _, exists := indexedResults[index]; !exists {
-				indexedResults[index] = make(map[string]interface{})
+				indexedResults[index] = make(map[string]any)
 				indexedResults[index]["{#SNMPINDEX}"] = index
 			}
 
@@ -576,13 +576,13 @@ func applySNMPWalkToJSON(value interface{}, params []string) (interface{}, error
 	}
 
 	// 将 map 转换为 LLD JSON 所需的 slice 格式
-	var lldData []map[string]interface{}
+	var lldData []map[string]any
 	for _, v := range indexedResults {
 		lldData = append(lldData, v)
 	}
 
 	// Zabbix LLD 格式是一个包含 "data" 键的对象
-	result := map[string]interface{}{
+	result := map[string]any{
 		"data": lldData,
 	}
 
@@ -594,7 +594,7 @@ func applySNMPWalkToJSON(value interface{}, params []string) (interface{}, error
 	return string(jsonBytes), nil
 }
 
-func ConvertToFloat64(value interface{}) (float64, error) {
+func ConvertToFloat64(value any) (float64, error) {
 	switch v := value.(type) {
 	case float64:
 		return v, nil
@@ -632,7 +632,7 @@ func ConvertToFloat64(value interface{}) (float64, error) {
 }
 
 // getMaxCounterValue determines the maximum value for a counter based on its SNMP type.
-func getMaxCounterValue(value interface{}) uint64 {
+func getMaxCounterValue(value any) uint64 {
 	// Default to a 32-bit counter max value, which is most common.
 	// 2^32 - 1
 	maxValue := uint64(4294967295)
@@ -646,7 +646,7 @@ func getMaxCounterValue(value interface{}) uint64 {
 	return maxValue
 }
 
-func applyJSONPath(value interface{}, params []string) (interface{}, error) {
+func applyJSONPath(value any, params []string) (any, error) {
 	if len(params) == 0 {
 		return nil, errors.New("JSONPath preprocessing requires a 'path' parameter")
 	}
@@ -662,7 +662,7 @@ func applyJSONPath(value interface{}, params []string) (interface{}, error) {
 		return nil, fmt.Errorf("JSONPath requires string or []byte input, got %T", value)
 	}
 
-	var jsonData interface{}
+	var jsonData any
 	if err := json.Unmarshal(rawBytes, &jsonData); err != nil {
 		return nil, fmt.Errorf("failed to parse input as JSON: %w", err)
 	}
@@ -677,11 +677,11 @@ func applyJSONPath(value interface{}, params []string) (interface{}, error) {
 	}
 
 	// 如果结果是map或slice，Zabbix会将其序列化回JSON字符串
-	if _, isMap := result.(map[string]interface{}); isMap {
+	if _, isMap := result.(map[string]any); isMap {
 		jsonBytes, _ := json.Marshal(result)
 		return string(jsonBytes), nil
 	}
-	if _, isSlice := result.([]interface{}); isSlice {
+	if _, isSlice := result.([]any); isSlice {
 		jsonBytes, _ := json.Marshal(result)
 		return string(jsonBytes), nil
 	}
@@ -705,7 +705,7 @@ func wrapJavaScript(script string) string {
 	return fmt.Sprintf("(function(value){ %s; })(value);", trimmedScript)
 }
 
-func applyJavaScript(value interface{}, params []string) (interface{}, error) {
+func applyJavaScript(value any, params []string) (any, error) {
 	if len(params) == 0 {
 		return nil, errors.New("JavaScript preprocessing requires a 'script' parameter")
 	}

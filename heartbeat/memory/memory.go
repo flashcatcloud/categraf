@@ -21,7 +21,7 @@ func (self *Memory) Name() string {
 	return name
 }
 
-func (self *Memory) Collect() (result interface{}, err error) {
+func (self *Memory) Collect() (result any, err error) {
 	mem, err := getMemoryInfo()
 	if total, ok := mem["total"]; ok {
 		var (

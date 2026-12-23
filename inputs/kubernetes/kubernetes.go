@@ -166,7 +166,7 @@ func (ins *Instance) buildPodMetrics(summaryMetrics *SummaryMetrics, podInfo []M
 				for k, v := range podLabels {
 					tags[k] = v
 				}
-				fields := make(map[string]interface{})
+				fields := make(map[string]any)
 				fields["pod_container_cpu_usage_nanocores"] = container.CPU.UsageNanoCores
 				fields["pod_container_cpu_usage_core_nanoseconds"] = container.CPU.UsageCoreNanoSeconds
 				fields["pod_container_memory_usage_bytes"] = container.Memory.UsageBytes
@@ -195,7 +195,7 @@ func (ins *Instance) buildPodMetrics(summaryMetrics *SummaryMetrics, podInfo []M
 				for k, v := range podLabels {
 					tags[k] = v
 				}
-				fields := make(map[string]interface{})
+				fields := make(map[string]any)
 				fields["pod_volume_available_bytes"] = volume.AvailableBytes
 				fields["pod_volume_capacity_bytes"] = volume.CapacityBytes
 				fields["pod_volume_used_bytes"] = volume.UsedBytes
@@ -212,7 +212,7 @@ func (ins *Instance) buildPodMetrics(summaryMetrics *SummaryMetrics, podInfo []M
 			for k, v := range podLabels {
 				tags[k] = v
 			}
-			fields := make(map[string]interface{})
+			fields := make(map[string]any)
 			fields["pod_network_rx_bytes"] = pod.Network.RXBytes
 			fields["pod_network_rx_errors"] = pod.Network.RXErrors
 			fields["pod_network_tx_bytes"] = pod.Network.TXBytes
@@ -229,7 +229,7 @@ func (ins *Instance) buildSystemContainerMetrics(summaryMetrics *SummaryMetrics,
 			"container": container.Name,
 		}
 
-		fields := make(map[string]interface{})
+		fields := make(map[string]any)
 		fields["system_container_cpu_usage_nanocores"] = container.CPU.UsageNanoCores
 		fields["system_container_cpu_usage_core_nanoseconds"] = container.CPU.UsageCoreNanoSeconds
 		fields["system_container_memory_usage_bytes"] = container.Memory.UsageBytes
@@ -250,7 +250,7 @@ func (ins *Instance) buildNodeMetrics(summaryMetrics *SummaryMetrics, slist *typ
 	tags := map[string]string{
 		"node": summaryMetrics.Node.NodeName,
 	}
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 	fields["node_cpu_usage_nanocores"] = summaryMetrics.Node.CPU.UsageNanoCores
 	fields["node_cpu_usage_core_nanoseconds"] = summaryMetrics.Node.CPU.UsageCoreNanoSeconds
 	fields["node_memory_available_bytes"] = summaryMetrics.Node.Memory.AvailableBytes
@@ -286,7 +286,7 @@ func (ins *Instance) gatherPodInfo(baseURL string) ([]Metadata, error) {
 	return podInfos, nil
 }
 
-func (ins *Instance) LoadJSON(url string, v interface{}) error {
+func (ins *Instance) LoadJSON(url string, v any) error {
 	var req, err = http.NewRequest("GET", url, nil)
 	if err != nil {
 		return err

@@ -86,7 +86,7 @@ type metricEntry struct {
 	tags   map[string]string
 	name   string
 	ts     time.Time
-	fields map[string]interface{}
+	fields map[string]any
 }
 
 type objectMap map[string]*objectRef
@@ -1221,7 +1221,7 @@ func (e *Endpoint) collectChunk(ctx context.Context, pqs queryChunk, res *resour
 				bKey := mn + " " + v.Instance + " " + strconv.FormatInt(ts.UnixNano(), 10)
 				bucket, found := buckets[bKey]
 				if !found {
-					bucket = metricEntry{name: mn, ts: ts, fields: make(map[string]interface{}), tags: t}
+					bucket = metricEntry{name: mn, ts: ts, fields: make(map[string]any), tags: t}
 					buckets[bKey] = bucket
 				}
 

@@ -62,7 +62,7 @@ func (s *DiskStats) Gather(slist *types.SampleList) {
 				"device": strings.Replace(partitions[i].Device, "/dev/", "", -1),
 				"fstype": du.Fstype,
 			}
-			fields := map[string]interface{}{
+			fields := map[string]any{
 				"device_error": du.DeviceError,
 			}
 			slist.PushSamples("disk", fields, tags)
@@ -88,7 +88,7 @@ func (s *DiskStats) Gather(slist *types.SampleList) {
 				(float64(du.Used) + float64(du.Free)) * 100
 		}
 
-		fields := map[string]interface{}{
+		fields := map[string]any{
 			"total":        du.Total,
 			"free":         du.Free,
 			"used":         du.Used,

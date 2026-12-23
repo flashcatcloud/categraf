@@ -309,7 +309,7 @@ func (ins *Instance) gather(addr *url.URL, slist *types.SampleList) error {
 			}
 		}
 
-		fields := map[string]interface{}{
+		fields := map[string]any{
 			"bytes_in":                 tengineStatus.bytesIn,
 			"bytes_out":                tengineStatus.bytesOut,
 			"conn_total":               tengineStatus.connTotal,

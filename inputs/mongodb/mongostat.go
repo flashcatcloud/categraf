@@ -41,35 +41,35 @@ type MongoStatus struct {
 }
 
 type ServerStatus struct {
-	SampleTime         time.Time              `bson:""`
-	Flattened          map[string]interface{} `bson:""`
-	Host               string                 `bson:"host"`
-	Version            string                 `bson:"version"`
-	Process            string                 `bson:"process"`
-	Pid                int64                  `bson:"pid"`
-	Uptime             int64                  `bson:"uptime"`
-	UptimeMillis       int64                  `bson:"uptimeMillis"`
-	UptimeEstimate     int64                  `bson:"uptimeEstimate"`
-	LocalTime          time.Time              `bson:"localTime"`
-	Asserts            *AssertsStats          `bson:"asserts"`
-	BackgroundFlushing *FlushStats            `bson:"backgroundFlushing"`
-	ExtraInfo          *ExtraInfo             `bson:"extra_info"`
-	Connections        *ConnectionStats       `bson:"connections"`
-	Dur                *DurStats              `bson:"dur"`
-	GlobalLock         *GlobalLockStats       `bson:"globalLock"`
-	Locks              map[string]LockStats   `bson:"locks,omitempty"`
-	Network            *NetworkStats          `bson:"network"`
-	Opcounters         *OpcountStats          `bson:"opcounters"`
-	OpcountersRepl     *OpcountStats          `bson:"opcountersRepl"`
-	OpLatencies        *OpLatenciesStats      `bson:"opLatencies"`
-	RecordStats        *DBRecordStats         `bson:"recordStats"`
-	Mem                *MemStats              `bson:"mem"`
-	Repl               *ReplStatus            `bson:"repl"`
-	ShardCursorType    map[string]interface{} `bson:"shardCursorType"`
-	StorageEngine      *StorageEngine         `bson:"storageEngine"`
-	WiredTiger         *WiredTiger            `bson:"wiredTiger"`
-	Metrics            *MetricsStats          `bson:"metrics"`
-	TCMallocStats      *TCMallocStats         `bson:"tcmalloc"`
+	SampleTime         time.Time            `bson:""`
+	Flattened          map[string]any       `bson:""`
+	Host               string               `bson:"host"`
+	Version            string               `bson:"version"`
+	Process            string               `bson:"process"`
+	Pid                int64                `bson:"pid"`
+	Uptime             int64                `bson:"uptime"`
+	UptimeMillis       int64                `bson:"uptimeMillis"`
+	UptimeEstimate     int64                `bson:"uptimeEstimate"`
+	LocalTime          time.Time            `bson:"localTime"`
+	Asserts            *AssertsStats        `bson:"asserts"`
+	BackgroundFlushing *FlushStats          `bson:"backgroundFlushing"`
+	ExtraInfo          *ExtraInfo           `bson:"extra_info"`
+	Connections        *ConnectionStats     `bson:"connections"`
+	Dur                *DurStats            `bson:"dur"`
+	GlobalLock         *GlobalLockStats     `bson:"globalLock"`
+	Locks              map[string]LockStats `bson:"locks,omitempty"`
+	Network            *NetworkStats        `bson:"network"`
+	Opcounters         *OpcountStats        `bson:"opcounters"`
+	OpcountersRepl     *OpcountStats        `bson:"opcountersRepl"`
+	OpLatencies        *OpLatenciesStats    `bson:"opLatencies"`
+	RecordStats        *DBRecordStats       `bson:"recordStats"`
+	Mem                *MemStats            `bson:"mem"`
+	Repl               *ReplStatus          `bson:"repl"`
+	ShardCursorType    map[string]any       `bson:"shardCursorType"`
+	StorageEngine      *StorageEngine       `bson:"storageEngine"`
+	WiredTiger         *WiredTiger          `bson:"wiredTiger"`
+	Metrics            *MetricsStats        `bson:"metrics"`
+	TCMallocStats      *TCMallocStats       `bson:"tcmalloc"`
 }
 
 // DbStats stores stats from all dbs
@@ -85,19 +85,19 @@ type Db struct {
 
 // DbStatsData stores stats from a db
 type DbStatsData struct {
-	Db          string      `bson:"db"`
-	Collections int64       `bson:"collections"`
-	Objects     int64       `bson:"objects"`
-	AvgObjSize  float64     `bson:"avgObjSize"`
-	DataSize    int64       `bson:"dataSize"`
-	StorageSize int64       `bson:"storageSize"`
-	NumExtents  int64       `bson:"numExtents"`
-	Indexes     int64       `bson:"indexes"`
-	IndexSize   int64       `bson:"indexSize"`
-	Ok          int64       `bson:"ok"`
-	GleStats    interface{} `bson:"gleStats"`
-	FsUsedSize  int64       `bson:"fsUsedSize"`
-	FsTotalSize int64       `bson:"fsTotalSize"`
+	Db          string  `bson:"db"`
+	Collections int64   `bson:"collections"`
+	Objects     int64   `bson:"objects"`
+	AvgObjSize  float64 `bson:"avgObjSize"`
+	DataSize    int64   `bson:"dataSize"`
+	StorageSize int64   `bson:"storageSize"`
+	NumExtents  int64   `bson:"numExtents"`
+	Indexes     int64   `bson:"indexes"`
+	IndexSize   int64   `bson:"indexSize"`
+	Ok          int64   `bson:"ok"`
+	GleStats    any     `bson:"gleStats"`
+	FsUsedSize  int64   `bson:"fsUsedSize"`
+	FsTotalSize int64   `bson:"fsTotalSize"`
 }
 
 type ColStats struct {
@@ -263,15 +263,15 @@ type DataHandleStats struct {
 
 // ReplStatus stores data related to replica sets.
 type ReplStatus struct {
-	SetName           string      `bson:"setName"`
-	IsWritablePrimary interface{} `bson:"isWritablePrimary"` // mongodb 5.x
-	IsMaster          interface{} `bson:"ismaster"`
-	Secondary         interface{} `bson:"secondary"`
-	IsReplicaSet      interface{} `bson:"isreplicaset"`
-	ArbiterOnly       interface{} `bson:"arbiterOnly"`
-	Hosts             []string    `bson:"hosts"`
-	Passives          []string    `bson:"passives"`
-	Me                string      `bson:"me"`
+	SetName           string   `bson:"setName"`
+	IsWritablePrimary any      `bson:"isWritablePrimary"` // mongodb 5.x
+	IsMaster          any      `bson:"ismaster"`
+	Secondary         any      `bson:"secondary"`
+	IsReplicaSet      any      `bson:"isreplicaset"`
+	ArbiterOnly       any      `bson:"arbiterOnly"`
+	Hosts             []string `bson:"hosts"`
+	Passives          []string `bson:"passives"`
+	Me                string   `bson:"me"`
 }
 
 // DBRecordStats stores data related to memory operations across databases.
@@ -289,12 +289,12 @@ type RecordAccesses struct {
 
 // MemStats stores data related to memory statistics.
 type MemStats struct {
-	Bits              int64       `bson:"bits"`
-	Resident          int64       `bson:"resident"`
-	Virtual           int64       `bson:"virtual"`
-	Supported         interface{} `bson:"supported"`
-	Mapped            int64       `bson:"mapped"`
-	MappedWithJournal int64       `bson:"mappedWithJournal"`
+	Bits              int64 `bson:"bits"`
+	Resident          int64 `bson:"resident"`
+	Virtual           int64 `bson:"virtual"`
+	Supported         any   `bson:"supported"`
+	Mapped            int64 `bson:"mapped"`
+	MappedWithJournal int64 `bson:"mappedWithJournal"`
 }
 
 // FlushStats stores information about memory flushes.

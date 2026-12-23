@@ -182,7 +182,7 @@ func (ins *Instance) gather(addr *url.URL, slist *types.SampleList) error {
 		request.SetBasicAuth(ins.Username, ins.Password)
 	}
 
-	fields := map[string]interface{}{
+	fields := map[string]any{
 		"up": 1,
 	}
 	tags := map[string]string{}
@@ -221,7 +221,7 @@ func (ins *Instance) gather(addr *url.URL, slist *types.SampleList) error {
 	return err
 }
 
-func pushList(addr *url.URL, slist *types.SampleList, fields map[string]interface{}, tags map[string]string) {
+func pushList(addr *url.URL, slist *types.SampleList, fields map[string]any, tags map[string]string) {
 	host, port, err := net.SplitHostPort(addr.Host)
 	if err != nil {
 		host = addr.Host
@@ -241,7 +241,7 @@ func pushList(addr *url.URL, slist *types.SampleList, fields map[string]interfac
 	slist.PushSamples(inputName, fields, tags)
 }
 
-func parseResponseBody(body io.ReadCloser, fields map[string]interface{}) error {
+func parseResponseBody(body io.ReadCloser, fields map[string]any) error {
 	r := bufio.NewReader(body)
 
 	// Active connections

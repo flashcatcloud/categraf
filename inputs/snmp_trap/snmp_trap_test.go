@@ -168,7 +168,7 @@ func TestTrapConvertRulesForCoreValue(t *testing.T) {
 	tests := []struct {
 		name     string
 		raw      string
-		expected interface{}
+		expected any
 	}{
 		{name: "fixed mapping", raw: "offline", expected: int64(-1)},
 		{name: "legacy conversion fallback", raw: "34%", expected: float64(34)},

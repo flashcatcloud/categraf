@@ -348,7 +348,7 @@ func (ins *Instance) makeLabels(point internalTypes.Point, labels ...map[string]
 			result[k] = v
 		}
 	}
-	addLabel := func(instance interface{}) {
+	addLabel := func(instance any) {
 		if meta, ok := instance.(*cms20190101.DescribeMonitoringAgentHostsResponseBodyHostsHost); ok {
 			result[ins.EcsAgentHostTag] = *meta.HostName
 		}

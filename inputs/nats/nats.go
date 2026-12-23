@@ -97,7 +97,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 		return
 	}
 
-	fields := map[string]interface{}{
+	fields := map[string]any{
 		"in_msgs":           stats.InMsgs,
 		"out_msgs":          stats.OutMsgs,
 		"in_bytes":          stats.InBytes,

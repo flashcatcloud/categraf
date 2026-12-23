@@ -268,7 +268,7 @@ func (ins *Instance) initializeCloudWatch() error {
 		// SDK logs are written at debug level, warnings at warn level. The
 		// debug_mode traces are enabled per request by traceOptions.
 		options.ClientLogMode = 0
-		options.Logger = logging.LoggerFunc(func(c logging.Classification, format string, v ...interface{}) {
+		options.Logger = logging.LoggerFunc(func(c logging.Classification, format string, v ...any) {
 			if c == logging.Warn {
 				logx.Warnf(format, v...)
 			} else {

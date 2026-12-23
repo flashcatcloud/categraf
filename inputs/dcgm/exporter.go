@@ -56,7 +56,7 @@ type (
 		plCleanup   func()
 		pipeline    *dcgmexporter.MetricsPipeline
 		dcgmCleanup func()
-		stop        chan interface{}
+		stop        chan any
 	}
 )
 

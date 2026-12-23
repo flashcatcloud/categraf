@@ -117,7 +117,7 @@ type clusterSettingsSection struct {
 type clusterSettingsCluster struct {
 	Routing clusterSettingsRouting `json:"routing"`
 	// This can be either a JSON object (which does not contain the value we are interested in) or a string
-	MaxShardsPerNode interface{} `json:"max_shards_per_node"`
+	MaxShardsPerNode any `json:"max_shards_per_node"`
 }
 
 // clusterSettingsRouting is a representation of a Elasticsearch Cluster shard routing configuration
@@ -139,9 +139,9 @@ type clusterSettingsDisk struct {
 
 // clusterSettingsWatermark is representation of Elasticsearch Cluster shard routing disk allocation watermark settings
 type clusterSettingsWatermark struct {
-	FloodStage interface{} `json:"flood_stage"`
-	High       interface{} `json:"high"`
-	Low        interface{} `json:"low"`
+	FloodStage any `json:"flood_stage"`
+	High       any `json:"high"`
+	Low        any `json:"low"`
 }
 
 func (c *ClusterSettingsCollector) Update(ctx context.Context, ch chan<- prometheus.Metric) error {
@@ -311,11 +311,11 @@ func (c *ClusterSettingsCollector) Update(ctx context.Context, ch chan<- prometh
 	return nil
 }
 
-func parseWatermarkValue(value interface{}) (string, error) {
+func parseWatermarkValue(value any) (string, error) {
 	switch v := value.(type) {
 	case string:
 		return v, nil
-	case map[string]interface{}:
+	case map[string]any:
 		if val, ok := v["value"].(string); ok {
 			return val, nil
 		}

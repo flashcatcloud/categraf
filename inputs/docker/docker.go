@@ -314,7 +314,7 @@ func (ins *Instance) gatherContainerInspect(container containerType.Summary, sli
 			}
 			return 0
 		}
-		statefields := map[string]interface{}{
+		statefields := map[string]any{
 			"status_oomkilled":     oomKilled(),
 			"status_pid":           info.State.Pid,
 			"status_exitcode":      info.State.ExitCode,
@@ -400,7 +400,7 @@ func (ins *Instance) parseContainerStats(stat *containerType.StatsResponse, slis
 		"writeback",
 	}
 
-	memfields := map[string]interface{}{}
+	memfields := map[string]any{}
 
 	for _, field := range basicMemstats {
 		if value, ok := stat.MemoryStats.Stats[field]; ok {
@@ -439,7 +439,7 @@ func (ins *Instance) parseContainerStats(stat *containerType.StatsResponse, slis
 	// cpu
 
 	if choice.Contains("cpu", ins.TotalInclude) {
-		cpufields := map[string]interface{}{
+		cpufields := map[string]any{
 			"usage_total":                  stat.CPUStats.CPUUsage.TotalUsage,
 			"usage_in_usermode":            stat.CPUStats.CPUUsage.UsageInUsermode,
 			"usage_in_kernelmode":          stat.CPUStats.CPUUsage.UsageInKernelmode,
@@ -477,9 +477,9 @@ func (ins *Instance) parseContainerStats(stat *containerType.StatsResponse, slis
 
 	// network
 
-	totalNetworkStatMap := make(map[string]interface{})
+	totalNetworkStatMap := make(map[string]any)
 	for network, netstats := range stat.Networks {
-		netfields := map[string]interface{}{
+		netfields := map[string]any{
 			"rx_dropped": netstats.RxDropped,
 			"rx_bytes":   netstats.RxBytes,
 			"rx_errors":  netstats.RxErrors,
@@ -531,7 +531,7 @@ func (ins *Instance) gatherBlockIOMetrics(slist *itypes.SampleList, stat *contai
 	blkioStats := stat.BlkioStats
 	deviceStatMap := getDeviceStatMap(blkioStats)
 
-	totalStatMap := make(map[string]interface{})
+	totalStatMap := make(map[string]any)
 	for device, fields := range deviceStatMap {
 		if perDeviceBlkio {
 			slist.PushSamples("", fields, map[string]string{"device": device}, tags)
@@ -563,14 +563,14 @@ func (ins *Instance) gatherBlockIOMetrics(slist *itypes.SampleList, stat *contai
 	}
 }
 
-func getDeviceStatMap(blkioStats containerType.BlkioStats) map[string]map[string]interface{} {
-	deviceStatMap := make(map[string]map[string]interface{})
+func getDeviceStatMap(blkioStats containerType.BlkioStats) map[string]map[string]any {
+	deviceStatMap := make(map[string]map[string]any)
 
 	for _, metric := range blkioStats.IoServiceBytesRecursive {
 		device := fmt.Sprintf("%d:%d", metric.Major, metric.Minor)
 		_, ok := deviceStatMap[device]
 		if !ok {
-			deviceStatMap[device] = make(map[string]interface{})
+			deviceStatMap[device] = make(map[string]any)
 		}
 
 		field := fmt.Sprintf("docker_container_blkio_io_service_bytes_recursive_%s", strings.ToLower(metric.Op))
@@ -581,7 +581,7 @@ func getDeviceStatMap(blkioStats containerType.BlkioStats) map[string]map[string
 		device := fmt.Sprintf("%d:%d", metric.Major, metric.Minor)
 		_, ok := deviceStatMap[device]
 		if !ok {
-			deviceStatMap[device] = make(map[string]interface{})
+			deviceStatMap[device] = make(map[string]any)
 		}
 
 		field := fmt.Sprintf("docker_container_blkio_io_serviced_recursive_%s", strings.ToLower(metric.Op))
@@ -678,7 +678,7 @@ func (ins *Instance) gatherSwarmInfo(slist *itypes.SampleList) {
 			"engine_host":    ins.engineHost,
 			"server_version": ins.serverVersion,
 		}
-		fields := make(map[string]interface{})
+		fields := make(map[string]any)
 		tags["service_id"] = service.ID
 		tags["service_name"] = service.Spec.Name
 		if service.Spec.Mode.Replicated != nil && service.Spec.Mode.Replicated.Replicas != nil {
@@ -710,7 +710,7 @@ func (ins *Instance) gatherInfo(slist *itypes.SampleList) error {
 		return err
 	}
 
-	fields := map[string]interface{}{
+	fields := map[string]any{
 		"docker_n_cpus":                  info.NCPU,
 		"docker_n_used_file_descriptors": info.NFd,
 		"docker_n_containers":            info.Containers,

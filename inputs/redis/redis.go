@@ -23,8 +23,8 @@ const inputName = "redis"
 var replicationSlaveMetricPrefix = regexp.MustCompile(`^slave\d+`)
 
 type Command struct {
-	Command []interface{} `toml:"command"`
-	Metric  string        `toml:"metric"`
+	Command []any  `toml:"command"`
+	Metric  string `toml:"metric"`
 }
 
 type Instance struct {
@@ -166,7 +166,7 @@ func (ins *Instance) gatherSlowLog(slist *types.SampleList, tags map[string]stri
 }
 
 func (ins *Instance) gatherCommandValues(slist *types.SampleList, tags map[string]string) {
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 	for _, cmd := range ins.Commands {
 		val, err := ins.client.Do(context.Background(), cmd.Command...).Result()
 		if err != nil {
@@ -202,7 +202,7 @@ func (ins *Instance) gatherInfoAll(slist *types.SampleList, tags map[string]stri
 		return
 	}
 
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 
 	var section string
 	var keyspaceHits, keyspaceMisses int64
@@ -327,7 +327,7 @@ func gatherKeyspaceLine(
 	globalTags map[string]string,
 ) {
 	if strings.Contains(line, "keys=") {
-		fields := make(map[string]interface{})
+		fields := make(map[string]any)
 		tags := make(map[string]string)
 		for k, v := range globalTags {
 			tags[k] = v
@@ -364,7 +364,7 @@ func gatherCommandstateLine(
 		return
 	}
 
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 	tags := make(map[string]string)
 	for k, v := range globalTags {
 		tags[k] = v
@@ -410,7 +410,7 @@ func gatherReplicationLine(
 	slist *types.SampleList,
 	globalTags map[string]string,
 ) {
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 	tags := make(map[string]string)
 	for k, v := range globalTags {
 		tags[k] = v

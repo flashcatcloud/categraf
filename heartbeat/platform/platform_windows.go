@@ -101,8 +101,8 @@ func netServerGetInfo() (si SERVER_INFO_101, err error) {
 }
 
 // GetArchInfo() returns basic host architecture information
-func GetArchInfo() (systemInfo map[string]interface{}, err error) {
-	systemInfo = make(map[string]interface{})
+func GetArchInfo() (systemInfo map[string]any, err error) {
+	systemInfo = make(map[string]any)
 
 	systemInfo["hostname"], _ = os.Hostname()
 

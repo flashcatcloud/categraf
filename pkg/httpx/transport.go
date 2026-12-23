@@ -38,7 +38,7 @@ func logSafeURLString(url *url.URL) string {
 	return url.Scheme + "://" + url.Host
 }
 
-func warnOnce(warnMap map[string]bool, key string, format string, params ...interface{}) {
+func warnOnce(warnMap map[string]bool, key string, format string, params ...any) {
 	NoProxyMapMutex.Lock()
 	defer NoProxyMapMutex.Unlock()
 	if _, ok := warnMap[key]; !ok {

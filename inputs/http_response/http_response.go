@@ -78,7 +78,7 @@ func (t *requestTiming) Trace() *httptrace.ClientTrace {
 	}
 }
 
-func (t *requestTiming) PopulateFields(fields map[string]interface{}, end time.Time) {
+func (t *requestTiming) PopulateFields(fields map[string]any, end time.Time) {
 	dnsRequest := elapsedMilliseconds(t.dnsStart, t.dnsEnd)
 	tcpConnect := elapsedMilliseconds(t.connStart, t.connEnd)
 	tlsHandshake := elapsedMilliseconds(t.tlsHandStart, t.tlsHandEnd)
@@ -264,7 +264,7 @@ func (ins *Instance) gather(slist *types.SampleList, target string) {
 	logx.Debugf("http_response... target: %v", redactedURL(target))
 
 	labels := map[string]string{"target": target}
-	fields := map[string]interface{}{}
+	fields := map[string]any{}
 	// Add extra tags in batches
 	if m, ok := ins.Mappings[target]; ok {
 		for k, v := range m {
@@ -353,9 +353,9 @@ func sensitiveHeader(name string) bool {
 	return false
 }
 
-func (ins *Instance) httpGather(target string) (map[string]string, map[string]interface{}, error) {
+func (ins *Instance) httpGather(target string) (map[string]string, map[string]any, error) {
 	// Prepare fields and tags
-	fields := map[string]interface{}{
+	fields := map[string]any{
 		"dns_request":         int64(-1),
 		"tcp_connect":         int64(-1),
 		"tls_handshake":       int64(-1),

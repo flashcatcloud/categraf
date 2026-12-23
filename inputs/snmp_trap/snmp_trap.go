@@ -338,7 +338,7 @@ func hasOIDPrefix(oid, prefix string) bool {
 	return oid == prefix || strings.HasPrefix(oid, prefix+".")
 }
 
-func normalizeTrapValue(value interface{}) interface{} {
+func normalizeTrapValue(value any) any {
 	converted, err := snmp.ConvertValue("", value)
 	if err != nil {
 		return value
@@ -359,7 +359,7 @@ func findVarbindConfig(varbinds []VarbindConfig, oid string) (*VarbindConfig, st
 	return best, bestPrefix
 }
 
-func convertTrapValue(t translator, varbind gosnmp.SnmpPDU, conversion string, rules []snmp.ConvertRule) interface{} {
+func convertTrapValue(t translator, varbind gosnmp.SnmpPDU, conversion string, rules []snmp.ConvertRule) any {
 	if len(rules) > 0 {
 		result := snmp.MatchConvertRule(rules, varbind.Value, conversion)
 		if result.Matched {
@@ -411,7 +411,7 @@ func makeTrapHandler(s *Instance, slist *types.SampleList) gosnmp.TrapHandlerFun
 		if logx.Enabled(slog.LevelDebug) {
 			logx.Debugf("Received Trap from: %s, packet content: %v", addr.IP.String(), packet.SafeString())
 		}
-		fields := map[string]interface{}{}
+		fields := map[string]any{}
 		tags := map[string]string{}
 
 		tags["version"] = packet.Version.String()
@@ -479,7 +479,7 @@ func makeTrapHandler(s *Instance, slist *types.SampleList) gosnmp.TrapHandlerFun
 			isAggregated = true
 		}
 
-		var coreValue interface{}
+		var coreValue any
 		// 3. Process Varbinds
 		for _, v := range packet.Variables {
 			// Skip snmpTrapOID.0 only when it was already successfully extracted.

@@ -105,7 +105,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 					v = 0
 					logx.Errorf("Failed to obtain topic depth value error: %v", err)
 				}
-				fields := map[string]interface{}{
+				fields := map[string]any{
 					"depth": v,
 				}
 				tags := map[string]string{
@@ -168,7 +168,7 @@ func (ins *Instance) gatherEndpoint(e string, slist *types.SampleList) {
 		`server_version`: data.Version,
 	}
 
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 	if data.Health == `OK` {
 		fields["server_count"] = int64(1)
 	} else {
@@ -199,7 +199,7 @@ func topicStats(t TopicStats, slist *types.SampleList, host, version string) {
 		"topic":          t.Name,
 	}
 
-	fields := map[string]interface{}{
+	fields := map[string]any{
 		"depth":         t.Depth,
 		"backend_depth": t.BackendDepth,
 		"message_count": t.MessageCount,
@@ -220,7 +220,7 @@ func channelStats(c ChannelStats, slist *types.SampleList, host, version, topic 
 		"channel":        c.Name,
 	}
 
-	fields := map[string]interface{}{
+	fields := map[string]any{
 		"depth":          c.Depth,
 		"backend_depth":  c.BackendDepth,
 		"inflight_count": c.InFlightCount,
@@ -256,7 +256,7 @@ func clientStats(c ClientStats, slist *types.SampleList, host, version, topic, c
 		tags["client_name"] = c.Name
 	}
 
-	fields := map[string]interface{}{
+	fields := map[string]any{
 		"ready_count":    c.ReadyCount,
 		"inflight_count": c.InFlightCount,
 		"message_count":  c.MessageCount,
@@ -404,17 +404,17 @@ func (ins *Instance) getQueuesInfo(topicName string) (int, error) {
 		return 0, err
 	}
 
-	var data map[string]interface{}
+	var data map[string]any
 	if err := json.Unmarshal(body, &data); err != nil {
 		return 0, err
 	}
 
-	channels, ok := data["channels"].([]interface{})
+	channels, ok := data["channels"].([]any)
 	if !ok || len(channels) == 0 {
 		return 0, nil
 	}
 
-	channel, ok := channels[0].(map[string]interface{})
+	channel, ok := channels[0].(map[string]any)
 	if !ok {
 		return 0, nil
 	}

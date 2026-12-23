@@ -15,7 +15,7 @@ type tagWarningLimiter struct {
 	next time.Time
 }
 
-func (l *tagWarningLimiter) warn(format string, args ...interface{}) {
+func (l *tagWarningLimiter) warn(format string, args ...any) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if now := time.Now(); !now.Before(l.next) {
@@ -123,7 +123,7 @@ func validateTagSubscriptions(subs []TagSubscription) error {
 }
 
 // JSON tuple encoding makes source and subscription identities collision-free.
-func tagIdentity(parts ...interface{}) string {
+func tagIdentity(parts ...any) string {
 	data, err := json.Marshal(parts)
 	if err != nil {
 		panic(err)

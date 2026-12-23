@@ -9,8 +9,8 @@ import (
 type ProcNetstat struct {
 	// The process ID.
 	PID    int
-	TcpExt map[string]interface{}
-	IpExt  map[string]interface{}
+	TcpExt map[string]any
+	IpExt  map[string]any
 }
 
 // FS represents a pseudo-filesystem, normally /proc or /sys, which provides an

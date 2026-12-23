@@ -308,7 +308,7 @@ func (a *RegistryAuditor) marshalRegistry(registry map[string]RegistryEntry) ([]
 
 // unmarshalRegistry unmarshals a registry
 func (a *RegistryAuditor) unmarshalRegistry(b []byte) (map[string]*RegistryEntry, error) {
-	var r map[string]interface{}
+	var r map[string]any
 	err := json.Unmarshal(b, &r)
 	if err != nil {
 		return nil, err

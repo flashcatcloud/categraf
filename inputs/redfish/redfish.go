@@ -158,7 +158,7 @@ func (i *Instance) Gather(sList *types.SampleList) {
 				value := gjson.Get(js, m.Path)
 
 				if !value.IsArray() {
-					fields := make(map[string]interface{})
+					fields := make(map[string]any)
 					fields[join(m.Prefix, m.Name)] = prepareValue(value)
 					tags := map[string]string{
 						i.AgentHostTag: a.baseURL.Host,
@@ -179,7 +179,7 @@ func (i *Instance) Gather(sList *types.SampleList) {
 				}
 
 				for idx, v := range value.Array() {
-					fields := make(map[string]interface{})
+					fields := make(map[string]any)
 					fields[join(m.Prefix, m.Name)] = prepareValue(v)
 					tags := map[string]string{
 						i.AgentHostTag: a.baseURL.Host,
@@ -233,7 +233,7 @@ func (i *Instance) gatherRedfishUp(a Address, sList *types.SampleList) error {
 		ping = 1
 	}
 
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 	fields["up"] = ping
 	tags := map[string]string{
 		i.AgentHostTag: a.baseURL.Host,
@@ -274,7 +274,7 @@ func (i *Instance) gatherDisks(a Address, d *Disk, sList *types.SampleList, prev
 		tags := map[string]string{
 			i.AgentHostTag: a.baseURL.Host,
 		}
-		fields := make(map[string]interface{})
+		fields := make(map[string]any)
 
 		fields[d.DataName] = prepareValue(tmp)
 

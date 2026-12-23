@@ -203,7 +203,7 @@ func (ins *Instance) gather(slist *types.SampleList, target string) {
 			"port":     strconv.Itoa(int(server.Port)),
 		}
 
-		fields := map[string]interface{}{
+		fields := map[string]any{
 			"status_code": getStatusCode(server.Status),
 			"rise":        server.Rise,
 			"fall":        server.Fall,
@@ -225,7 +225,7 @@ func getStatusCode(status string) uint8 {
 }
 
 // gatherJSONData query the data source and parse the response JSON
-func (ins *Instance) gatherJSONData(address string, value interface{}) error {
+func (ins *Instance) gatherJSONData(address string, value any) error {
 	request, err := http.NewRequest(ins.Method, address, nil)
 	if err != nil {
 		return err

@@ -7,11 +7,11 @@ import (
 
 // ConvertRule maps or extracts values before a plugin applies its conversion.
 type ConvertRule struct {
-	Match      string      `toml:"match"`
-	Regex      string      `toml:"regex"`
-	Extract    string      `toml:"extract"`
-	Value      interface{} `toml:"value"`
-	Conversion string      `toml:"conversion"`
+	Match      string `toml:"match"`
+	Regex      string `toml:"regex"`
+	Extract    string `toml:"extract"`
+	Value      any    `toml:"value"`
+	Conversion string `toml:"conversion"`
 
 	compiledRegex *regexp.Regexp `toml:"-"`
 }
@@ -20,7 +20,7 @@ type ConvertRule struct {
 type ConvertRuleResult struct {
 	Matched    bool
 	FixedValue bool
-	Value      interface{}
+	Value      any
 	Conversion string
 }
 
@@ -59,7 +59,7 @@ func InitConvertRules(rules []ConvertRule) error {
 }
 
 // MatchConvertRule applies rules in order and returns the first match.
-func MatchConvertRule(rules []ConvertRule, value interface{}, defaultConversion string) ConvertRuleResult {
+func MatchConvertRule(rules []ConvertRule, value any, defaultConversion string) ConvertRuleResult {
 	raw := rawString(value)
 	for i := range rules {
 		rule := &rules[i]
@@ -96,7 +96,7 @@ func (r *ConvertRule) match(raw string) (string, bool) {
 	return string(r.compiledRegex.ExpandString(nil, r.Extract, raw, indices)), true
 }
 
-func rawString(value interface{}) string {
+func rawString(value any) string {
 	if bs, ok := value.([]byte); ok {
 		return string(bs)
 	}

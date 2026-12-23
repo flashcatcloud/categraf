@@ -18,12 +18,12 @@ import (
 )
 
 type FalconMetric struct {
-	Metric       string      `json:"metric"`
-	Endpoint     string      `json:"endpoint"`
-	Timestamp    int64       `json:"timestamp"`
-	ValueUnTyped interface{} `json:"value"`
-	Value        float64     `json:"-"`
-	Tags         string      `json:"tags"`
+	Metric       string  `json:"metric"`
+	Endpoint     string  `json:"endpoint"`
+	Timestamp    int64   `json:"timestamp"`
+	ValueUnTyped any     `json:"value"`
+	Value        float64 `json:"-"`
+	Tags         string  `json:"tags"`
 }
 
 func (m *FalconMetric) Clean(ts int64) error {

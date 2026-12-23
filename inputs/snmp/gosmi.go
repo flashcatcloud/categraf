@@ -121,7 +121,7 @@ func (g *gosmiTranslator) SnmpTableCall(oid string) (mibName string, oidNum stri
 	return mibName, oidNum, oidText, fields, nil
 }
 
-func (g *gosmiTranslator) SnmpFormatEnum(oid string, value interface{}, full bool) (string, error) {
+func (g *gosmiTranslator) SnmpFormatEnum(oid string, value any, full bool) (string, error) {
 	//nolint:dogsled // only need to get the node
 	_, _, _, _, node, err := g.SnmpTranslateFull(oid)
 

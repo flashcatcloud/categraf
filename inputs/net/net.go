@@ -107,7 +107,7 @@ func (s *NetIOStats) Gather(slist *types.SampleList) {
 			"interface": io.Name,
 		}
 
-		fields := map[string]interface{}{
+		fields := map[string]any{
 			"bytes_sent":   io.BytesSent,
 			"bits_sent":    io.BytesSent * 8,
 			"bytes_recv":   io.BytesRecv,

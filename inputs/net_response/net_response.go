@@ -176,7 +176,7 @@ func (ins *Instance) gather(slist *types.SampleList, target string) {
 	logx.Debugf("net_response... target: %v", target)
 
 	labels := map[string]string{"target": target}
-	fields := map[string]interface{}{}
+	fields := map[string]any{}
 	if m, ok := ins.Mappings[target]; ok {
 		for k, v := range m {
 			labels[k] = v
@@ -216,10 +216,10 @@ func (ins *Instance) gather(slist *types.SampleList, target string) {
 	}
 }
 
-func (ins *Instance) TCPGather(address string) (map[string]string, map[string]interface{}, error) {
+func (ins *Instance) TCPGather(address string) (map[string]string, map[string]any, error) {
 	// Prepare returns
 	tags := make(map[string]string)
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 
 	// Start Timer
 	start := time.Now()
@@ -282,10 +282,10 @@ func (ins *Instance) TCPGather(address string) (map[string]string, map[string]in
 
 // UDPGather will execute if there are UDP tests defined in the configuration.
 // It will return a map[string]interface{} for fields and a map[string]string for tags
-func (ins *Instance) UDPGather(address string) (map[string]string, map[string]interface{}, error) {
+func (ins *Instance) UDPGather(address string) (map[string]string, map[string]any, error) {
 	// Prepare returns
 	tags := make(map[string]string)
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 
 	// Start Timer
 	start := time.Now()

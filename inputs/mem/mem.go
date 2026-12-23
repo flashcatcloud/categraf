@@ -45,7 +45,7 @@ func (s *MemStats) Gather(slist *types.SampleList) {
 		return
 	}
 
-	fields := map[string]interface{}{
+	fields := map[string]any{
 		"total":             vm.Total,     // bytes
 		"available":         vm.Available, // bytes
 		"used":              vm.Used,      // bytes

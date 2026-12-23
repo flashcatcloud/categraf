@@ -20,7 +20,7 @@ type Translator interface {
 		err error,
 	)
 
-	SnmpFormatEnum(oid string, value interface{}, full bool) (
+	SnmpFormatEnum(oid string, value any, full bool) (
 		formatted string,
 		err error,
 	)
@@ -60,8 +60,8 @@ type ClientConfig struct {
 	EngineTime   uint32 `toml:"-"`
 
 	// AppOpts
-	AppOpts map[string]interface{} `toml:"app_opts"`
-	MaxOids int                    `toml:"max_oids"`
+	AppOpts map[string]any `toml:"app_opts"`
+	MaxOids int            `toml:"max_oids"`
 }
 
 // Snmp holds the configuration for the plugin.

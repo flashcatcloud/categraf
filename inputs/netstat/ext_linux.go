@@ -43,8 +43,8 @@ func parseNetstat(r io.Reader, fileName string) (ProcNetstat, error) {
 	var (
 		scanner     = bufio.NewScanner(r)
 		procNetstat = ProcNetstat{
-			TcpExt: make(map[string]interface{}),
-			IpExt:  make(map[string]interface{}),
+			TcpExt: make(map[string]any),
+			IpExt:  make(map[string]any),
 		}
 	)
 

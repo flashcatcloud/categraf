@@ -33,7 +33,7 @@ type statistics struct {
 func (ins *Instance) execGather(slist *types.SampleList, target string) {
 	logx.Debugf("ping... %v", target)
 
-	fields := map[string]interface{}{"result_code": 0}
+	fields := map[string]any{"result_code": 0}
 	labels := map[string]string{"target": target}
 	defer func() {
 		for field, value := range fields {

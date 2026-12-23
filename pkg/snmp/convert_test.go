@@ -11,8 +11,8 @@ import (
 func TestConvertValueStrict(t *testing.T) {
 	tests := []struct {
 		conversion string
-		value      interface{}
-		expected   interface{}
+		value      any
+		expected   any
 	}{
 		{"", []byte("router"), "router"},
 		{"string", []byte("router"), "router"},

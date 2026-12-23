@@ -14,7 +14,7 @@ import (
 type Sample struct {
 	Metric    string            `json:"metric"`
 	Timestamp time.Time         `json:"timestamp"`
-	Value     interface{}       `json:"value"`
+	Value     any               `json:"value"`
 	Labels    map[string]string `json:"labels"`
 }
 
@@ -24,7 +24,7 @@ var (
 	zeroTime       = time.Unix(0, 0)
 )
 
-func NewSample(prefix, metric string, value interface{}, labels ...map[string]string) *Sample {
+func NewSample(prefix, metric string, value any, labels ...map[string]string) *Sample {
 	s := &Sample{
 		Metric: metric,
 		Value:  value,

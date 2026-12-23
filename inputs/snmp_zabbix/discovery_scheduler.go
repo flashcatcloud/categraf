@@ -347,11 +347,11 @@ func (s *DiscoveryScheduler) ruleKey(agent, ruleKey string) string {
 }
 
 // GetStatistics 获取调度器统计信息
-func (s *DiscoveryScheduler) GetStatistics() map[string]interface{} {
+func (s *DiscoveryScheduler) GetStatistics() map[string]any {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	stats := make(map[string]interface{})
+	stats := make(map[string]any)
 	stats["running"] = s.running
 	stats["total_rules"] = len(s.ruleIndex)
 	stats["interval_count"] = len(s.intervals)
@@ -382,7 +382,7 @@ func (s *DiscoveryScheduler) GetStatistics() map[string]interface{} {
 }
 
 // GetRuleStatus 获取特定规则的状态
-func (s *DiscoveryScheduler) GetRuleStatus(agent, ruleKey string) (map[string]interface{}, bool) {
+func (s *DiscoveryScheduler) GetRuleStatus(agent, ruleKey string) (map[string]any, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -392,7 +392,7 @@ func (s *DiscoveryScheduler) GetRuleStatus(agent, ruleKey string) (map[string]in
 		return nil, false
 	}
 
-	status := make(map[string]interface{})
+	status := make(map[string]any)
 	status["agent"] = scheduled.Agent
 	status["rule_key"] = scheduled.Rule.Key
 	status["rule_name"] = scheduled.Rule.Name

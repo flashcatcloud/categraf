@@ -43,7 +43,7 @@ func bytes2float32(bytes []uint8) (float32, error) {
 // (json/json_ietf) or a raw 4-byte slice (proto/bytes). A value of any other
 // type, or a decode failure, returns an error instead of silently producing a
 // misleading zero value.
-func convertIEEEFloat32(raw interface{}) (float32, error) {
+func convertIEEEFloat32(raw any) (float32, error) {
 	switch v := raw.(type) {
 	case string:
 		return string2float32(v)

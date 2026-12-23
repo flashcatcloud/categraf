@@ -209,7 +209,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 		for _, server := range ins.Servers {
 			wg.Add(1)
 			go func(domain, server string) {
-				fields := make(map[string]interface{}, 2)
+				fields := make(map[string]any, 2)
 				tags := map[string]string{
 					"server":      server,
 					"domain":      domain,
@@ -341,6 +341,6 @@ func (ins *Instance) parseRecordType() (uint16, error) {
 	return recordType, err
 }
 
-func setResult(result ResultType, fields map[string]interface{}) {
+func setResult(result ResultType, fields map[string]any) {
 	fields["result_code"] = uint64(result)
 }

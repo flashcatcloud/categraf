@@ -106,9 +106,9 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 }
 
 type point struct {
-	Name   string                 `toml:"name"`
-	Tags   map[string]string      `toml:"tags"`
-	Values map[string]interface{} `toml:"values"`
+	Name   string            `toml:"name"`
+	Tags   map[string]string `toml:"tags"`
+	Values map[string]any    `toml:"values"`
 }
 
 type memstats struct {
@@ -212,7 +212,7 @@ func (ins *Instance) gatherURL(
 					continue
 				}
 
-				for k, v := range map[string]interface{}{
+				for k, v := range map[string]any{
 					"alloc":           m.Alloc,
 					"total_alloc":     m.TotalAlloc,
 					"sys":             m.Sys,
@@ -283,7 +283,7 @@ func (ins *Instance) gatherURL(
 		}
 	}
 
-	for k, v := range map[string]interface{}{
+	for k, v := range map[string]any{
 		"n_shards": shardCounter,
 	} {
 		slist.PushFront(types.NewSample(inputName, k, v, nil))

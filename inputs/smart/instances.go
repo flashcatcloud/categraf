@@ -350,7 +350,7 @@ func gatherIntelNVMeDisk(slist *types.SampleList, timeout config.Duration, usesu
 	for scanner.Scan() {
 		line := scanner.Text()
 		tags := map[string]string{}
-		fields := make(map[string]interface{})
+		fields := make(map[string]any)
 
 		tags["device"] = path.Base(device.name)
 		tags["model"] = strings.Join(strings.Split(tags["model"], " "), "_")
@@ -361,7 +361,7 @@ func gatherIntelNVMeDisk(slist *types.SampleList, timeout config.Duration, usesu
 			attr = struct {
 				ID    string
 				Name  string
-				Parse func(slist *types.SampleList, fields map[string]interface{}, tags map[string]string, metric, str string) error
+				Parse func(slist *types.SampleList, fields map[string]any, tags map[string]string, metric, str string) error
 			}{}
 			attrExists bool
 		)
@@ -417,7 +417,7 @@ func (m *Instance) gatherDisk(slist *types.SampleList, device string, wg *sync.W
 	deviceTags := map[string]string{}
 	deviceNode := strings.Split(device, " ")[0]
 	deviceTags["device"] = path.Base(deviceNode)
-	deviceFields := make(map[string]interface{})
+	deviceFields := make(map[string]any)
 	deviceFields["exit_status"] = exitStatus
 
 	scanner := bufio.NewScanner(strings.NewReader(outStr))
@@ -472,7 +472,7 @@ func (m *Instance) gatherDisk(slist *types.SampleList, device string, wg *sync.W
 		}
 
 		tags := map[string]string{}
-		fields := make(map[string]interface{})
+		fields := make(map[string]any)
 
 		if m.Attributes {
 			// add power mode
@@ -629,7 +629,7 @@ func parseRawValue(rawVal string) (int64, error) {
 	return duration, nil
 }
 
-func parseBytesWritten(slist *types.SampleList, fields map[string]interface{}, tags map[string]string, metric, str string) error {
+func parseBytesWritten(slist *types.SampleList, fields map[string]any, tags map[string]string, metric, str string) error {
 	var value int64
 
 	if _, err := fmt.Sscanf(str, "sectors: %d", &value); err != nil {
@@ -640,7 +640,7 @@ func parseBytesWritten(slist *types.SampleList, fields map[string]interface{}, t
 	return nil
 }
 
-func parseThermalThrottle(slist *types.SampleList, fields map[string]interface{}, tags map[string]string, metric, str string) error {
+func parseThermalThrottle(slist *types.SampleList, fields map[string]any, tags map[string]string, metric, str string) error {
 	var percentage float64
 	var count int64
 
@@ -659,7 +659,7 @@ func parseThermalThrottle(slist *types.SampleList, fields map[string]interface{}
 	return nil
 }
 
-func parseWearLeveling(slist *types.SampleList, fields map[string]interface{}, tags map[string]string, metric, str string) error {
+func parseWearLeveling(slist *types.SampleList, fields map[string]any, tags map[string]string, metric, str string) error {
 	var min, max, avg int64
 
 	if _, err := fmt.Sscanf(str, "min: %d, max: %d, avg: %d", &min, &max, &avg); err != nil {
@@ -676,7 +676,7 @@ func parseWearLeveling(slist *types.SampleList, fields map[string]interface{}, t
 	return nil
 }
 
-func parseTimedWorkload(slist *types.SampleList, fields map[string]interface{}, tags map[string]string, metric, str string) error {
+func parseTimedWorkload(slist *types.SampleList, fields map[string]any, tags map[string]string, metric, str string) error {
 	var value float64
 
 	if _, err := fmt.Sscanf(str, "%f", &value); err != nil {
@@ -696,7 +696,7 @@ func parseInt(str string) int64 {
 	return 0
 }
 
-func parseCommaSeparatedInt(fields, _ map[string]interface{}, metric, str string) error {
+func parseCommaSeparatedInt(fields, _ map[string]any, metric, str string) error {
 	// remove any non-utf8 values
 	// '1\xa0292' --> 1292
 	value := strings.ToValidUTF8(strings.Join(strings.Fields(str), ""), "")
@@ -720,17 +720,17 @@ func parseCommaSeparatedInt(fields, _ map[string]interface{}, metric, str string
 	return nil
 }
 
-func parsePercentageInt(fields, deviceFields map[string]interface{}, metric, str string) error {
+func parsePercentageInt(fields, deviceFields map[string]any, metric, str string) error {
 	return parseCommaSeparatedInt(fields, deviceFields, metric, strings.TrimSuffix(str, "%"))
 }
 
-func parseDataUnits(fields, deviceFields map[string]interface{}, metric, str string) error {
+func parseDataUnits(fields, deviceFields map[string]any, metric, str string) error {
 	// Remove everything after '['
 	units := strings.Split(str, "[")[0]
 	return parseCommaSeparatedInt(fields, deviceFields, metric, units)
 }
 
-func parseCommaSeparatedIntWithAccumulator(slist *types.SampleList, fields map[string]interface{}, tags map[string]string, metric, str string) error {
+func parseCommaSeparatedIntWithAccumulator(slist *types.SampleList, fields map[string]any, tags map[string]string, metric, str string) error {
 	i, err := strconv.ParseInt(strings.ReplaceAll(str, ",", ""), 10, 64)
 	if err != nil {
 		return err
@@ -741,7 +741,7 @@ func parseCommaSeparatedIntWithAccumulator(slist *types.SampleList, fields map[s
 	return nil
 }
 
-func parseTemperature(fields, deviceFields map[string]interface{}, metric, str string) error {
+func parseTemperature(fields, deviceFields map[string]any, metric, str string) error {
 	var temp int64
 	if _, err := fmt.Sscanf(str, "%d C", &temp); err != nil {
 		return err
@@ -753,7 +753,7 @@ func parseTemperature(fields, deviceFields map[string]interface{}, metric, str s
 	return nil
 }
 
-func parseTemperatureSensor(fields, _ map[string]interface{}, metric, str string) error {
+func parseTemperatureSensor(fields, _ map[string]any, metric, str string) error {
 	var temp int64
 	if _, err := fmt.Sscanf(str, "%d C", &temp); err != nil {
 		return err

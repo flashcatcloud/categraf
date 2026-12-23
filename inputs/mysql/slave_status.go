@@ -63,7 +63,7 @@ func (ins *Instance) gatherSlaveStatus(slist *types.SampleList, db *sql.DB, glob
 		// As the number of columns varies with mysqld versions,
 		// and sql.Scan requires []interface{}, we need to create a
 		// slice of pointers to the elements of slaveData.
-		scanArgs := make([]interface{}, len(slaveCols))
+		scanArgs := make([]any, len(slaveCols))
 		for i := range scanArgs {
 			scanArgs[i] = &sql.RawBytes{}
 		}
@@ -111,7 +111,7 @@ func columnIndex(slaveCols []string, colName string) int {
 	return -1
 }
 
-func columnValue(scanArgs []interface{}, slaveCols []string, colName string) string {
+func columnValue(scanArgs []any, slaveCols []string, colName string) string {
 	var columnIndex = columnIndex(slaveCols, colName)
 	if columnIndex == -1 {
 		return ""
@@ -159,7 +159,7 @@ func (ins *Instance) gatherBinaryLogs(slist *types.SampleList, db *sql.DB, tags 
 		size += fileSize
 		count++
 	}
-	fields := map[string]interface{}{
+	fields := map[string]any{
 		"binary_size_bytes":  size,
 		"binary_files_count": count,
 	}
@@ -196,7 +196,7 @@ func (ins *Instance) gatherReplicaStatusOnce(slist *types.SampleList, db *sql.DB
 	}
 	defer rows.Close()
 
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 
 	// for each channel record
 	for rows.Next() {
@@ -210,7 +210,7 @@ func (ins *Instance) gatherReplicaStatusOnce(slist *types.SampleList, db *sql.DB
 		}
 
 		vals := make([]sql.RawBytes, len(cols))
-		valPtrs := make([]interface{}, len(cols))
+		valPtrs := make([]any, len(cols))
 		// fill the array with sql.Rawbytes
 		for i := range vals {
 			vals[i] = sql.RawBytes{}
@@ -264,7 +264,7 @@ func (ins *Instance) gatherReplicaStatusOnce(slist *types.SampleList, db *sql.DB
 	return nil
 }
 
-func (ins *Instance) parseValueByDatabaseTypeName(value sql.RawBytes, databaseTypeName string) (interface{}, error) {
+func (ins *Instance) parseValueByDatabaseTypeName(value sql.RawBytes, databaseTypeName string) (any, error) {
 	if databaseTypeName == "VARCHAR" {
 		return string(value), nil
 	}

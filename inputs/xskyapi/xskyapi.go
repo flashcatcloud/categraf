@@ -157,7 +157,7 @@ func (ins *Instance) gather(slist *types.SampleList, server string, token string
 	pageSize := 500
 	offset := 0
 	labels := map[string]string{"server": server}
-	fields := make(map[string]interface{})
+	fields := make(map[string]any)
 
 	var currentUrl string
 
@@ -194,7 +194,7 @@ func (ins *Instance) gather(slist *types.SampleList, server string, token string
 
 		// oss buckets
 		labels = map[string]string{"server": server}
-		fields = make(map[string]interface{})
+		fields = make(map[string]any)
 		offset = 0
 
 		osBuckets := OsBuckets{}
@@ -258,7 +258,7 @@ func (ins *Instance) gather(slist *types.SampleList, server string, token string
 
 		// gfs block volumes
 		labels = map[string]string{"server": server}
-		fields = make(map[string]interface{})
+		fields = make(map[string]any)
 
 		offset = 0
 
@@ -321,7 +321,7 @@ func (ins *Instance) gather(slist *types.SampleList, server string, token string
 
 		// eus block volumes
 		labels = map[string]string{"server": server}
-		fields = make(map[string]interface{})
+		fields = make(map[string]any)
 		offset = 0
 
 		blockVolumes := BlockVolumes{}

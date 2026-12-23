@@ -869,7 +869,7 @@ func (t *ZabbixTemplate) evaluateFormula(formula string, results map[string]bool
 
 	// 3. 准备表达式中用到的变量 (A, B, C...)
 	//    需要将 map[string]bool 转换为 map[string]interface{}
-	parameters := make(map[string]interface{}, len(results))
+	parameters := make(map[string]any, len(results))
 	for id, result := range results {
 		parameters[id] = result
 	}
@@ -945,8 +945,8 @@ func ConvertZabbixItemType(itemType string) string {
 }
 
 // 获取模板统计信息
-func (t *ZabbixTemplate) GetStats() map[string]interface{} {
-	stats := make(map[string]interface{})
+func (t *ZabbixTemplate) GetStats() map[string]any {
+	stats := make(map[string]any)
 
 	stats["format"] = t.Format
 	stats["version"] = t.ZabbixExport.Version

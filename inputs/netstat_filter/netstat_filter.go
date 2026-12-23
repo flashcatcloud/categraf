@@ -124,7 +124,7 @@ func (ins *Instance) Gather(slist *types.SampleList) {
 		}
 	}
 
-	fields := map[string]interface{}{
+	fields := map[string]any{
 		"tcp_established": counts["ESTABLISHED"],
 		"tcp_syn_sent":    counts["SYN_SENT"],
 		"tcp_syn_recv":    counts["SYN_RECV"],

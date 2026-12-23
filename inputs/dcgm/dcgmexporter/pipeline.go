@@ -95,26 +95,26 @@ func NewMetricsPipeline(config *Config,
 	transformations := getTransformations(config)
 
 	return &MetricsPipeline{
-			config: config,
+		config: config,
 
-			migMetricsFormat:     template.Must(template.New("migMetrics").Parse(migMetricsFormat)),
-			switchMetricsFormat:  template.Must(template.New("switchMetrics").Parse(switchMetricsFormat)),
-			linkMetricsFormat:    template.Must(template.New("switchMetrics").Parse(linkMetricsFormat)),
-			cpuMetricsFormat:     template.Must(template.New("cpuMetrics").Parse(cpuMetricsFormat)),
-			cpuCoreMetricsFormat: template.Must(template.New("cpuMetrics").Parse(cpuCoreMetricsFormat)),
+		migMetricsFormat:     template.Must(template.New("migMetrics").Parse(migMetricsFormat)),
+		switchMetricsFormat:  template.Must(template.New("switchMetrics").Parse(switchMetricsFormat)),
+		linkMetricsFormat:    template.Must(template.New("switchMetrics").Parse(linkMetricsFormat)),
+		cpuMetricsFormat:     template.Must(template.New("cpuMetrics").Parse(cpuMetricsFormat)),
+		cpuCoreMetricsFormat: template.Must(template.New("cpuMetrics").Parse(cpuCoreMetricsFormat)),
 
-			counters:        counters,
-			gpuCollector:    gpuCollector,
-			switchCollector: switchCollector,
-			linkCollector:   linkCollector,
-			transformations: transformations,
-			cpuCollector:    cpuCollector,
-			coreCollector:   coreCollector,
-		}, func() {
-			for _, cleanup := range cleanups {
-				cleanup()
-			}
-		}, nil
+		counters:        counters,
+		gpuCollector:    gpuCollector,
+		switchCollector: switchCollector,
+		linkCollector:   linkCollector,
+		transformations: transformations,
+		cpuCollector:    cpuCollector,
+		coreCollector:   coreCollector,
+	}, func() {
+		for _, cleanup := range cleanups {
+			cleanup()
+		}
+	}, nil
 }
 
 func getTransformations(c *Config) []Transform {
@@ -147,7 +147,7 @@ func NewMetricsPipelineWithGPUCollector(c *Config, collector *DCGMCollector) (*M
 	}, func() {}, nil
 }
 
-func (m *MetricsPipeline) LegacyRun(out chan string, stop chan interface{}, wg *sync.WaitGroup) {
+func (m *MetricsPipeline) LegacyRun(out chan string, stop chan any, wg *sync.WaitGroup) {
 	defer wg.Done()
 
 	logrus.Info("Pipeline starting")

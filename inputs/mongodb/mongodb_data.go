@@ -10,7 +10,7 @@ import (
 
 type MongodbData struct {
 	StatLine      *StatLine
-	Fields        map[string]interface{}
+	Fields        map[string]any
 	Tags          map[string]string
 	DbData        []DbData
 	ColData       []ColData
@@ -20,20 +20,20 @@ type MongodbData struct {
 
 type DbData struct {
 	Name   string
-	Fields map[string]interface{}
+	Fields map[string]any
 }
 
 type ColData struct {
 	Name   string
 	DbName string
-	Fields map[string]interface{}
+	Fields map[string]any
 }
 
 func NewMongodbData(statLine *StatLine, tags map[string]string) *MongodbData {
 	return &MongodbData{
 		StatLine: statLine,
 		Tags:     tags,
-		Fields:   make(map[string]interface{}),
+		Fields:   make(map[string]any),
 		DbData:   []DbData{},
 	}
 }
@@ -312,7 +312,7 @@ func (d *MongodbData) AddDbStats() {
 		dbStatLine := reflect.ValueOf(&dbstat).Elem()
 		newDbData := &DbData{
 			Name:   dbstat.Name,
-			Fields: make(map[string]interface{}),
+			Fields: make(map[string]any),
 		}
 		newDbData.Fields["type"] = "db_stat"
 		for key, value := range dbDataStats {
@@ -330,7 +330,7 @@ func (d *MongodbData) AddColStats() {
 		newColData := &ColData{
 			Name:   colstat.Name,
 			DbName: colstat.DbName,
-			Fields: make(map[string]interface{}),
+			Fields: make(map[string]any),
 		}
 		newColData.Fields["type"] = "col_stat"
 		for key, value := range colDataStats {
@@ -347,7 +347,7 @@ func (d *MongodbData) AddShardHostStats() {
 		hostStatLine := reflect.ValueOf(&hostStat).Elem()
 		newDbData := &DbData{
 			Name:   host,
-			Fields: make(map[string]interface{}),
+			Fields: make(map[string]any),
 		}
 		newDbData.Fields["type"] = "shard_host_stat"
 		for k, v := range shardHostStats {
@@ -364,7 +364,7 @@ func (d *MongodbData) AddTopStats() {
 		topStatLine := reflect.ValueOf(&topStat).Elem()
 		newTopStatData := &DbData{
 			Name:   topStat.CollectionName,
-			Fields: make(map[string]interface{}),
+			Fields: make(map[string]any),
 		}
 		newTopStatData.Fields["type"] = "top_stat"
 		for key, value := range topDataStats {
@@ -429,33 +429,33 @@ func (d *MongodbData) addStat(statLine reflect.Value, stats map[string]string) {
 	}
 }
 
-func (d *MongodbData) add(key string, val interface{}) {
+func (d *MongodbData) add(key string, val any) {
 	d.Fields[key] = val
 }
 
 func (d *MongodbData) flush(slist *types.SampleList, tags map[string]string) {
 	slist.PushSamples(inputName, d.Fields, d.Tags)
-	d.Fields = make(map[string]interface{})
+	d.Fields = make(map[string]any)
 
 	for _, db := range d.DbData {
 		d.Tags["db_name"] = db.Name
 		slist.PushSamples("mongodb_db_stats", db.Fields, d.Tags)
-		db.Fields = make(map[string]interface{})
+		db.Fields = make(map[string]any)
 	}
 	for _, col := range d.ColData {
 		d.Tags["collection"] = col.Name
 		d.Tags["db_name"] = col.DbName
 		slist.PushSamples("mongodb_collstats", col.Fields, d.Tags)
-		col.Fields = make(map[string]interface{})
+		col.Fields = make(map[string]any)
 	}
 	for _, host := range d.ShardHostData {
 		d.Tags["hostname"] = host.Name
 		slist.PushSamples("mongodb_shard_stats", host.Fields, d.Tags)
-		host.Fields = make(map[string]interface{})
+		host.Fields = make(map[string]any)
 	}
 	for _, col := range d.TopStatsData {
 		d.Tags["collection"] = col.Name
 		slist.PushSamples("mongodb_top", col.Fields, d.Tags)
-		col.Fields = make(map[string]interface{})
+		col.Fields = make(map[string]any)
 	}
 }

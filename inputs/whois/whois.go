@@ -183,7 +183,7 @@ func (ins *Instance) queryDomain(domain string, slist *types.SampleList) {
 	// 输出解析后的信息
 	if parsedResult.Domain.CreatedDate != "" || parsedResult.Domain.UpdatedDate != "" || parsedResult.Domain.ExpirationDate != "" {
 		var CreatedDate, UpdatedDate, ExpirationDate int64
-		fields := make(map[string]interface{})
+		fields := make(map[string]any)
 		if parsedResult.Domain.CreatedDate != "" {
 			CreatedDate, err = ParseTimeToUTCTimestamp(parsedResult.Domain.CreatedDate)
 			if err != nil {

@@ -274,7 +274,7 @@ func (ins *Instance) count(slist *types.SampleList, basedir string, glob globpat
 				"directory": path,
 			}
 
-			gauge := map[string]interface{}{
+			gauge := map[string]any{
 				"count":      childCount[path],
 				"size_bytes": childSize[path],
 			}

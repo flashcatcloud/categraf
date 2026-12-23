@@ -26,7 +26,7 @@ type aliasesResponse map[string]aliasMapping
 
 // aliasMapping is a mapping of index names to a map of associated alias names where the alias names are keys
 type aliasMapping struct {
-	Aliases map[string]map[string]interface{} `json:"aliases"`
+	Aliases map[string]map[string]any `json:"aliases"`
 }
 
 // IndexStatsShardsResponse defines index stats shards information structure

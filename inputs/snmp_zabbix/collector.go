@@ -28,10 +28,10 @@ type SNMPCollector struct {
 type CollectionResult struct {
 	Agent  string
 	Key    string
-	Value  interface{}
+	Value  any
 	Type   string
 	Tags   map[string]string
-	Fields map[string]interface{}
+	Fields map[string]any
 	Time   time.Time
 	Error  error
 }
@@ -221,7 +221,7 @@ func (c *SNMPCollector) processSingleResult(agent string, item MonitorItem, resu
 		Tags:  c.buildTags(agent, item),
 	}
 
-	var masterValue interface{}
+	var masterValue any
 
 	if result.Error != nil {
 		collectionResult.Error = result.Error
@@ -271,13 +271,13 @@ func (c *SNMPCollector) processSingleResult(agent string, item MonitorItem, resu
 	}
 }
 
-func (c *SNMPCollector) processDependentItems(agent string, dependents []MonitorItem, masterValue interface{}, resultChan chan<- CollectionResult) {
+func (c *SNMPCollector) processDependentItems(agent string, dependents []MonitorItem, masterValue any, resultChan chan<- CollectionResult) {
 	for _, depItem := range dependents {
 		c.processSingleDependentItem(agent, depItem, masterValue, resultChan)
 	}
 }
 
-func (c *SNMPCollector) processSingleDependentItem(agent string, item MonitorItem, inputValue interface{}, resultChan chan<- CollectionResult) {
+func (c *SNMPCollector) processSingleDependentItem(agent string, item MonitorItem, inputValue any, resultChan chan<- CollectionResult) {
 	processedValue := inputValue
 	var err error
 
@@ -366,8 +366,8 @@ func (c *SNMPCollector) bulkGet(client *gosnmp.GoSNMP, oids []string) ([]BulkGet
 	return results, nil
 }
 
-func (c *SNMPCollector) processValue(value interface{}, item MonitorItem) (interface{}, map[string]interface{}, error) {
-	fields := make(map[string]interface{})
+func (c *SNMPCollector) processValue(value any, item MonitorItem) (any, map[string]any, error) {
+	fields := make(map[string]any)
 
 	switch item.ValueType {
 	case "float":
@@ -400,7 +400,7 @@ func (c *SNMPCollector) processValue(value interface{}, item MonitorItem) (inter
 	}
 }
 
-func (c *SNMPCollector) convertSNMPValue(pdu gosnmp.SnmpPDU, item MonitorItem) interface{} {
+func (c *SNMPCollector) convertSNMPValue(pdu gosnmp.SnmpPDU, item MonitorItem) any {
 	hasJsPreprocessing := false
 	hasIpMacPreprocessing := false
 	for _, step := range item.Preprocessing {
@@ -466,7 +466,7 @@ func (c *SNMPCollector) isPrintableString(s string) bool {
 	return true
 }
 
-func (c *SNMPCollector) convertToFloat(value interface{}) (float64, error) {
+func (c *SNMPCollector) convertToFloat(value any) (float64, error) {
 	switch v := value.(type) {
 	case float64:
 		return v, nil
@@ -491,7 +491,7 @@ func (c *SNMPCollector) convertToFloat(value interface{}) (float64, error) {
 	}
 }
 
-func (c *SNMPCollector) convertToUint(value interface{}) (uint64, error) {
+func (c *SNMPCollector) convertToUint(value any) (uint64, error) {
 	switch v := value.(type) {
 	case uint64:
 		return v, nil

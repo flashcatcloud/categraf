@@ -217,13 +217,13 @@ func parseKeyValueString(str string) (map[string]string, error) {
 // Multi-key List elements follow a similar pattern:
 //
 //	list-name[k1=v1]...[kN=vN].
-func parseElement(elem string) ([]interface{}, error) {
+func parseElement(elem string) ([]any, error) {
 	i := strings.Index(elem, "[")
 	if i < 0 {
 		if !idRe.MatchString(elem) {
 			return nil, fmt.Errorf("invalid node name: %q", elem)
 		}
-		return []interface{}{elem}, nil
+		return []any{elem}, nil
 	}
 
 	listName := elem[:i]
@@ -234,7 +234,7 @@ func parseElement(elem string) ([]interface{}, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid path element %s: %v", elem, err)
 	}
-	return []interface{}{listName, keyValuePairs}, nil
+	return []any{listName, keyValuePairs}, nil
 }
 
 // ParseStringPath parses a string path and produces a []interface{} of parsed
@@ -268,13 +268,13 @@ func parseElement(elem string) ([]interface{}, error) {
 // produces:
 //
 //	[]interface{}{"a", "list-name", map[string]string{"k": "v/v"}, "c"}.
-func ParseStringPath(stringPath string) ([]interface{}, error) {
+func ParseStringPath(stringPath string) ([]any, error) {
 	elems, err := splitPath(stringPath)
 	if err != nil {
 		return nil, err
 	}
 
-	var path []interface{}
+	var path []any
 	// Check whether each path element is valid. Parse List key value
 	// pairs.
 	for _, elem := range elems {

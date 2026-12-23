@@ -254,6 +254,6 @@ func (n *netsnmpTranslator) snmpTranslateCall(oid string) (mibName string, oidNu
 	return mibName, oidNum, oidText, conversion, nil
 }
 
-func (n *netsnmpTranslator) SnmpFormatEnum(_ string, _ interface{}, _ bool) (string, error) {
+func (n *netsnmpTranslator) SnmpFormatEnum(_ string, _ any, _ bool) (string, error) {
 	return "", errors.New("not implemented in netsnmp translator")
 }

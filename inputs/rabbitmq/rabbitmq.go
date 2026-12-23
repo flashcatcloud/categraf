@@ -208,7 +208,7 @@ type Queue struct {
 	MessageStats           `json:"message_stats"`
 	Memory                 int64
 	Consumers              int64
-	ConsumerUtilisation    interface{} `json:"consumer_utilisation"`
+	ConsumerUtilisation    any `json:"consumer_utilisation"`
 	Name                   string
 	Node                   string
 	Vhost                  string
@@ -309,26 +309,26 @@ type MemoryResponse struct {
 
 // Memory details
 type Memory struct {
-	ConnectionReaders   int64       `json:"connection_readers"`
-	ConnectionWriters   int64       `json:"connection_writers"`
-	ConnectionChannels  int64       `json:"connection_channels"`
-	ConnectionOther     int64       `json:"connection_other"`
-	QueueProcs          int64       `json:"queue_procs"`
-	QueueSlaveProcs     int64       `json:"queue_slave_procs"`
-	Plugins             int64       `json:"plugins"`
-	OtherProc           int64       `json:"other_proc"`
-	Metrics             int64       `json:"metrics"`
-	MgmtDb              int64       `json:"mgmt_db"`
-	Mnesia              int64       `json:"mnesia"`
-	OtherEts            int64       `json:"other_ets"`
-	Binary              int64       `json:"binary"`
-	MsgIndex            int64       `json:"msg_index"`
-	Code                int64       `json:"code"`
-	Atom                int64       `json:"atom"`
-	OtherSystem         int64       `json:"other_system"`
-	AllocatedUnused     int64       `json:"allocated_unused"`
-	ReservedUnallocated int64       `json:"reserved_unallocated"`
-	Total               interface{} `json:"total"`
+	ConnectionReaders   int64 `json:"connection_readers"`
+	ConnectionWriters   int64 `json:"connection_writers"`
+	ConnectionChannels  int64 `json:"connection_channels"`
+	ConnectionOther     int64 `json:"connection_other"`
+	QueueProcs          int64 `json:"queue_procs"`
+	QueueSlaveProcs     int64 `json:"queue_slave_procs"`
+	Plugins             int64 `json:"plugins"`
+	OtherProc           int64 `json:"other_proc"`
+	Metrics             int64 `json:"metrics"`
+	MgmtDb              int64 `json:"mgmt_db"`
+	Mnesia              int64 `json:"mnesia"`
+	OtherEts            int64 `json:"other_ets"`
+	Binary              int64 `json:"binary"`
+	MsgIndex            int64 `json:"msg_index"`
+	Code                int64 `json:"code"`
+	Atom                int64 `json:"atom"`
+	OtherSystem         int64 `json:"other_system"`
+	AllocatedUnused     int64 `json:"allocated_unused"`
+	ReservedUnallocated int64 `json:"reserved_unallocated"`
+	Total               any   `json:"total"`
 }
 
 // Error response
@@ -401,7 +401,7 @@ func (ins *Instance) requestEndpoint(u string) ([]byte, error) {
 	return io.ReadAll(resp.Body)
 }
 
-func (ins *Instance) requestJSON(u string, target interface{}) error {
+func (ins *Instance) requestJSON(u string, target any) error {
 	buf, err := ins.requestEndpoint(u)
 	if err != nil {
 		return err
@@ -447,7 +447,7 @@ func gatherOverview(ins *Instance, slist *types.SampleList) {
 
 	tags := map[string]string{"url": ins.URL}
 
-	fields := map[string]interface{}{
+	fields := map[string]any{
 		"overview_messages":                  overview.QueueTotals.Messages,
 		"overview_messages_ready":            overview.QueueTotals.MessagesReady,
 		"overview_messages_unacked":          overview.QueueTotals.MessagesUnacknowledged,
@@ -496,7 +496,7 @@ func gatherExchanges(ins *Instance, slist *types.SampleList) {
 			// "auto_delete": strconv.FormatBool(exchange.AutoDelete),
 		}
 
-		fields := map[string]interface{}{
+		fields := map[string]any{
 			"exchange_messages_publish_in":       exchange.MessageStats.PublishIn,
 			"exchange_messages_publish_in_rate":  exchange.MessageStats.PublishInDetails.Rate,
 			"exchange_messages_publish_out":      exchange.MessageStats.PublishOut,
@@ -550,7 +550,7 @@ func gatherFederationLinks(ins *Instance, slist *types.SampleList) {
 			tags["upstream_queue"] = link.UpstreamQueue
 		}
 
-		fields := map[string]interface{}{
+		fields := map[string]any{
 			"federation_acks_uncommitted":           link.LocalChannel.AcksUncommitted,
 			"federation_consumers":                  link.LocalChannel.ConsumerCount,
 			"federation_messages_unacknowledged":    link.LocalChannel.MessagesUnacknowledged,
@@ -605,7 +605,7 @@ func gatherNodes(ins *Instance, slist *types.SampleList) {
 			tags := map[string]string{"url": ins.URL}
 			tags["node"] = node.Name
 
-			fields := map[string]interface{}{
+			fields := map[string]any{
 				"node_disk_free":                 node.DiskFree,
 				"node_disk_free_limit":           node.DiskFreeLimit,
 				"node_disk_free_alarm":           boolToInt(node.DiskFreeAlarm),
@@ -669,7 +669,7 @@ func gatherNodes(ins *Instance, slist *types.SampleList) {
 				switch v := memory.Memory.Total.(type) {
 				case float64:
 					fields["node_mem_total"] = int64(v)
-				case map[string]interface{}:
+				case map[string]any:
 					var foundEstimator bool
 					for _, estimator := range []string{"rss", "allocated", "erlang"} {
 						if x, found := v[estimator]; found {
@@ -746,7 +746,7 @@ func gatherQueues(ins *Instance, slist *types.SampleList) {
 			// "auto_delete": strconv.FormatBool(queue.AutoDelete),
 		}
 
-		fields := map[string]interface{}{
+		fields := map[string]any{
 			// common information
 			"queue_consumers":                queue.Consumers,
 			"queue_consumer_utilisation":     queue.ConsumerUtilisation,

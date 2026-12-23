@@ -1,5 +1,4 @@
 //go:build !windows
-// +build !windows
 
 // Copyright 2021 The Prometheus Authors
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -98,7 +97,7 @@ type Config struct {
 	Modules map[string]IPMIConfig `yaml:"modules"`
 
 	// Catches all undefined fields and must be empty after parsing.
-	XXX map[string]interface{} `yaml:",inline"`
+	XXX map[string]any `yaml:",inline"`
 }
 
 // SafeConfig wraps Config for concurrency-safe operations.
@@ -123,14 +122,14 @@ type IPMIConfig struct {
 	CustomArgs       map[CollectorName][]string `toml:"custom_args"`
 
 	// Catches all undefined fields and must be empty after parsing.
-	XXX map[string]interface{} `toml:",inline"`
+	XXX map[string]any `toml:",inline"`
 }
 
 var defaultConfig = IPMIConfig{
 	Collectors: []CollectorName{IPMICollectorName, DCMICollectorName, BMCCollectorName, ChassisCollectorName},
 }
 
-func checkOverflow(m map[string]interface{}, ctx string) error {
+func checkOverflow(m map[string]any, ctx string) error {
 	if len(m) > 0 {
 		var keys []string
 		for k := range m {

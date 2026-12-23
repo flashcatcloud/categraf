@@ -507,7 +507,7 @@ func (e *clickhouseError) Error() string {
 	return fmt.Sprintf("received error code %d: %s", e.StatusCode, e.body)
 }
 
-func (ins *Instance) execQuery(address *url.URL, query string, i interface{}) error {
+func (ins *Instance) execQuery(address *url.URL, query string, i any) error {
 	q := address.Query()
 	q.Set("query", query+" FORMAT JSON")
 	address.RawQuery = q.Encode()

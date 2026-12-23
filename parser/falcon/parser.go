@@ -24,11 +24,11 @@ import (
 // ]
 
 type Sample struct {
-	Endpoint  string      `json:"endpoint"`
-	Metric    string      `json:"metric"`
-	Timestamp int64       `json:"timestamp"`
-	Value     interface{} `json:"value"`
-	Tags      string      `json:"tags"`
+	Endpoint  string `json:"endpoint"`
+	Metric    string `json:"metric"`
+	Timestamp int64  `json:"timestamp"`
+	Value     any    `json:"value"`
+	Tags      string `json:"tags"`
 }
 
 type Parser struct{}

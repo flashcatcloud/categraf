@@ -20,7 +20,7 @@ import (
 type Metric struct {
 	Metric       string            `json:"metric"`
 	Timestamp    int64             `json:"timestamp"`
-	ValueUnTyped interface{}       `json:"value"`
+	ValueUnTyped any               `json:"value"`
 	Value        float64           `json:"-"`
 	Tags         map[string]string `json:"tags"`
 }

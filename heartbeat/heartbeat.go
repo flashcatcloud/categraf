@@ -149,7 +149,7 @@ func (w *Worker) work(ctx context.Context, ps *system.SystemPS) {
 
 	shortVersion := version()
 	hostIP := snapshot.GetHostIP()
-	data := map[string]interface{}{
+	data := map[string]any{
 		"agent_version": shortVersion,
 		"os":            runtime.GOOS,
 		"arch":          runtime.GOARCH,

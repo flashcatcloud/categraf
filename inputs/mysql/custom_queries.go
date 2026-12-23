@@ -56,7 +56,7 @@ func (ins *Instance) gatherOneQuery(slist *types.SampleList, db *sql.DB, globalT
 
 	for rows.Next() {
 		columns := make([]sql.RawBytes, len(cols))
-		columnPointers := make([]interface{}, len(cols))
+		columnPointers := make([]any, len(cols))
 		for i := range columns {
 			columnPointers[i] = &columns[i]
 		}

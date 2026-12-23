@@ -403,7 +403,7 @@ func importMetric(r io.Reader, sList *types.SampleList, addr string) {
 			"pool": pool,
 			"url":  addr,
 		}
-		fields := make(map[string]interface{})
+		fields := make(map[string]any)
 		for k, v := range stats[pool] {
 			fields[strings.ReplaceAll(k, " ", "_")] = v
 		}

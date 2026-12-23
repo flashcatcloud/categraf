@@ -52,7 +52,7 @@ func TestNestedJSONLeafAliases(t *testing.T) {
 		Prefix: originTestPath(t, "", "/system"),
 		Update: []*gnmiLib.Update{{Path: &gnmiLib.Path{}, Val: jsonTestValue(`{"state":{"voltage":2,"current":3}}`, true)}},
 	}}, nil)
-	values := make(map[string]interface{})
+	values := make(map[string]any)
 	for _, sample := range list.PopBackAll() {
 		values[sample.Metric] = sample.Value
 	}

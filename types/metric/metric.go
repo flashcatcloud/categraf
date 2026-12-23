@@ -21,7 +21,7 @@ type metric struct {
 func New(
 	name string,
 	tags map[string]string,
-	fields map[string]interface{},
+	fields map[string]any,
 	tm time.Time,
 	tp ...types.ValueType,
 ) types.Metric {
@@ -104,8 +104,8 @@ func (m *metric) TagList() []*types.Tag {
 	return m.tags
 }
 
-func (m *metric) Fields() map[string]interface{} {
-	fields := make(map[string]interface{}, len(m.fields))
+func (m *metric) Fields() map[string]any {
+	fields := make(map[string]any, len(m.fields))
 	for _, field := range m.fields {
 		fields[field.Key] = field.Value
 	}
@@ -186,7 +186,7 @@ func (m *metric) RemoveTag(key string) {
 	}
 }
 
-func (m *metric) AddField(key string, value interface{}) {
+func (m *metric) AddField(key string, value any) {
 	for i, field := range m.fields {
 		if key == field.Key {
 			m.fields[i] = &types.Field{Key: key, Value: convertField(value)}
@@ -205,7 +205,7 @@ func (m *metric) HasField(key string) bool {
 	return false
 }
 
-func (m *metric) GetField(key string) (interface{}, bool) {
+func (m *metric) GetField(key string) (any, bool) {
 	for _, field := range m.fields {
 		if field.Key == key {
 			return field.Value, true
@@ -271,7 +271,7 @@ func (m *metric) Drop() {
 }
 
 // Convert field to a supported type or nil if unconvertible
-func convertField(v interface{}) interface{} {
+func convertField(v any) any {
 	switch v := v.(type) {
 	case float64:
 		return v

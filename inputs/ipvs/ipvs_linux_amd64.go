@@ -56,7 +56,7 @@ func (i *IPVS) Gather(slist *types.SampleList) {
 		return
 	}
 	for _, s := range services {
-		fields := map[string]interface{}{
+		fields := map[string]any{
 			"connections": s.Stats.Connections,
 			"pkts_in":     s.Stats.PacketsIn,
 			"pkts_out":    s.Stats.PacketsOut,
@@ -75,7 +75,7 @@ func (i *IPVS) Gather(slist *types.SampleList) {
 		}
 
 		for _, d := range destinations {
-			fields := map[string]interface{}{
+			fields := map[string]any{
 				"active_connections":   d.ActiveConnections,
 				"inactive_connections": d.InactiveConnections,
 				"connections":          d.Stats.Connections,

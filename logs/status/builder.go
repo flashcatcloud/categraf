@@ -181,8 +181,8 @@ func (b *Builder) toString(status *logsconfig.LogStatus) string {
 }
 
 // toDictionary returns a representation of the configuration.
-func (b *Builder) toDictionary(c *logsconfig.LogsConfig) map[string]interface{} {
-	dictionary := make(map[string]interface{})
+func (b *Builder) toDictionary(c *logsconfig.LogsConfig) map[string]any {
+	dictionary := make(map[string]any)
 	switch c.Type {
 	case logsconfig.TCPType, logsconfig.UDPType:
 		dictionary["Port"] = c.Port

@@ -214,7 +214,7 @@ func (ins *Instance) nativeGather(slist *types.SampleList, target string) {
 
 	labels := map[string]string{"target": target}
 
-	fields := map[string]interface{}{}
+	fields := map[string]any{}
 
 	defer func() {
 		for field, value := range fields {

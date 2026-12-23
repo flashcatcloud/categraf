@@ -52,7 +52,7 @@ func newPodUnmarshaller() *podUnmarshaller {
 }
 
 // unmarshal is a drop-in replacement for json.Unmarshall
-func (pu *podUnmarshaller) unmarshal(data []byte, v interface{}) error {
+func (pu *podUnmarshaller) unmarshal(data []byte, v any) error {
 	return pu.jsonConfig.Unmarshal(data, v)
 }
 

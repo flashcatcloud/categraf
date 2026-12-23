@@ -98,8 +98,8 @@ func HandleGaugeCounter(defaultPrefix string, m *dto.Metric, tags map[string]str
 	}
 }
 
-func getNameAndValue(m *dto.Metric, metricName string) map[string]interface{} {
-	fields := make(map[string]interface{})
+func getNameAndValue(m *dto.Metric, metricName string) map[string]any {
+	fields := make(map[string]any)
 	if m.Gauge != nil {
 		if !math.IsNaN(m.GetGauge().GetValue()) {
 			fields[metricName] = m.GetGauge().GetValue()
