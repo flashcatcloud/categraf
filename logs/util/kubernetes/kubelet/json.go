@@ -8,6 +8,7 @@
 package kubelet
 
 import (
+	"slices"
 	"time"
 	"unsafe"
 
@@ -69,25 +70,7 @@ func (pu *podUnmarshaller) filteringDecoder(ptr unsafe.Pointer, iter *jsoniter.I
 		pod := &kubernetes.Pod{}
 		iter.ReadVal(pod)
 
-		// Quick exit when expiration is disabled and for running/pending containers
-		if pu.podExpirationDuration == 0 || pod.Status.Phase == "Running" || pod.Status.Phase == "Pending" {
-			p.Items = append(p.Items, pod)
-			return true
-		}
-
-		// Only keep terminated pods where at least one container
-		// terminated after the cutoffTime
-		expired := true
-		for _, ctr := range pod.Status.Containers {
-			if ctr.State.Terminated == nil ||
-				ctr.State.Terminated.FinishedAt.IsZero() ||
-				ctr.State.Terminated.FinishedAt.After(cutoffTime) {
-				expired = false
-				break
-			}
-		}
-
-		if !expired {
+		if pu.podExpirationDuration == 0 || !isExpired(&pod.Status, cutoffTime) {
 			p.Items = append(p.Items, pod)
 		}
 		return true
@@ -108,4 +91,26 @@ func (pu *podUnmarshaller) filteringDecoder(ptr unsafe.Pointer, iter *jsoniter.I
 		}
 		return true
 	})
+}
+
+// isExpired reports whether a pod is over and all its containers, including
+// init containers and native sidecars, terminated before the cutoffTime.
+func isExpired(status *kubernetes.Status, cutoffTime time.Time) bool {
+	if status.Phase == "Running" || status.Phase == "Pending" {
+		return false
+	}
+	// AllContainers is only filled in after decoding
+	for _, ctr := range slices.Concat(status.InitContainers, status.Containers) {
+		// A container that never started has no logs to collect. It stays
+		// waiting forever when an init container fails.
+		if ctr.IsPending() {
+			continue
+		}
+		if ctr.State.Terminated == nil ||
+			ctr.State.Terminated.FinishedAt.IsZero() ||
+			ctr.State.Terminated.FinishedAt.After(cutoffTime) {
+			return false
+		}
+	}
+	return true
 }

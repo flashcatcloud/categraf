@@ -79,7 +79,7 @@ metadata:
 
 #### 已终止 Pod 的采集时限
 
-Pod 的业务容器全部终止超过 `kubernetes_pod_expiration_duration` 秒后，采集器移除该 Pod 的日志源并停止读取，运行中和等待中的 Pod 不受影响。
+Pod 的容器（含 init 容器和原生 sidecar）全部终止超过 `kubernetes_pod_expiration_duration` 秒后，采集器移除该 Pod 的日志源并停止读取，运行中和等待中的 Pod 不受影响。
 
 | 配置 | 采集时限 |
 | --- | --- |
