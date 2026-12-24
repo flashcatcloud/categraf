@@ -24,7 +24,7 @@ func TestSupervisorXMLRPCIPv4(t *testing.T) {
 			if err := ins.Init(); err != nil {
 				t.Fatal(err)
 			}
-			defer ins.rpcClient.Close()
+			defer ins.Drop()
 			if value == "true" {
 				t.Setenv("PREFER_IPV4_STACK", "false")
 			}

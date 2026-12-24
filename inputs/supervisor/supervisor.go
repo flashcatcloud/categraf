@@ -1,10 +1,12 @@
 package supervisor
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/http"
 	"net/url"
+	"sync"
 
 	"github.com/kolo/xmlrpc"
 
@@ -31,7 +33,10 @@ type (
 		MetricsInclude []string `toml:"metrics_include"`
 		MetricsExclude []string `toml:"metrics_exclude"`
 
+		gatherMu    sync.Mutex
 		rpcClient   *xmlrpc.Client
+		transport   *rpcTransport
+		cancel      context.CancelFunc
 		fieldFilter filter.Filter
 	}
 
@@ -75,6 +80,24 @@ func (s *Supervisor) Name() string {
 var _ inputs.SampleGatherer = new(Instance)
 var _ inputs.Input = new(Supervisor)
 var _ inputs.InstancesGetter = new(Supervisor)
+var _ inputs.Dropper = new(Supervisor)
+
+func (s *Supervisor) Drop() {
+	for _, ins := range s.Instances {
+		ins.Drop()
+	}
+}
+
+// xmlrpc.Client does not expose a context on Call. Tie both the request and
+// response body to the instance lifetime so Drop can interrupt either one.
+type rpcTransport struct {
+	*http.Transport
+	ctx context.Context
+}
+
+func (t *rpcTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return t.Transport.RoundTrip(req.WithContext(t.ctx))
+}
 
 func (s *Supervisor) GetInstances() []inputs.Instance {
 	ret := make([]inputs.Instance, len(s.Instances))
@@ -88,41 +111,72 @@ func (ins *Instance) Init() error {
 	if ins.Url == "" {
 		return types.ErrInstancesEmpty
 	}
-	var err error
-	// Initializing XML-RPC client
-	ins.rpcClient, err = xmlrpc.NewClient(ins.Url, ins.FamilyPolicy().HTTPTransport(http.DefaultTransport.(*http.Transport)))
-	if err != nil {
-		return fmt.Errorf("XML-RPC client initialization failed: %w", err)
-	}
-	// Setting filter for additional metrics
-	ins.fieldFilter, err = filter.NewIncludeExcludeFilter(ins.MetricsInclude, ins.MetricsExclude)
+	fieldFilter, err := filter.NewIncludeExcludeFilter(ins.MetricsInclude, ins.MetricsExclude)
 	if err != nil {
 		return fmt.Errorf("metrics filter setup failed: %w", err)
 	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	ins.FamilyPolicy().ConfigureHTTPTransport(transport)
+	ctx, cancel := context.WithCancel(context.Background())
+	rt := &rpcTransport{Transport: transport, ctx: ctx}
+	client, err := xmlrpc.NewClient(ins.Url, rt)
+	if err != nil {
+		cancel()
+		return fmt.Errorf("XML-RPC client initialization failed: %w", err)
+	}
+	ins.fieldFilter = fieldFilter
+	ins.transport, ins.cancel, ins.rpcClient = rt, cancel, client
 	return nil
 }
 
+func (ins *Instance) Drop() {
+	if ins.cancel == nil {
+		return // Init failed or was skipped.
+	}
+	// Stop HTTP first. Closing the XML-RPC codec while a call is handing
+	// its response to the reader can leave the caller blocked forever.
+	ins.cancel()
+	ins.gatherMu.Lock()
+	defer ins.gatherMu.Unlock()
+	if ins.rpcClient != nil {
+		_ = ins.rpcClient.Close()
+		ins.transport.CloseIdleConnections()
+		ins.rpcClient = nil
+	}
+}
+
+func (ins *Instance) call(method string, reply any) bool {
+	err := ins.rpcClient.Call(method, nil, reply)
+	if ins.transport.ctx.Err() != nil {
+		return false // Normal shutdown, not a collection error.
+	}
+	if err != nil {
+		logx.Errorf("%s failed: %v", method, err)
+		return false
+	}
+	return true
+}
+
 func (ins *Instance) Gather(slist *types.SampleList) {
+	ins.gatherMu.Lock()
+	defer ins.gatherMu.Unlock()
+	if ins.rpcClient == nil || ins.transport.ctx.Err() != nil {
+		return
+	}
 	// API call to get information about all running processes
 	var rawProcessData []processInfo
-	err := ins.rpcClient.Call("supervisor.getAllProcessInfo", nil, &rawProcessData)
-	if err != nil {
-		logx.Errorf("failed to get processes info: %v", err)
+	if !ins.call("supervisor.getAllProcessInfo", &rawProcessData) {
 		return
 	}
 
 	// API call to get information about instance status
 	var status supervisorInfo
-	err = ins.rpcClient.Call("supervisor.getState", nil, &status)
-	if err != nil {
-		logx.Errorf("failed to get processes info: %v", err)
+	if !ins.call("supervisor.getState", &status) {
 		return
 	}
 
 	// API call to get identification string
-	err = ins.rpcClient.Call("supervisor.getIdentification", nil, &status.Ident)
-	if err != nil {
-		logx.Errorf("failed to get instance identification: %v", err)
+	if !ins.call("supervisor.getIdentification", &status.Ident) {
 		return
 	}
 
