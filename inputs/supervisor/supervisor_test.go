@@ -40,6 +40,7 @@ func TestGatherLargeExitStatus(t *testing.T) {
 	if err := ins.Init(); err != nil {
 		t.Fatal(err)
 	}
+	defer ins.rpcClient.Close()
 	slist := types.NewSampleList()
 	ins.Gather(slist)
 
