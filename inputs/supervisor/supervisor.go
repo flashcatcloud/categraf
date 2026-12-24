@@ -47,7 +47,7 @@ type (
 		StdoutLogfile string `xmlrpc:"stdout_logfile"`
 		StderrLogfile string `xmlrpc:"stderr_logfile"`
 		SpawnErr      string `xmlrpc:"spawnerr"`
-		ExitStatus    int8   `xmlrpc:"exitstatus"`
+		ExitStatus    int32  `xmlrpc:"exitstatus"`
 		Pid           int32  `xmlrpc:"pid"`
 	}
 
