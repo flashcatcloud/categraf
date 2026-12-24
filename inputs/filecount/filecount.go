@@ -288,8 +288,10 @@ func (ins *Instance) count(slist *types.SampleList, basedir string, glob globpat
 		if *ins.Recursive {
 			childCount[parent] += childCount[path]
 			childSize[parent] += childSize[path]
-			if oldestFileTimestamp[parent] == 0 || oldestFileTimestamp[parent] > oldestFileTimestamp[path] {
-				oldestFileTimestamp[parent] = oldestFileTimestamp[path]
+			// 0 means that no file matched in this subdirectory
+			if oldest := oldestFileTimestamp[path]; oldest != 0 &&
+				(oldestFileTimestamp[parent] == 0 || oldestFileTimestamp[parent] > oldest) {
+				oldestFileTimestamp[parent] = oldest
 			}
 			if newestFileTimestamp[parent] == 0 || newestFileTimestamp[parent] < newestFileTimestamp[path] {
 				newestFileTimestamp[parent] = newestFileTimestamp[path]
