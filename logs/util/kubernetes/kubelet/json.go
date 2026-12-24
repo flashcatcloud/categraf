@@ -8,10 +8,12 @@
 package kubelet
 
 import (
+	"slices"
 	"time"
 	"unsafe"
 
 	jsoniter "github.com/json-iterator/go"
+	"github.com/modern-go/reflect2"
 
 	"flashcat.cloud/categraf/pkg/kubernetes"
 )
@@ -23,8 +25,8 @@ var jsonConfig = jsoniter.Config{
 	ObjectFieldMustBeSimpleString: true,
 }
 
-// podUnmarshaller handles unmarshalling and filtering the podlist contents
-// according to the kubernetes_pod_expiration_duration setting. It uses jsoniter
+// podUnmarshaller handles unmarshalling the podlist contents, filtering
+// out pods terminated for longer than podExpirationDuration. It uses jsoniter
 // under the hood, with a custom decoder.
 type podUnmarshaller struct {
 	jsonConfig            jsoniter.API
@@ -32,23 +34,27 @@ type podUnmarshaller struct {
 	timeNowFunction       func() time.Time // Allows to mock time in tests
 }
 
-func newPodUnmarshaller() *podUnmarshaller {
+// newPodUnmarshaller keeps all terminated pods when podExpirationDuration is zero
+func newPodUnmarshaller(podExpirationDuration time.Duration) *podUnmarshaller {
 	pu := &podUnmarshaller{
-		podExpirationDuration: 15 * 60 * time.Second, // ("kubernetes_pod_expiration_duration") * time.Second,
+		jsonConfig:            jsonConfig.Froze(),
+		podExpirationDuration: podExpirationDuration,
 		timeNowFunction:       time.Now,
 	}
-
-	if pu.podExpirationDuration > 0 {
-		jsoniter.RegisterTypeDecoderFunc("kubelet.PodList", pu.filteringDecoder)
-	} else {
-		// Force-unregister for unit tests to pick up the right state
-		jsoniter.RegisterTypeDecoder("kubelet.PodList", nil)
-	}
-
-	// Build a new frozen config to invalidate type decoder cache
-	pu.jsonConfig = jsonConfig.Froze()
+	// Bind to the Go type rather than its name, so a moved or renamed type
+	// cannot silently bypass the filter.
+	pu.jsonConfig.RegisterExtension(jsoniter.DecoderExtension{
+		reflect2.TypeOf(kubernetes.PodList{}): podListDecoder(pu.filteringDecoder),
+	})
 
 	return pu
+}
+
+// podListDecoder adapts a function to jsoniter.ValDecoder
+type podListDecoder func(ptr unsafe.Pointer, iter *jsoniter.Iterator)
+
+func (d podListDecoder) Decode(ptr unsafe.Pointer, iter *jsoniter.Iterator) {
+	d(ptr, iter)
 }
 
 // unmarshal is a drop-in replacement for json.Unmarshall
@@ -64,25 +70,7 @@ func (pu *podUnmarshaller) filteringDecoder(ptr unsafe.Pointer, iter *jsoniter.I
 		pod := &kubernetes.Pod{}
 		iter.ReadVal(pod)
 
-		// Quick exit for running/pending containers
-		if pod.Status.Phase == "Running" || pod.Status.Phase == "Pending" {
-			p.Items = append(p.Items, pod)
-			return true
-		}
-
-		// Only keep terminated pods where at least one container
-		// terminated after the cutoffTime
-		expired := true
-		for _, ctr := range pod.Status.Containers {
-			if ctr.State.Terminated == nil ||
-				ctr.State.Terminated.FinishedAt.IsZero() ||
-				ctr.State.Terminated.FinishedAt.After(cutoffTime) {
-				expired = false
-				break
-			}
-		}
-
-		if !expired {
+		if pu.podExpirationDuration == 0 || !isExpired(&pod.Status, cutoffTime) {
 			p.Items = append(p.Items, pod)
 		}
 		return true
@@ -90,7 +78,10 @@ func (pu *podUnmarshaller) filteringDecoder(ptr unsafe.Pointer, iter *jsoniter.I
 
 	iter.ReadObjectCB(func(iter *jsoniter.Iterator, field string) bool {
 		if field == "items" {
-			// consider null pod list as an error
+			// Reject a null pod list on purpose: the kubelet may return it
+			// transiently, and accepting it would stop every running tailer.
+			// On a node that really has no pods, the sources of removed pods
+			// are kept until a pod shows up again.
 			if iter.WhatIsNext() == jsoniter.NilValue {
 				return false
 			}
@@ -100,4 +91,26 @@ func (pu *podUnmarshaller) filteringDecoder(ptr unsafe.Pointer, iter *jsoniter.I
 		}
 		return true
 	})
+}
+
+// isExpired reports whether a pod is over and all its containers, including
+// init containers and native sidecars, terminated before the cutoffTime.
+func isExpired(status *kubernetes.Status, cutoffTime time.Time) bool {
+	if status.Phase == "Running" || status.Phase == "Pending" {
+		return false
+	}
+	// AllContainers is only filled in after decoding
+	for _, ctr := range slices.Concat(status.InitContainers, status.Containers) {
+		// A container that never started has no logs to collect. It stays
+		// waiting forever when an init container fails.
+		if ctr.IsPending() {
+			continue
+		}
+		if ctr.State.Terminated == nil ||
+			ctr.State.Terminated.FinishedAt.IsZero() ||
+			ctr.State.Terminated.FinishedAt.After(cutoffTime) {
+			return false
+		}
+	}
+	return true
 }

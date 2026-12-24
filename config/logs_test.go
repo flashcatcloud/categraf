@@ -173,3 +173,29 @@ func TestNewLogSourceNilConfig(t *testing.T) {
 		t.Fatalf("GlobalTags() = %v, want empty", tags)
 	}
 }
+
+func TestPodExpirationDuration(t *testing.T) {
+	previous := Config.Load()
+	t.Cleanup(func() { Config.Store(previous) })
+
+	Config.Store(nil)
+	if got := PodExpirationDuration(); got != 15*time.Minute {
+		t.Errorf("PodExpirationDuration() with nil Config = %v, want 15m", got)
+	}
+	for seconds, want := range map[int]time.Duration{0: 15 * time.Minute, 60: time.Minute, -1: 0} {
+		logs := Logs{Enable: true, KubeConfig: KubeConfig{PodExpirationDuration: seconds}}
+		if err := logs.Validate(); err != nil {
+			t.Errorf("Validate() for %d = %v", seconds, err)
+		}
+		Config.Store(&ConfigType{Logs: logs})
+		if got := PodExpirationDuration(); got != want {
+			t.Errorf("PodExpirationDuration() for %d = %v, want %v", seconds, got, want)
+		}
+	}
+	if maxSeconds := int64(math.MaxInt64) / int64(time.Second); maxSeconds < int64(math.MaxInt) {
+		overflow := Logs{Enable: true, KubeConfig: KubeConfig{PodExpirationDuration: int(maxSeconds + 1)}}
+		if err := overflow.Validate(); err == nil {
+			t.Error("Validate() accepted an overflowing duration")
+		}
+	}
+}

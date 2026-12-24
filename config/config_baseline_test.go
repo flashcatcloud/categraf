@@ -16,6 +16,7 @@ import (
 // on 8d295579. Hash each section separately to avoid copying sample credentials.
 // The Logs row was refreshed after merging #1544, which only added empty fields.
 // The Log row was refreshed when log.level was added to conf/config.toml.
+// The Logs row was refreshed when kubernetes_pod_expiration_duration was added.
 func TestStartupBaseline(t *testing.T) {
 	c, err := (options{dir: "../conf"}).read()
 	if err != nil {
