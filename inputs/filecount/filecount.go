@@ -254,7 +254,7 @@ func (ins *Instance) count(slist *types.SampleList, basedir string, glob globpat
 			parent := filepath.Dir(path)
 			childCount[parent]++
 			childSize[parent] += file.Size()
-			if oldestFileTimestamp[parent] == 0 || oldestFileTimestamp[parent] > file.ModTime().UnixNano() {
+			if oldest, ok := oldestFileTimestamp[parent]; !ok || oldest > file.ModTime().UnixNano() {
 				oldestFileTimestamp[parent] = file.ModTime().UnixNano()
 			}
 			if newestFileTimestamp[parent] == 0 || newestFileTimestamp[parent] < file.ModTime().UnixNano() {
@@ -288,8 +288,11 @@ func (ins *Instance) count(slist *types.SampleList, basedir string, glob globpat
 		if *ins.Recursive {
 			childCount[parent] += childCount[path]
 			childSize[parent] += childSize[path]
-			if oldestFileTimestamp[parent] == 0 || oldestFileTimestamp[parent] > oldestFileTimestamp[path] {
-				oldestFileTimestamp[parent] = oldestFileTimestamp[path]
+			// a subdirectory without a matching file has no entry, 0 is a valid mtime
+			if oldest, ok := oldestFileTimestamp[path]; ok {
+				if current, exists := oldestFileTimestamp[parent]; !exists || oldest < current {
+					oldestFileTimestamp[parent] = oldest
+				}
 			}
 			if newestFileTimestamp[parent] == 0 || newestFileTimestamp[parent] < newestFileTimestamp[path] {
 				newestFileTimestamp[parent] = newestFileTimestamp[path]
