@@ -122,3 +122,50 @@ type="json"`), 0600); err != nil {
 		t.Fatal("expected a preview error when trace cannot be written")
 	}
 }
+
+func TestFormatExamples(t *testing.T) {
+	data, err := os.ReadFile("../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := regexp.MustCompile("(?s)```toml\\s+(\\[logs\\.pipelines\\.app_logfmt\\].*?)```").FindSubmatch(data)
+	if block == nil {
+		t.Fatal("missing format examples")
+	}
+	dir := t.TempDir()
+	config := append([]byte("[logs]\nsend_type='http'\n"), block[1]...)
+	if err := os.WriteFile(filepath.Join(dir, "logs.toml"), config, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, input, want string }{
+		{"app_logfmt", `lvl=ERROR msg="order failed" token=SECRET`, "order failed"},
+		{"app_logfmt", `msg="first" token=SECRET msg=second`, ""},
+		{"audit_csv", `2026-12-24T09:00:00Z,web,"action=""open file"" token=SECRET"`, "open file"},
+		{"audit_csv", `2026-12-24T09:00:00Z,web,action=ok action=SECRET`, ""},
+		{"access_dissect", `127.0.0.1 - - [24/Dec/2026:09:00:00 +0800] "GET /api HTTP/1.1" 503 12`, "/api"},
+		{"access_dissect", "SECRET", ""},
+		{"web_error", "2026/12/24 09:00:00 [error] 123#456: *7 upstream timeout", "upstream timeout"},
+		{"web_error", "SECRET", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out, diag bytes.Buffer
+			code := Run([]string{"test", "--configs", dir, "--pipeline", tc.name, "--verbose"}, strings.NewReader(tc.input), &out, &diag)
+			if code != 0 || !strings.Contains(diag.String(), "step[0]") || strings.Contains(out.String()+diag.String(), "SECRET") {
+				t.Fatalf("code=%d trace=%s", code, diag.String())
+			}
+			if tc.want == "" {
+				if out.Len() > 0 {
+					t.Fatal("invalid input emitted data")
+				}
+				return
+			}
+			var got map[string]any
+			if err := json.Unmarshal(out.Bytes(), &got); err != nil || got["message"] != tc.want {
+				t.Fatal(got, err)
+			}
+			if tc.name == "access_dissect" && (got["http_status"] != "503" || got["method"] != "GET" || got["timestamp"] != float64(1798074000000)) {
+				t.Fatal(got)
+			}
+		})
+	}
+}

@@ -247,3 +247,62 @@ Pod 可使用 `categraf/logs.stdout.pipeline: "safe_json"`，容器级 `categraf
 `categraf_logs_processor_events_total` 和 `categraf_logs_processor_dropped_total` 只统计绑定了处理链的采集项，包含进入链之前被整行规则过滤的事件。计算丢弃率时，分母应包含 `kept`、`unmatched` 和 `dropped`。
 
 敏感链使用显式导出，解析异常、超限或缺失安全正文会丢弃。`mask` 仅替换指定字段，`msg` 内的自由文本要另配 `mask_sequences`。发送层按顺序确认位点，HTTP 不可重试错误会阻塞后续确认。首次确认前，若文件项因处理链配置错误暂停，在同一进程内修复并重载时会保留原起读位置，前提是采集项 ID、路径、起读模式和文件身份不变。移除采集项会清理该内存记录。默认 `end` 模式下，冷重启仍可能跳过首次确认前的内容。详见[处理链设计、样例和重启边界](../docs/issue-1562-log-processors-plan.md)。
+
+### 单行日志解析
+
+以下处理链可放入 `logs.toml`，通过文件项的 `pipeline` 或 Pod 注解引用。每步默认读 `@raw`，也可用 `source` 读取已提取的字符串。`target` 默认写到工作区根，指定路径时写入整个解析对象。`overwrite = false` 保护已存在的目标。解析失败时不发布半条记录，普通链按 `on_error` 处理，敏感链丢弃。格式未匹配时默认继续，也可设置 `on_unmatched = "drop"`。
+
+```toml
+[logs.pipelines.app_logfmt]
+sensitive = true
+processors = [
+  { type = "logfmt" },
+  { type = "mutate", remove = ["token"] },
+  { type = "standard", message = "msg", level = "lvl" },
+]
+
+[logs.pipelines.audit_csv]
+sensitive = true
+processors = [
+  { type = "csv", columns = ["ts", "app", "detail"] },
+  { type = "kv", source = "detail", quote = '"', target = "@tmp.kv" },
+  { type = "standard", message = "@tmp.kv.action", timestamp = "ts" },
+]
+
+[logs.pipelines.access_dissect]
+sensitive = true
+processors = [
+  { type = "dissect", pattern = '%{client_ip} - - [%{ts}] "%{method} %{path} %{proto}" %{status} %{bytes}', on_unmatched = "drop" },
+  { type = "standard", message = "path", timestamp = "ts", timestamp_format = "02/Jan/2006:15:04:05 -0700" },
+]
+[logs.pipelines.access_dissect.export]
+fields = { http_status = "status", method = "method" }
+
+[logs.pipelines.web_error]
+sensitive = true
+processors = [
+  { type = "preset", name = "nginx_error", on_unmatched = "drop" },
+  { type = "standard", message = "msg", level = "level" },
+]
+```
+
+```sh
+echo 'lvl=ERROR msg="order failed" token=private' | categraf logs test --configs conf --pipeline app_logfmt --verbose
+echo '2026-12-24T09:00:00Z,web,"action=""open file"" code=200"' | categraf logs test --configs conf --pipeline audit_csv
+```
+
+- `logfmt` 和 `kv` 的键是字面量，值均为字符串。重复键报 `parse_error`，数值比较前请用 `mutate.convert`。`logfmt` 支持双引号及 JSON 转义，裸键和空值都得到空字符串。
+- `kv` 默认按空白分段，按第一个 `=` 分隔键值。`field_split` 和 `value_split` 可改为非空且不冲突的字面量。可选 `quote` 为单引号或双引号，反斜杠可转义引号和自身。`trim_key`、`trim_value` 指定两端要去除的字符集。忽略没有分隔符的片段，整行无键值对时记 `unmatched`。
+- `csv` 按单条记录处理，拒绝换行，双引号内的 `""` 表示一个引号。`columns` 必填且列名唯一。`separator` 默认逗号，限单个 ASCII 字符。`trim_space = true` 去除字段首尾空白。`on_column_mismatch` 默认 `error`，`truncate` 仅容许多列，`pad_empty` 仅容许缺列并填充空字符串。输入列数和声明列数均受 `max_fields` 限制。
+- `dissect` 从左到右匹配字面分隔符。`%{http.code}` 写嵌套字段，`%{["http.code"]}` 写字面量键，`%{@tmp.x}` 直接写临时路径，`%{}` 跳过。`%{a->}` 跳过紧随其后的重复分隔符，`%{+a}` 用空格追加，`%{+a/-}` 用短横线追加。相邻占位符必须由字面量隔开。
+
+`preset` 只提取字段，时间和级别映射仍由 `standard` 完成。内置模板覆盖以下常见行格式，其他变体可用自定义 `regex` 或 `dissect`。
+
+| `name` | 提取字段 |
+|---|---|
+| `nginx_combined` | `client_ip`、`user`、`ts`、`request`、`status`、`bytes`、`referer`、`user_agent` |
+| `nginx_error` | `ts`、`level`、`pid`、可选 `tid` 和 `connection`、`msg` |
+| `syslog_rfc3164` | `priority`、`ts`、`hostname`、`app`、可选 `pid`、`msg` |
+| `syslog_rfc5424` | `priority`、`version`、`ts`、`hostname`、`app`、`procid`、`msgid`、`structured_data`、可选 `msg` |
+
+输出中的 `status` 是保留字段。要保留 HTTP 状态码，请像示例一样映射到 `http_status`。敏感模式仍需选取安全正文，`msg`、`request` 或 URL 本身含有敏感值时应先脱敏。

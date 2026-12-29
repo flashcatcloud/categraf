@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -84,6 +83,16 @@ type definition struct {
 	}
 }
 type stepConfig struct {
+	Name                                string
+	FieldSplit                          *string `json:"field_split"`
+	ValueSplit                          *string `json:"value_split"`
+	Quote                               *string
+	TrimKey                             string `json:"trim_key"`
+	TrimValue                           string `json:"trim_value"`
+	Columns                             []string
+	Separator                           *string
+	TrimSpace                           bool   `json:"trim_space"`
+	ColumnMismatch                      string `json:"on_column_mismatch"`
 	Type, ID, Source, Target, Pattern   string
 	When                                json.RawMessage
 	OnError                             string `json:"on_error"`
@@ -195,7 +204,14 @@ func Compile(spec Spec, batchLimit int) (*Pipeline, error) {
 	return p, nil
 }
 
+const parserOptions = "source target overwrite on_unmatched"
+
 var options = map[string]string{
+	"logfmt":   parserOptions,
+	"kv":       parserOptions + " field_split value_split quote trim_key trim_value",
+	"csv":      parserOptions + " columns separator trim_space on_column_mismatch",
+	"dissect":  parserOptions + " pattern",
+	"preset":   parserOptions + " name",
 	"json":     "source target overwrite",
 	"regex":    "source target overwrite pattern on_unmatched",
 	"mutate":   "set copy rename convert mask remove keep ignore_missing overwrite",
@@ -257,17 +273,7 @@ func (p *Pipeline) compileStep(b []byte, c stepConfig) (step, error) {
 				return s, errPath
 			}
 		}
-		var re *regexp.Regexp
-		if c.Type == "regex" {
-			re, e = regexp.Compile(c.Pattern)
-			if e != nil || len(re.SubexpNames()) < 2 || !slices.ContainsFunc(re.SubexpNames(), func(v string) bool { return v != "" }) {
-				return s, errors.New("invalid regex or missing named group")
-			}
-			if c.OnUnmatched != "" && c.OnUnmatched != "continue" && c.OnUnmatched != "drop" {
-				return s, errors.New("invalid on_unmatched")
-			}
-		}
-		s.apply = p.parser(from, to, re, c.Overwrite == nil || *c.Overwrite, c.OnUnmatched == "drop")
+		s.apply, err = p.compileParser(c, from, to)
 	}
 	return s, err
 }

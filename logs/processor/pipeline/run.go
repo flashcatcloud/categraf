@@ -5,7 +5,6 @@ package pipeline
 import (
 	"encoding/json"
 	"io"
-	"regexp"
 	"strings"
 	"time"
 )
@@ -88,59 +87,22 @@ func readValue(d *json.Decoder, depth int, left *int) (any, string) {
 	return a, ""
 }
 
-func (p *Pipeline) parser(src, dst path, re *regexp.Regexp, overwrite, dropUnmatched bool) func(*event) string {
-	return func(e *event) string {
-		v, _ := e.get(src)
-		s, ok := v.(string)
-		var fields map[string]any
-		if re == nil {
-			if !ok {
-				return "parse_error"
-			}
-			dec := json.NewDecoder(strings.NewReader(s))
-			dec.UseNumber()
-			left := p.maxFields
-			x, reason := readValue(dec, p.maxDepth, &left)
-			if reason != "" {
-				return reason
-			}
-			fields, ok = x.(map[string]any)
-			if !ok {
-				return "parse_error"
-			}
-			if _, err := dec.Token(); err != io.EOF {
-				return "parse_error"
-			}
-		} else {
-			match := re.FindStringSubmatchIndex(s)
-			if !ok || match == nil {
-				if dropUnmatched {
-					return "unmatched_drop"
-				}
-				return "unmatched"
-			}
-			fields = make(map[string]any)
-			for i, name := range re.SubexpNames() {
-				// Only participating groups define fields. A matched empty
-				// string is distinct from an absent optional group.
-				if start := match[2*i]; name != "" && start >= 0 {
-					fields[name] = s[start:match[2*i+1]]
-				}
-			}
-		}
-		if len(dst.keys) > 0 {
-			if e.put(dst, fields, overwrite) == invalidParent {
-				return "convert_error"
-			}
-		} else {
-			for k, v := range fields {
-				if _, exists := e.fields[k]; overwrite || !exists {
-					e.fields[k] = v
-				}
-			}
-		}
-		return ""
+func (p *Pipeline) jsonFields(s string) (map[string]any, string) {
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.UseNumber()
+	left := p.maxFields
+	x, reason := readValue(dec, p.maxDepth, &left)
+	if reason != "" {
+		return nil, reason
 	}
+	fields, ok := x.(map[string]any)
+	if !ok {
+		return nil, "parse_error"
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, "parse_error"
+	}
+	return fields, ""
 }
 
 func fits(v any, depth int, left *int) bool {
