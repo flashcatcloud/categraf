@@ -27,7 +27,7 @@
 
 | 板块 | P1 交付范围 | 明确延后至 P2 |
 | --- | --- | --- |
-| **格式覆盖** | `logfmt`、`kv`、`csv`、`dissect`、内置 `preset` 模板（Nginx/Syslog） | `grok`（待明确 Logstash Grok 迁移需求时再按受限 Go RE2 评估）、自定义脚本/WASM 解析、多行结构化重组 |
+| **格式覆盖** | `logfmt`、`kv`、`csv`、`dissect`、内置 `preset` 模板（Nginx/Syslog）、受限 Go RE2 `grok` | 自定义脚本/WASM 解析、多行结构化重组 |
 | **规则复用** | `[logs.fragments.<name>]` 独立复用片段、`use` 片段引用、`[[logs.items]]` 合成入口 `pipelines = [...]`（编译期检环 + 展平 + 入口隔离 + 敏感策略统一重验） | 跨节点配置中心同步、动态热拉取外部模板 |
 | **清洗与降噪** | `translate` 静态字典映射、`sample` 条件/一致性采样（`xxhash/v2` + 来源级 `counter`） | GeoIP、远程 HTTP/Redis 富化、跨事件聚合与去重 |
 | **受控路由** | 白名单 `allowed_topics` 约束的 `route` 动态 Topic 选择（同时支持 `kafka` 与 `http`：`kafka` 投递到物理 Topic，`http` 覆写 JSON 载荷的 `topic` 字段） | 多目的地复制与分流、HTTP 动态目标 URL 路由 |
@@ -42,7 +42,7 @@
 - 默认 `source = "@raw"`（支持指向已提取字符串字段做二次解析）；
 - `target` 支持根工作区（默认）、嵌套业务路径或 `@tmp.<path>`；
 - `overwrite` 遵循 P0 三态 `putResult`（`written` / `skipped` / `invalidParent`），`overwrite = false` 时保留原目标不报 `convert_error`；
-- 统一支持 `when`、`on_error` / `on_unmatched`；
+- 统一支持 `when`、`on_error`，仅有未匹配结果的 `kv`、`dissect`、`preset` 和 `grok` 支持 `on_unmatched`；
 - 所有输出字段数与嵌套深度计入 `max_depth` / `max_fields` 预算；
 - **`@raw` 在所有模式（含 `sensitive = false` 与 `sensitive = true`）下均严格只读**，且任何解析器或算子均不得写入内部非公开槽位（如私有路由目标）；
 - `sensitive = true` 下仍严格遵守“`@raw` 仅限解析算子读取”，不产生绕过路径。
@@ -100,12 +100,18 @@
   - 所有模式下禁止写入 `@raw`（`@raw` 全模式只读），且禁止写入非公开内部槽位（如路由目标）。
 - **运行期**：纯 `strings.Index` 顺序扫描，无回溯、低分配，适合 Nginx / Tomcat / 自定义空格分隔访问日志。未命中定界符记 `unmatched`（非错误）。
 
-### 2.5 内置 `preset`（P1 不引入 `grok`）
+### 2.5 内置 `preset`
 
 - **内置 `preset`（P1 交付）**：在 `regex` 或新 `preset` 算子中提供少量经测试、无回溯风险的常用格式模板（编译期展开为 Go RE2 或 `dissect`）：
   - `nginx_combined`、`nginx_error`
   - `syslog_rfc3164`、`syslog_rfc5424`
-- **P1 明确不引入 `grok`**：包括受限 Go RE2 `grok` 在内均延后至 P2+，避免在 P1 引入模式库膨胀、维护成本以及潜在的回溯引擎依赖；常见结构化与半结构化格式由 `dissect` + `preset` + P0 `regex` 覆盖。后续仅在出现明确的 Logstash Grok 迁移需求时再重新评估，且若未来引入，仍须严格限定为 Go 标准库 RE2 编译（禁止 Oniguruma / `regexp2` 等回溯引擎），并限制模式展开深度 `<= 4` 与展开后正则总长度 `<= 8192` 字节。
+
+### 2.6 受限 Go RE2 `grok`（P1-M1 范围调整，见 [#1568](https://github.com/flashcatcloud/categraf/pull/1568)）
+
+- `pattern` 必填，`%{NAME:field}` 提取字符串，`%{NAME}` 只匹配。至少有一个命名字段，默认按子串搜索。嵌套目标用 `target`，类型转换用 `mutate.convert`。
+- 内置 `IP`、`IPV4`、`IPV6`、`PORT`、`WORD`、`DATA`、`GREEDYDATA`、`URI`、`URIPATH`、`HTTPDATE`、`TIMESTAMP_ISO8601`、`NUMBER`、`INT`、`LOGLEVEL`。可选 `patterns` 仅在当前算子内生效，最多 64 条。
+- 编译期检查所有定义。模式名和字段名符合 `[A-Za-z_][A-Za-z0-9_]*`。拒绝内置名覆盖、未知引用、循环、重复字段和原生命名捕获。引用深度含内置模式最多 4 层，展开后含生成的分组最多 8192 字节，展开过程中即检查预算。
+- 仅使用 Go 标准库 `regexp` 编译，不引入回溯引擎。运行期复用 `regex` 提取、字段预算及未匹配策略，配置示例见 [logs/README.md](../logs/README.md#受限-grok)。
 
 ---
 
@@ -419,7 +425,7 @@ sensitive = false
 | --- | --- |
 | [config/log_processors.go](../config/log_processors.go) | `resemblesProcessorKey` 补齐 `fragments`、`pipelines`、`allowed_topics`、`dead_letter` 等新键，继续拦截拼写错误 |
 | [config/logs/integration_config.go](../config/logs/integration_config.go)、[config/logs/pipelines.go](../config/logs/pipelines.go) | 新增 `[logs.fragments.<name>]` 独立配置与采集项合成入口 `Pipelines []string`（拒空、与 `Pipeline`/`Processors`/`LogFormat` 互斥）；禁止把片段当入口绑定；`Bind` 校验非空静态 `item.topic`（含 Pod 注解）在 `allowed_topics` 内；`Fallback` 增加白名单撤销检查，覆盖旧快照**全部可达目标（含旧的非空静态 `item.topic`）**，无法确认时直接暂停 |
-| [logs/processor/pipeline/compile.go](../logs/processor/pipeline/compile.go) | `options` 白名单扩展 `logfmt`、`kv`、`csv`、`dissect`、`preset`、`use`（禁 `when`）、`translate`、`sample`、`route`（展平后限 1 个）；新增 `allowed_topics`、`dead_letter`（仅 `metadata_only`）严格未知键校验；展平后统一重验敏感规则与安全正文规则 |
+| [logs/processor/pipeline/compile.go](../logs/processor/pipeline/compile.go) | `options` 白名单扩展 `logfmt`、`kv`、`csv`、`dissect`、`preset`、受限 `grok`、`use`（禁 `when`）、`translate`、`sample`、`route`（展平后限 1 个）；新增 `allowed_topics`、`dead_letter`（仅 `metadata_only`）严格未知键校验；展平后统一重验敏感规则与安全正文规则 |
 | [logs/processor/pipeline/path.go](../logs/processor/pipeline/path.go)、[logs/processor/pipeline/run.go](../logs/processor/pipeline/run.go) | 明确 `@raw` 全模式只读；路由目标改为 `event`/`Result` 私有字段（不注册进 `parsePath`）；保留 `dlq_step_path` 展平来源路径与根因错误；`sample` 使用 `xxhash/v2` 与来源级 `counter` 状态 |
 | [logs/processor/processor.go](../logs/processor/processor.go)、[logs/processor/json.go](../logs/processor/json.go)、[logs/message/message.go](../logs/message/message.go) | 按 §6.2 唯一去向矩阵处理普通消息/DLQ/本地 Drop，`metadata_only` 区分业务元数据白名单（从空载荷构造、编码失败/超限零字段残留）与传输字段（`topic` + Kafka 显式安全非空 `msg_key`）；`Message` 增加 `TargetTopic` 与 `DLQ` 标记；Kafka 与 HTTP 共用的 `jsonEncoder` 优先级为 `msg.TargetTopic > item.topic > logs.topic`，硬性保护保留字段 |
 | [logs/client/kafka/destination.go](../logs/client/kafka/destination.go)、[logs/sender/sender.go](../logs/sender/sender.go) | 禁止 DLQ 缺省 `msg_key` 回退至 `d.apiKey` 凭据兜底；区分本地超限、Sarama Broker 不可重试拒绝（如 `ErrTopicAuthorizationFailed` / `ErrInvalidTopic` / `ErrMessageSizeTooLarge`）与可重试瞬时错误，避免不可重试错误无限重试 |
@@ -437,13 +443,13 @@ sensitive = false
 
 | 阶段 | 交付内容 | 验证重点 |
 | --- | --- | --- |
-| **P1-M1 · 新解析算子** | `dissect`、`logfmt`、`kv`、`csv`、内置 `preset`（不含 `grok`） | 各格式正常/异常/引号转义/重复键/列不匹配/预算超限/`sensitive` 单测；`dissect` vs `regex` 吞吐与分配 `Benchmark` |
+| **P1-M1 · 新解析算子** | `dissect`、`logfmt`、`kv`、`csv`、内置 `preset`、受限 `grok` | 各格式正常/异常/引号转义/重复键/列不匹配/预算超限/`sensitive` 单测；`grok` 模式和展开上限；`dissect` / `regex` / `grok` 吞吐与分配 `Benchmark` |
 | **P1-M2 · 组合复用、字典与采样** | `[logs.fragments.<name>]`、`use`（禁 `when`）、`pipelines` 合成入口（DFS 检环、展平、`sensitive` 单调重验与安全正文检查）、`translate`、`sample`（`xxhash/v2` + 来源级 `counter` + Drop Marker） | 片段直绑拒绝（文件/Pod/CLI）、`sensitive = true` 片段误入非敏感合成入口拒绝、`use.when` 拒绝、环检测、嵌套上限、片段热重载失效隔离、`xxhash/v2` 测试向量（`%032x` / `%016x` / `req-%08d` 与随机 ID）、多源 `counter` 隔离与位点推进 |
 | **P1-M3 · 受控路由与 DLQ** | `allowed_topics`、`route`（私有字段、限 1 个、Pod `topic` 注解白名单校验）、`dead_letter`（P1 仅 `metadata_only`、业务白名单与传输字段分离）、Kafka 同步/异步大小检查与 Sarama 错误分类、低基数指标、`categraf logs test` 预览与示例文档 | 非白名单/通用路径写入拒绝、TCP/Proto 拒绝、撤销白名单重载暂停（**覆盖旧的非空静态 `item.topic`，同时测 Kafka 与 HTTP，并区分在途消息与重载后新消息**）、编码超限 DLQ 零业务字段/`trace_id`/原文残留、Kafka 同步与异步 DLQ 断言实际 `sarama.ProducerMessage` 的 `Topic`/`Key`（非空且非 `api_key`）/`Value`、Kafka 异步多物理 Topic 乱序回调确认与 HTTP 载荷 `topic` 覆写（URL 不变）双传输验证、Sarama `ErrTopicAuthorizationFailed`/`ErrMessageSizeTooLarge`/瞬时失败恢复、前序 DLQ 失败阻断后序正常消息越位提交、停机与配置修复后恢复、预览零泄露 |
 
 ### 9.2 已确认的 6 项设计决策
 
-1. **`grok` 范围**：P1 仅落地 `dissect` + 内置 `preset`（`nginx_combined` / `nginx_error` / `syslog_rfc3164` / `syslog_rfc5424`），不引入 `grok`；后续若有明确 Logstash Grok 迁移需求再按受限 Go RE2 评估。
+1. **`grok` 范围**：P1-M1 按第 2.6 节同步交付受限 Go RE2 子集，完整 Logstash 模式库及回溯引擎不在范围内。
 2. **独立复用片段 `[logs.fragments.<name>]` 与入口边界**：复用片段独立于 `[logs.pipelines.<name>]` 声明，禁止文件/Pod 注解/CLI 直接把片段当入口绑定；`export`、`allowed_topics`、`dead_letter` 及限额仅归属入口链或采集项合成入口 `pipelines = [...]`；P1 禁止 `use` 携带 `when`，展平后按入口策略统一重验敏感规则与安全正文。
 3. **`route` 安全性与协议范围**：路由目标为私有内部结果字段（禁注册通用 `@topic` 路径、`@raw` 全模式只读），展平后限 1 个 `route`；非空静态 `item.topic`（含 Pod `topic` 注解）须在 `allowed_topics` 内；撤销白名单导致重载失败时，回退检查必须覆盖旧快照**全部可达目标（含旧的非空静态 `item.topic`）**，无法确认即暂停（区分在途消息与重载后新消息）。协议同时支持 `send_type = "kafka"` 与 `send_type = "http"`（`tcp` / `proto` 拒绝）：Kafka 路由至物理 Topic，HTTP 仅覆写 JSON 载荷中的 `"topic"` 字段（不改变目标 `send_to` URL）。
 4. **P1 `dead_letter` 统一仅支持 `metadata_only`**：无论 `sensitive = true` 或 `false`，P1 首版均仅允许 `metadata_only`，业务元数据白名单（从空载荷构造，零原文/业务字段/`trace_id`）与传输字段（固定 `dead_letter.topic` + Kafka 显式安全非空 `msg_key`，禁回退 `d.apiKey`）分离；按“最终丢弃且根因命中 `include_errors`”保障 1 个位点唯一去向；带原文的失败回放模式延后至 P2+ 并需无误导命名与显式授权。

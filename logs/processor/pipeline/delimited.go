@@ -175,6 +175,10 @@ func (p pairs) quoted(s string) (string, string, bool) {
 	var b strings.Builder
 	start := 1
 	for i := 1; i < len(s); i++ {
+		// Apply JSON's control-character rule even on the unescaped fast path.
+		if p.logfmt && s[i] < 0x20 {
+			return "", "", false
+		}
 		switch s[i] {
 		case '\\':
 			if i+1 == len(s) {

@@ -80,6 +80,9 @@ func TestMalformedRecordsAreAtomic(t *testing.T) {
 	}{
 		{Spec{"type": "logfmt"}, `msg=ok msg=second`},
 		{Spec{"type": "logfmt"}, `msg=ok bad="\q"`},
+		{Spec{"type": "logfmt"}, "msg=\"a\tb\""},
+		{Spec{"type": "logfmt"}, "msg=\"a\tb\\\"c\""},
+		{Spec{"type": "logfmt"}, "msg=\"a\x00b\""},
 		{Spec{"type": "logfmt"}, `msg=ok bad="abc`},
 		{Spec{"type": "logfmt"}, `msg=ok bad="ok"x`},
 		{Spec{"type": "logfmt"}, `msg=ok =value`},
@@ -135,7 +138,7 @@ func TestDissect(t *testing.T) {
 
 func TestFormatUnmatched(t *testing.T) {
 	for _, step := range []Spec{
-		{"type": "kv"}, {"type": "dissect", "pattern": "%{a} %{b}!"}, {"type": "preset", "name": "nginx_error"},
+		{"type": "grok", "pattern": `^%{INT:n}$`}, {"type": "kv"}, {"type": "dissect", "pattern": "%{a} %{b}!"}, {"type": "preset", "name": "nginx_error"},
 	} {
 		r := parseLine(compileSteps(t, step), "bad line")
 		if !r.Unmatched || r.Error != "" || r.Drop != "" || len(r.Fields) != 0 {
@@ -160,6 +163,7 @@ func TestPresets(t *testing.T) {
 		{"nginx_combined", `127.0.0.1 - frank [24/Dec/2026:09:00:00 +0800] "GET /a HTTP/1.1" 503 42 "-" "example \"browser\""`, Spec{"client_ip": "127.0.0.1", "request": "GET /a HTTP/1.1", "bytes": "42", "user_agent": `example \"browser\"`, "http_status": "503"}},
 		{"nginx_error", `2026/12/24 09:00:00 [error] 123#456: *7 upstream timeout`, Spec{"pid": "123", "tid": "456", "connection": "7", "msg": "upstream timeout", "level": "error"}},
 		{"syslog_rfc3164", `<34>Oct  7 22:14:15 host sshd[123]: session opened`, Spec{"priority": "34", "hostname": "host", "app": "sshd", "pid": "123", "msg": "session opened"}},
+		{"syslog_rfc3164", `Oct  7 22:14:15 host sshd[123]: session opened`, Spec{"priority": nil, "pid": "123", "msg": "session opened"}},
 		{"syslog_rfc5424", `<165>1 2026-12-24T09:00:00Z host app 33 ID47 [a x="a\]b"][b y="123"] hello world`, Spec{"procid": "33", "msgid": "ID47", "structured_data": `[a x="a\]b"][b y="123"]`, "msg": "hello world"}},
 		{"syslog_rfc5424", `<165>1 - - - - - -`, Spec{"structured_data": "-", "msg": nil}},
 	} {
@@ -189,6 +193,7 @@ func TestFormatCompileErrors(t *testing.T) {
 		{"type": "csv", "columns": []string{"x"}, "separator": "\n"}, {"type": "csv", "columns": []string{"x"}, "separator": "::"}, {"type": "csv", "columns": []string{"x"}, "separator": "，"},
 		{"type": "dissect", "pattern": "literal"}, {"type": "dissect", "pattern": "%{a}%{b}"}, {"type": "dissect", "pattern": "%{bad..path}"}, {"type": "dissect", "pattern": "%{unfinished"}, {"type": "dissect", "pattern": "%{a} %{a}"}, {"type": "dissect", "pattern": "%{a} %{a.b}"}, {"type": "dissect", "pattern": "%{a.b} %{a}"}, {"type": "dissect", "pattern": "%{@raw}"}, {"type": "dissect", "pattern": "%{@body}"}, {"type": "dissect", "pattern": "%{@topic}"}, {"type": "dissect", "pattern": "%{a} %{@tmp.x.b}", "target": "@tmp.x"},
 		{"type": "logfmt", "target": "@raw"}, {"type": "kv", "target": "@topic"}, {"type": "preset", "name": "unknown"}, {"type": "preset", "name": "nginx_combined", "pattern": "bad"}, {"type": "kv", "on_unmatched": "skip"}, {"type": "logfmt", "trim_key": " "}, {"type": "grok"},
+		{"type": "logfmt", "on_unmatched": "drop"}, {"type": "csv", "columns": []string{"msg"}, "on_unmatched": "drop"},
 	} {
 		step["id"] = "bad-step"
 		if _, err := Compile(Spec{"processors": []Spec{step}}, 0); err == nil || !strings.Contains(err.Error(), "step[0](id=bad-step)") {
@@ -206,6 +211,7 @@ func TestFormatPolicies(t *testing.T) {
 		{Spec{"type": "kv"}, "a=1 b=2"},
 		{Spec{"type": "logfmt"}, "a=1 b=2"},
 		{Spec{"type": "dissect", "pattern": "%{a} %{b}"}, "1 2"},
+		{Spec{"type": "grok", "pattern": `^%{INT:a} %{INT:b}$`}, "1 2"},
 		{Spec{"type": "preset", "name": "nginx_error"}, "2026/01/01 01:01:01 [warn] 1#2: test"},
 	} {
 		t.Run(tc.step["type"].(string), func(t *testing.T) {
@@ -246,6 +252,7 @@ func BenchmarkFormats(b *testing.B) {
 	}{
 		{Spec{"type": "dissect", "pattern": `%{client_ip} - - [%{ts}] "%{method} %{path} %{proto}" %{status} %{bytes} %{elapsed_ms}`}, access, "path", "/api"},
 		{Spec{"type": "regex", "pattern": `^(?P<client_ip>\S+) - - \[(?P<ts>[^\]]+)\] "(?P<method>\S+) (?P<path>\S+) (?P<proto>[^"]+)" (?P<status>\d+) (?P<bytes>\d+) (?P<elapsed_ms>[\d.]+)$`}, access, "path", "/api"},
+		{Spec{"type": "grok", "pattern": `^%{IPV4:client_ip} - - \[%{HTTPDATE:ts}\] "%{WORD:method} %{URIPATH:path} %{DATA:proto}" %{INT:status} %{INT:bytes} %{NUMBER:elapsed_ms}$`}, access, "path", "/api"},
 		{Spec{"type": "logfmt"}, `ts=123 level=INFO msg="hello world" service=web flag`, "msg", "hello world"},
 		{Spec{"type": "kv", "quote": `"`}, `ts=123 level=INFO msg="hello world" service=web flag`, "msg", "hello world"},
 		{Spec{"type": "csv", "columns": []string{"ts", "level", "msg", "service"}}, `123,INFO,"hello, world",web`, "msg", "hello, world"},

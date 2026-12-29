@@ -84,6 +84,7 @@ type definition struct {
 }
 type stepConfig struct {
 	Name                                string
+	Patterns                            map[string]string
 	FieldSplit                          *string `json:"field_split"`
 	ValueSplit                          *string `json:"value_split"`
 	Quote                               *string
@@ -204,16 +205,18 @@ func Compile(spec Spec, batchLimit int) (*Pipeline, error) {
 	return p, nil
 }
 
-const parserOptions = "source target overwrite on_unmatched"
+const parserOptions = "source target overwrite"
+const matchOptions = parserOptions + " on_unmatched"
 
 var options = map[string]string{
 	"logfmt":   parserOptions,
-	"kv":       parserOptions + " field_split value_split quote trim_key trim_value",
+	"kv":       matchOptions + " field_split value_split quote trim_key trim_value",
 	"csv":      parserOptions + " columns separator trim_space on_column_mismatch",
-	"dissect":  parserOptions + " pattern",
-	"preset":   parserOptions + " name",
-	"json":     "source target overwrite",
-	"regex":    "source target overwrite pattern on_unmatched",
+	"dissect":  matchOptions + " pattern",
+	"preset":   matchOptions + " name",
+	"json":     parserOptions,
+	"regex":    matchOptions + " pattern",
+	"grok":     matchOptions + " pattern patterns",
 	"mutate":   "set copy rename convert mask remove keep ignore_missing overwrite",
 	"standard": "message allow_empty_message level timestamp timestamp_format timezone on_timestamp_error trace_id span_id consume",
 	"drop":     "",

@@ -146,6 +146,8 @@ func TestFormatExamples(t *testing.T) {
 		{"access_dissect", "SECRET", ""},
 		{"web_error", "2026/12/24 09:00:00 [error] 123#456: *7 upstream timeout", "upstream timeout"},
 		{"web_error", "SECRET", ""},
+		{"app_grok", "ERROR api request failed token=SECRET", "request failed"},
+		{"app_grok", "ERROR other request failed token=SECRET", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out, diag bytes.Buffer
@@ -162,6 +164,9 @@ func TestFormatExamples(t *testing.T) {
 			var got map[string]any
 			if err := json.Unmarshal(out.Bytes(), &got); err != nil || got["message"] != tc.want {
 				t.Fatal(got, err)
+			}
+			if tc.name == "app_grok" && (got["service"] != "api" || got["status"] != "error") {
+				t.Fatal(got)
 			}
 			if tc.name == "access_dissect" && (got["http_status"] != "503" || got["method"] != "GET" || got["timestamp"] != float64(1798074000000)) {
 				t.Fatal(got)

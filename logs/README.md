@@ -250,7 +250,7 @@ Pod 可使用 `categraf/logs.stdout.pipeline: "safe_json"`，容器级 `categraf
 
 ### 单行日志解析
 
-以下处理链可放入 `logs.toml`，通过文件项的 `pipeline` 或 Pod 注解引用。每步默认读 `@raw`，也可用 `source` 读取已提取的字符串。`target` 默认写到工作区根，指定路径时写入整个解析对象。`overwrite = false` 保护已存在的目标。解析失败时不发布半条记录，普通链按 `on_error` 处理，敏感链丢弃。格式未匹配时默认继续，也可设置 `on_unmatched = "drop"`。
+以下处理链可放入 `logs.toml`，通过文件项的 `pipeline` 或 Pod 注解引用。每步默认读 `@raw`，也可用 `source` 读取已提取的字符串。`target` 默认写到工作区根，指定路径时写入整个解析对象。`overwrite = false` 保护已存在的目标。解析失败时不发布半条记录，普通链按 `on_error` 处理，敏感链丢弃。`regex`、`kv`、`dissect`、`preset` 和 `grok` 未匹配时默认继续，也可设置 `on_unmatched = "drop"`。`json`、`logfmt` 和 `csv` 的格式错误走 `on_error`，不接受 `on_unmatched`。
 
 ```toml
 [logs.pipelines.app_logfmt]
@@ -278,6 +278,15 @@ processors = [
 [logs.pipelines.access_dissect.export]
 fields = { http_status = "status", method = "method" }
 
+[logs.pipelines.app_grok]
+sensitive = true
+processors = [
+  { type = "grok", pattern = '^%{LOGLEVEL:lvl} %{SERVICE:app} %{DATA:msg} token=%{GREEDYDATA}$', patterns = { SERVICE = "api|web" }, on_unmatched = "drop" },
+  { type = "standard", message = "msg", level = "lvl" },
+]
+[logs.pipelines.app_grok.export]
+fields = { service = "app" }
+
 [logs.pipelines.web_error]
 sensitive = true
 processors = [
@@ -289,9 +298,10 @@ processors = [
 ```sh
 echo 'lvl=ERROR msg="order failed" token=private' | categraf logs test --configs conf --pipeline app_logfmt --verbose
 echo '2026-12-24T09:00:00Z,web,"action=""open file"" code=200"' | categraf logs test --configs conf --pipeline audit_csv
+echo 'ERROR api request failed token=private' | categraf logs test --configs conf --pipeline app_grok --verbose
 ```
 
-- `logfmt` 和 `kv` 的键是字面量，值均为字符串。重复键报 `parse_error`，数值比较前请用 `mutate.convert`。`logfmt` 支持双引号及 JSON 转义，裸键和空值都得到空字符串。
+- `logfmt` 和 `kv` 的键是字面量，值均为字符串。重复键报 `parse_error`，数值比较前请用 `mutate.convert`。`logfmt` 支持双引号及 JSON 转义，双引号内的控制字符必须转义（例如制表符写作 `\t`），裸键和空值都得到空字符串。
 - `kv` 默认按空白分段，按第一个 `=` 分隔键值。`field_split` 和 `value_split` 可改为非空且不冲突的字面量。可选 `quote` 为单引号或双引号，反斜杠可转义引号和自身。`trim_key`、`trim_value` 指定两端要去除的字符集。忽略没有分隔符的片段，整行无键值对时记 `unmatched`。
 - `csv` 按单条记录处理，拒绝换行，双引号内的 `""` 表示一个引号。`columns` 必填且列名唯一。`separator` 默认逗号，限单个 ASCII 字符。`trim_space = true` 去除字段首尾空白。`on_column_mismatch` 默认 `error`，`truncate` 仅容许多列，`pad_empty` 仅容许缺列并填充空字符串。输入列数和声明列数均受 `max_fields` 限制。
 - `dissect` 从左到右匹配字面分隔符。`%{http.code}` 写嵌套字段，`%{["http.code"]}` 写字面量键，`%{@tmp.x}` 直接写临时路径，`%{}` 跳过。`%{a->}` 跳过紧随其后的重复分隔符，`%{+a}` 用空格追加，`%{+a/-}` 用短横线追加。相邻占位符必须由字面量隔开。
@@ -302,7 +312,15 @@ echo '2026-12-24T09:00:00Z,web,"action=""open file"" code=200"' | categraf logs 
 |---|---|
 | `nginx_combined` | `client_ip`、`user`、`ts`、`request`、`status`、`bytes`、`referer`、`user_agent` |
 | `nginx_error` | `ts`、`level`、`pid`、可选 `tid` 和 `connection`、`msg` |
-| `syslog_rfc3164` | `priority`、`ts`、`hostname`、`app`、可选 `pid`、`msg` |
+| `syslog_rfc3164` | 可选 `priority`、`ts`、`hostname`、`app`、可选 `pid`、`msg` |
 | `syslog_rfc5424` | `priority`、`version`、`ts`、`hostname`、`app`、`procid`、`msgid`、`structured_data`、可选 `msg` |
+
+#### 受限 Grok
+
+`grok` 在加载配置时展开模式，使用 Go 标准库 `regexp`（RE2 语法）编译一次。`%{NAME:field}` 提取字符串，`%{NAME}` 只匹配。至少需要一个提取字段。默认搜索子串，整行匹配请加 `^` 和 `$`。可用 `target` 将结果写入嵌套对象或 `@tmp`。像上例一样省略敏感值的字段名，可以只匹配该值，不将其写入工作区。
+
+- 内置 `IP`、`IPV4`、`IPV6`、`PORT`、`WORD`、`DATA`（非贪婪）、`GREEDYDATA`、`URI`、`URIPATH`、`HTTPDATE`、`TIMESTAMP_ISO8601`、`NUMBER`、`INT`、`LOGLEVEL`。时间模式只匹配文本格式，实际时间校验交给 `standard`。
+- `patterns` 是当前算子私有的模式表，最多 64 条，值可以组合 RE2 表达式和 Grok 引用。模式名和字段名区分大小写，须符合 `[A-Za-z_][A-Za-z0-9_]*`。禁止覆盖内置模式、循环引用、未知引用、重复字段及原生正则命名捕获。
+- 每条引用路径最多 4 层（包含内置模式），展开后最多 8192 字节，包含生成的分组。编译时校验所有自定义定义。此子集不支持 Logstash 全部模式、环视、反向引用或 `%{INT:code:int}` 式转换，类型转换请用 `mutate.convert`。
 
 输出中的 `status` 是保留字段。要保留 HTTP 状态码，请像示例一样映射到 `http_status`。敏感模式仍需选取安全正文，`msg`、`request` 或 URL 本身含有敏感值时应先脱敏。
