@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -84,6 +83,17 @@ type definition struct {
 	}
 }
 type stepConfig struct {
+	Name                                string
+	Patterns                            map[string]string
+	FieldSplit                          *string `json:"field_split"`
+	ValueSplit                          *string `json:"value_split"`
+	Quote                               *string
+	TrimKey                             string `json:"trim_key"`
+	TrimValue                           string `json:"trim_value"`
+	Columns                             []string
+	Separator                           *string
+	TrimSpace                           bool   `json:"trim_space"`
+	ColumnMismatch                      string `json:"on_column_mismatch"`
 	Type, ID, Source, Target, Pattern   string
 	When                                json.RawMessage
 	OnError                             string `json:"on_error"`
@@ -195,9 +205,18 @@ func Compile(spec Spec, batchLimit int) (*Pipeline, error) {
 	return p, nil
 }
 
+const parserOptions = "source target overwrite"
+const matchOptions = parserOptions + " on_unmatched"
+
 var options = map[string]string{
-	"json":     "source target overwrite",
-	"regex":    "source target overwrite pattern on_unmatched",
+	"logfmt":   parserOptions,
+	"kv":       matchOptions + " field_split value_split quote trim_key trim_value",
+	"csv":      parserOptions + " columns separator trim_space on_column_mismatch",
+	"dissect":  matchOptions + " pattern",
+	"preset":   matchOptions + " name",
+	"json":     parserOptions,
+	"regex":    matchOptions + " pattern",
+	"grok":     matchOptions + " pattern patterns",
 	"mutate":   "set copy rename convert mask remove keep ignore_missing overwrite",
 	"standard": "message allow_empty_message level timestamp timestamp_format timezone on_timestamp_error trace_id span_id consume",
 	"drop":     "",
@@ -257,17 +276,7 @@ func (p *Pipeline) compileStep(b []byte, c stepConfig) (step, error) {
 				return s, errPath
 			}
 		}
-		var re *regexp.Regexp
-		if c.Type == "regex" {
-			re, e = regexp.Compile(c.Pattern)
-			if e != nil || len(re.SubexpNames()) < 2 || !slices.ContainsFunc(re.SubexpNames(), func(v string) bool { return v != "" }) {
-				return s, errors.New("invalid regex or missing named group")
-			}
-			if c.OnUnmatched != "" && c.OnUnmatched != "continue" && c.OnUnmatched != "drop" {
-				return s, errors.New("invalid on_unmatched")
-			}
-		}
-		s.apply = p.parser(from, to, re, c.Overwrite == nil || *c.Overwrite, c.OnUnmatched == "drop")
+		s.apply, err = p.compileParser(c, from, to)
 	}
 	return s, err
 }
