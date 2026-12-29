@@ -325,7 +325,9 @@ metadata:
      - `context.Canceled`（停机取消）：不推进位点；
      - 可重试错误：持续重试，不推进位点；
      - **单条本地确定超限（`> BatchMaxContentSize`）**：永远无法重试成功，记录错误日志与 `too_large` 丢弃计数后，转为**本地有序 Drop Marker**（排在前序未确认发送之后推进位点，不永久卡死整个文件）；
-     - **整批不可重试 HTTP 错误（如 400/401/403 鉴权或配置错）**：**绝不向 `auditor` 提交失败批**（修正基线 `batch_strategy.go` 仍进入 `auditor` 的旧行为）。记录错误日志与 `non_retryable` 错误计数，将失败批 A 保持为未确认状态并阻塞后续 `B`（丢弃）和 `C`（已成功）的位点推进，配合有界队列反压暂停前进；进程重启后从 A 之前重读，防止鉴权/配置失效静默丢日志。
+     - **整批不可重试 HTTP 错误（如 400/401/403 鉴权或配置错）**：**绝不向 `auditor` 提交失败批**（修正基线 `batch_strategy.go` 仍进入 `auditor` 的旧行为）。记录错误日志与 `non_retryable` 错误计数，将失败批 A 保持为未确认状态并阻塞后续 `B`（丢弃）和 `C`（已成功）的位点推进，配合有界队列反压暂停前进。**重启恢复保证边界（P0 不新增首次确认前起读点落盘）**：
+       - 文件**已有历史已落盘 ACK** 或使用 `beginning` / `forceBeginning` 时，冷重启从 A 之前（上次已落盘 ACK / 文件开头）重读；
+       - 文件**首次打开且尚无任何历史 ACK** 且使用默认 `end`（或 `forceEnd`），以及文件已轮转或位点超过 23 小时 TTL 过期时，冷重启沿用现有 `start_position` 语义（`end` 会 seek 到文件末尾，存在首次确认前的未确认丢失窗口）；进程内热重载仍通过 `Scanner.Resume` 保留内存进度。如需彻底消除首次确认前冷重启窗口，后续另行设计初始起读点与 `FileID` 的独立持久化记录。
 4. **Kafka (`StreamStrategy` + `logs/client/kafka`) 真实回调有序确认（纳入 M2）**：
    - **`SyncProducer`（`batch_max_concurrence == 0`）**：保持同步 `SendMessage` 确认成功后再推进 `auditor`；`Dropped` 标记跳过发送并按序推进。
    - **`AsyncProducer`（`batch_max_concurrence > 0`）**：改造 [producer.go](../logs/client/kafka/producer.go)，不再把入队等同于确认，也不再静默丢弃 `Successes()` / 仅打印 `Errors()`：
@@ -355,9 +357,13 @@ categraf logs test --configs conf --item 0 --sample sample.log --format json
 
 - **默认限额（可按链覆盖）**：`max_depth = 16`、`max_fields = 256`、`max_output_bytes = 262144`（同时不得超过 `batch_max_content_size`）。
 - **低基数 Prometheus 指标**（沿用 [logs/input/file/metrics.go](../logs/input/file/metrics.go) 注册方式，**严禁将日志内容、文件路径、容器名或 Pod 名放入标签**）：
-  - `categraf_logs_processor_events_total{result}`：`kept` | `dropped` | `unmatched`
-  - `categraf_logs_processor_errors_total{kind}`：`parse_error` | `convert_error` | `limit_exceeded` | `sensitive_guard` | `config_invalid`
-  - `categraf_logs_processor_dropped_total{reason}`：`filtered` | `parse_error` | `convert_error` | `limit_exceeded` | `sensitive_guard`
+  - 处理链层：
+    - `categraf_logs_processor_events_total{result}`：`kept` | `dropped` | `unmatched`
+    - `categraf_logs_processor_errors_total{kind}`：`parse_error` | `convert_error` | `limit_exceeded` | `sensitive_guard` | `config_invalid`
+    - `categraf_logs_processor_dropped_total{reason}`：`filtered` | `parse_error` | `convert_error` | `limit_exceeded` | `sensitive_guard`
+  - 发送层（对应 §4.10 异常语义）：
+    - `categraf_logs_sender_dropped_total{reason}`：`too_large`
+    - `categraf_logs_sender_errors_total{kind}`：`non_retryable`
 - **3 组性能基准**（`testing.B` + `b.ReportAllocs()`）：
   1. 无规则基线（验证跳过新处理链零退化）
   2. JSON 解析 + `mutate` + `drop` + `standard` + 扁平导出
@@ -373,11 +379,12 @@ categraf logs test --configs conf --item 0 --sample sample.log --format json
 | 敏感模式安全正文与无条件脱敏边界（示例 C 成功、缺 `msg`、正则未命中、`when` 跳过、`@raw` 间接引用） | 仅输出显式生成的安全正文（或显式 `allow_empty_message = true` 时输出 `""`）；禁止从 `@raw` 回填；`sensitive = true` 下 `top_level`、`mutate.copy` 引用 `@raw`、以及给 `mutate(mask/remove)` 配 `when` 均在校验期拒绝；无条件遮盖在最终 JSON、diagnostic 与 `--verbose` 预览均无原值泄露 |
 | Nginx 文本、CRI 分片、Docker 外层包裹 JSON | 正则提取状态码和耗时；容器日志先完成外层解码与多行合并，再执行新处理链 |
 | 旧普通文本、`logstash`、`spring-boot` 配置 | 固定样本对比变更前后 HTTP/Kafka、TCP、Proto 编码及续读行为，旧配置无需迁移 |
-| HTTP 批内交错、并发有序位点与异常语义 | 覆盖 `A(10)` 保留、`B(20)` 丢弃、`C(30)` 保留同批（只推进至 `30` 不倒退）；第 1 批阻塞、第 2 批先完成且空 `buffer` 收到丢弃标记 `D(40)`（`D` 必须排在第 1 批之后且队列有上限背压）；取消不提交；单条超限转有序 Drop Marker 推进；A 批 400/403 不可重试错、B 丢弃、C 成功时位点停在 A 前，重启从 A 前重读 |
+| HTTP 批内交错、并发有序位点与异常语义 | 覆盖 `A(10)` 保留、`B(20)` 丢弃、`C(30)` 保留同批（只推进至 `30` 不倒退）；第 1 批阻塞、第 2 批先完成且空 `buffer` 收到丢弃标记 `D(40)`（`D` 必须排在第 1 批之后且队列有上限背压）；取消不提交；单条超限转有序 Drop Marker 推进并计 `categraf_logs_sender_dropped_total{reason="too_large"}`；A 批 400/403 不可重试错计 `categraf_logs_sender_errors_total{kind="non_retryable"}`、B 丢弃、C 成功时位点停在 A 前（**已有历史 ACK 或 `beginning` 时冷重启从 A 前重读；无历史 ACK 的默认 `end` 模式验证热重载保留内存进度，并明示冷重启存在首次确认前窗口**） |
 | Kafka `AsyncProducer` 回调有序确认 | 模拟 `Successes()` 乱序返回、`Errors()` 失败、发送与 `Dropped` 交错（`Dropped` 本地标记完成，不等待不存在的 broker 回调）、停机与重启；未确认成功前位点绝不前移，仅推进连续成功前缀 |
 | `Processor.run` 与并发 `Flush` 顺序回归 | 阻塞消息 A 编码，放入消息 B 并并发调用 `Flush()`，输出顺序必须始终为 A、B |
 | 同路径重开跨 pipeline 晚到确认 | 旧 tailer 代次（`Generation`）晚到的确认不覆盖新打开文件的位点 |
 | 错误分层、未知键与敏感升级回退 | TOML 类型错（如 `sensitive = "bad"`）走整包解码失败并保留上一版；未知键拼写错误（如 `sensitve = true`）校验报错拦截，绝不静默变 `false`；明文旧项升级敏感链但引用无效时强制暂停该项（绝不回退旧明文）；重排/删除/新增坏项按稳定 ID 隔离 |
+| K8s 撤回/降级停采模式回归 | 分别在 `collect_container_all = true` 与 `collect_container_all = false` 下验证停采/切换：确认存量 tailer 已实际停止或已切换至等价 `mask_sequences` 规则；验证全量采集模式下仅设 `categraf/logs.stdout.collect = "false"` 不能停采 |
 | 其他生命周期回归 | 文件末尾连续过滤、整文件过滤、下游阻塞、文件轮转、重启续读、热重载在途事件、Pod 注解失效暂停与恢复 |
 
 ### 4.14 上线、K8s 调度与回滚门禁
@@ -387,7 +394,7 @@ categraf logs test --configs conf --item 0 --sample sample.log --format json
 1. **完整就绪再开放**：M1–M4 可分 4 个 PR 研发合入，但对外发布开放新配置能力前，必须同时具备处理链执行、敏感 fail-closed 校验（含安全正文、`explicit` 限制、未知键检查、`@raw` 与 `when` 限制）、HTTP/Kafka 有序位点确认和 `categraf logs test` 离线预览。
 2. **下发端能力校验**：任何配置下发平台在推送包含 `processors` / `pipeline` 的配置前，必须先校验目标 Agent 版本能力，禁止下发给不支持该能力的旧版本。
 3. **K8s Pod 调度范围控制**：Pod 注解不经由 Agent 配置下发平台；启用 `categraf/logs.stdout.pipeline`（及容器级覆盖）前，必须确保**所有可调度节点**的 DaemonSet 均已升级至支持版本，灰度期间须通过 `nodeSelector` / `affinity` / taint 将带敏感注解的 Pod 严格限制在已升级节点上。
-4. **降级与回滚纪律**：回滚 Categraf 版本或撤回 `pipeline` 前，必须先停采受影响的日志源（如关闭 `collect`）或切换为经验证的等价整行 `mask_sequences` 规则；**严禁只删除 `pipeline` 引用却保持采集开启**。
+4. **降级与回滚纪律**：回滚 Categraf 版本或撤回 `pipeline` 前，必须**先确认受影响日志源已实际停采**（例如：停用对应文件采集项、将容器加入 `container_exclude`、或在 `collect_container_all = false` 模式下关闭 `categraf/logs.stdout.collect`），**或确认等价整行 `mask_sequences` 脱敏规则已生效**；**严禁只删除 `pipeline` 引用却保持采集开启**。注意：[launcher.go](../logs/input/kubernetes/launcher.go) 仅在 `collect_container_all = false` 时检查 `categraf/logs.stdout.collect`（[conf/logs.toml](../conf/logs.toml) 示例默认为 `true`），全量采集模式下将 `collect` 设为 `"false"` **不能**停采。
 
 ---
 
