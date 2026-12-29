@@ -36,9 +36,10 @@ func newTestPipelineProvider(chans ...chan *message.Message) *testPipelineProvid
 	return &testPipelineProvider{chans: chans}
 }
 
-func (p *testPipelineProvider) Ready() bool { return true }
-func (p *testPipelineProvider) Start()      {}
-func (p *testPipelineProvider) Stop()       {}
+func (p *testPipelineProvider) Ready() bool    { return true }
+func (p *testPipelineProvider) BeginShutdown() {}
+func (p *testPipelineProvider) Start()         {}
+func (p *testPipelineProvider) Stop()          {}
 func (p *testPipelineProvider) Flush(ctx context.Context) {
 }
 

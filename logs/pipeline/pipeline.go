@@ -46,7 +46,7 @@ func NewPipeline(outputChan chan *message.Message, processingRules []*logsconfig
 			additionals = append(additionals, http.NewDestination(endpoint, http.JSONContentType, destinationsContext, endpoints.BatchMaxConcurrentSend))
 		}
 		destinations = client.NewDestinations(main, additionals)
-		strategy = sender.NewBatchStrategy(sender.ArraySerializer, endpoints.BatchWait, endpoints.BatchMaxConcurrentSend, endpoints.BatchMaxSize, endpoints.BatchMaxContentSize, "logs")
+		strategy = sender.NewBatchStrategy(sender.ArraySerializer, endpoints.BatchWait, endpoints.BatchMaxConcurrentSend, endpoints.BatchMaxSize, endpoints.BatchMaxContentSize, "logs", destinationsContext.Context().Done())
 		encoder = processor.NewJSONEncoder(coreconfig.Config.Load().Logs)
 	case "kafka":
 		main, err := kafka.NewDestination(endpoints.Main, http.JSONContentType, destinationsContext, endpoints.BatchMaxConcurrentSend)
@@ -63,7 +63,10 @@ func NewPipeline(outputChan chan *message.Message, processingRules []*logsconfig
 			additionals = append(additionals, d)
 		}
 		destinations = client.NewDestinations(main, additionals)
-		strategy = sender.StreamStrategy
+		strategy = sender.NewStreamStrategy(destinationsContext.Context().Done())
+		if main.IsAsync() && len(additionals) == 0 {
+			strategy = sender.NewAsyncStrategy(max(256, endpoints.BatchMaxSize), main.Submit, destinationsContext.Context().Done())
+		}
 		encoder = processor.NewJSONEncoder(coreconfig.Config.Load().Logs)
 	case "tcp":
 		main := tcp.NewDestination(endpoints.Main, endpoints.UseProto, destinationsContext)
@@ -72,7 +75,7 @@ func NewPipeline(outputChan chan *message.Message, processingRules []*logsconfig
 			additionals = append(additionals, tcp.NewDestination(endpoint, endpoints.UseProto, destinationsContext))
 		}
 		destinations = client.NewDestinations(main, additionals)
-		strategy = sender.StreamStrategy
+		strategy = sender.NewStreamStrategy(destinationsContext.Context().Done())
 		encoder = processor.RawEncoder
 	default:
 		return nil, fmt.Errorf("unsupported endpoint type: %s", endpoints.Type)
@@ -103,12 +106,13 @@ func (p *Pipeline) Start() {
 
 // Stop stops the pipeline
 func (p *Pipeline) Stop() {
+	p.sender.BeginShutdown()
 	p.processor.Stop()
 	p.sender.Stop()
 }
 
 // Flush flushes synchronously the processor and sender managed by this pipeline.
 func (p *Pipeline) Flush(ctx context.Context) {
-	p.processor.Flush(ctx) // flush messages in the processor into the sender
-	p.sender.Flush(ctx)    // flush the sender
+	p.processor.FlushUntil(ctx, p.sender.Failed()) // flush messages in the processor into the sender
+	p.sender.Flush(ctx)                            // flush the sender
 }

@@ -19,6 +19,7 @@ import (
 
 // Origin represents the Origin of a message
 type Origin struct {
+	Generation uint64
 	Identifier string
 	LogSource  *logsconfig.LogSource
 	Offset     string

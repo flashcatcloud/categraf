@@ -11,7 +11,10 @@ import (
 	"expvar"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"flashcat.cloud/categraf/logs/processor/pipeline"
 )
 
 // SourceType used for log line parsing logic.
@@ -33,6 +36,7 @@ type LogSource struct {
 	// be 64-bit aligned on 32-bit systems. See https://golang.org/pkg/sync/atomic/#pkg-note-BUG
 	BytesRead expvar.Int
 
+	Pipeline *pipeline.Pipeline
 	Name     string
 	Config   *LogsConfig
 	Status   *LogStatus
@@ -43,6 +47,7 @@ type LogSource struct {
 	// that reads log lines for this source. E.g, a sourceType == containerd and Config.Type == file means that
 	// the agent is tailing a file to read logs of a containerd container
 	sourceType SourceType
+	retired    atomic.Bool
 	info       map[string]InfoProvider
 	// In the case that the source is overridden, keep a reference to the parent for bubbling up information about the child
 	ParentSource *LogSource
@@ -118,6 +123,16 @@ func (s *LogSource) SetGlobalTags(tags []string) {
 func (s *LogSource) GlobalTags() []string {
 	return s.globalTags
 }
+
+// RetirePod prevents tailers from using a removed pod configuration. Messages
+// already handed to a processor retain their original configuration.
+func (s *LogSource) RetirePod() {
+	if s.GetSourceType() == KubernetesSourceType {
+		s.retired.Store(true)
+	}
+}
+
+func (s *LogSource) PodRetired() bool { return s.retired.Load() }
 
 // AddInput registers an input as being handled by this source.
 func (s *LogSource) AddInput(input string) {

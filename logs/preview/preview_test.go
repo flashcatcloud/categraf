@@ -1,0 +1,124 @@
+//go:build !no_logs
+
+package preview
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func TestDocumentedExamples(t *testing.T) {
+	data, err := os.ReadFile("../../docs/issue-1562-log-processors-plan.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks := regexp.MustCompile("(?s)```toml\\s+(\\[logs\\.pipelines\\..*?)```").FindAllSubmatch(data, -1)
+	if len(blocks) < 3 {
+		t.Fatal("missing examples")
+	}
+	dir := t.TempDir()
+	var config strings.Builder
+	fmt.Fprintf(&config, "[logs]\nsend_type=\"http\"\nrun_path=%q\n", dir)
+	for _, b := range blocks {
+		config.Write(b[1])
+		config.WriteString("\n")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "logs.toml"), []byte(config.String()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const gateway = `{"ts":"2026-12-24T09:00:00+08:00","lvl":"ERROR","msg":"upstream timeout","http":{"path":"/health","status":503},"elapsed_ms":"1200","token":"SECRET"}`
+	for _, tc := range []struct{ selector, line, key, want string }{
+		{"--item 0", gateway, "message", "upstream timeout"},
+		{"--pipeline gateway_json", gateway, "http_status", "503"},
+		{"--pipeline gateway_json", strings.Replace(gateway, "503", "200", 1), "", ""},
+		{"--pipeline gateway_json", `{"token":"SECRET"`, "", ""},
+		{"--pipeline nested_json", `{"payload":"{\"service.name\":\"svc\",\"msg\":\"hello\"}","phone":"SECRET"}`, "phone", "***"},
+		{"--pipeline nested_json", `{"payload":"{}","phone":"SECRET"}`, "", ""},
+		{"--pipeline nginx_access", `127.0.0.1 - - [24/Dec/2026:09:00:00 +0800] "GET /api HTTP/1.1" 503 12 123.5`, "elapsed_ms", "123.5"},
+	} {
+		var out, diag bytes.Buffer
+		args := append([]string{"test", "--configs", dir, "--verbose", "--sample", "-"}, strings.Fields(tc.selector)...)
+		code := Run(args, strings.NewReader(tc.line), &out, &diag)
+		if code != 0 || !strings.Contains(diag.String(), "step[0]") || strings.Contains(out.String()+diag.String(), "SECRET") {
+			t.Fatalf("%s: code %d, trace %q", tc.selector, code, diag.String())
+		}
+		if tc.key == "" {
+			if out.Len() != 0 {
+				t.Fatal("drop emitted payload")
+			}
+			continue
+		}
+		var got map[string]any
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil || got[tc.key] != tc.want {
+			t.Fatal(err, got)
+		}
+		if tc.line == gateway && (got["timestamp"] != float64(1798074000000) || got["status"] != "error" || got["elapsed_ms"] != "1200") {
+			t.Fatal(got)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "registry.json")); !os.IsNotExist(err) {
+		t.Fatal("registry touched")
+	}
+}
+
+func TestPreviewRulesAndValidation(t *testing.T) {
+	dir := t.TempDir()
+	const conf = `[logs]
+send_type="http"
+[[logs.items]]
+type="file"
+path="a"
+[[logs.items.log_processing_rules]]
+type="mask_sequences"
+name="mask"
+pattern="SECRET"
+replace_placeholder="safe"
+[[logs.items.processors]]
+type="json"
+[[logs.items.processors]]
+type="standard"
+message="msg"`
+	for _, bad := range []bool{false, true} {
+		s := conf
+		if bad {
+			s += "\nunknown=true"
+		}
+		if err := os.WriteFile(filepath.Join(dir, "logs.toml"), []byte(s), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var out, diag bytes.Buffer
+		code := Run([]string{"test", "--configs", dir, "--item", "0"}, strings.NewReader(`{"msg":"SECRET"}`), &out, &diag)
+		if bad {
+			if code == 0 || out.Len() > 0 || !strings.Contains(diag.String(), "step[1]") {
+				t.Fatal(code, diag.String())
+			}
+		} else if code != 0 || !strings.Contains(out.String(), `"message":"safe"`) {
+			t.Fatal(code, diag.String())
+		}
+	}
+}
+
+type brokenWriter struct{}
+
+func (brokenWriter) Write([]byte) (int, error) { return 0, os.ErrClosed }
+
+func TestVerboseOutputFailure(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "logs.toml"), []byte(`[logs]
+send_type="http"
+[[logs.pipelines.test.processors]]
+type="json"`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	code := Run([]string{"test", "--configs", dir, "--pipeline", "test", "--verbose"}, strings.NewReader("{}"), &out, brokenWriter{})
+	if code == 0 || out.Len() != 0 {
+		t.Fatal("expected a preview error when trace cannot be written")
+	}
+}

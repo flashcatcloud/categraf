@@ -21,7 +21,9 @@ import (
 	coreconfig "flashcat.cloud/categraf/config"
 	logsconfig "flashcat.cloud/categraf/config/logs"
 	"flashcat.cloud/categraf/logs/errors"
+	"flashcat.cloud/categraf/logs/processor"
 	"flashcat.cloud/categraf/logs/service"
+	"flashcat.cloud/categraf/logs/status"
 	"flashcat.cloud/categraf/logs/util/containers"
 	"flashcat.cloud/categraf/logs/util/kubernetes/kubelet"
 	"flashcat.cloud/categraf/pkg/kubernetes"
@@ -32,6 +34,7 @@ import (
 const (
 	anyLogFile             = "*.log"
 	anyV19LogFile          = "%s_*.log"
+	AnnotationPipelineKey  = "categraf/logs.stdout.pipeline"
 	AnnotationRuleKey      = "categraf/logs.stdout.processing_rules"
 	AnnotationTopicKey     = "categraf/logs.stdout.topic"
 	AnnotationLogFormatKey = "categraf/logs.stdout.log_format"
@@ -53,6 +56,7 @@ type retryOps struct {
 
 // Launcher looks for new and deleted pods to create or delete one logs-source per container.
 type Launcher struct {
+	chains             *logsconfig.Pipelines
 	sources            *logsconfig.LogSources
 	sourcesByContainer map[string]*logsconfig.LogSource
 	stopped            chan struct{}
@@ -78,7 +82,7 @@ func IsAvailable() (bool, *retry.Retrier) {
 }
 
 // NewLauncher returns a new launcher.
-func NewLauncher(sources *logsconfig.LogSources, services *service.Services, collectAll bool) *Launcher {
+func NewLauncher(sources *logsconfig.LogSources, services *service.Services, collectAll bool, chains ...*logsconfig.Pipelines) *Launcher {
 	kubeutil, err := kubelet.GetKubeUtil()
 	if err != nil {
 		logx.Errorf("KubeUtil not available, failed to create launcher: %v", err)
@@ -93,6 +97,9 @@ func NewLauncher(sources *logsconfig.LogSources, services *service.Services, col
 		pendingRetries:     make(map[string]*retryOps),
 		retryOperations:    make(chan *retryOps),
 		serviceNameFunc:    ServiceNameFromTags,
+	}
+	if len(chains) > 0 {
+		launcher.chains = chains[0]
 	}
 	launcher.addedServices = services.GetAllAddedServices()
 	launcher.removedServices = services.GetAllRemovedServices()
@@ -191,10 +198,17 @@ func (l *Launcher) addSource(svc *service.Service) {
 		logx.Errorf("%v", err)
 		return
 	}
+	key := "pod:" + svc.GetEntityID()
+	status.ProcessorErrors.RemoveMessage(key)
 	source, err := l.getSource(pod, container)
 	if err != nil {
 		if err != errCollectAllDisabled {
-			logx.Errorf("Invalid configuration for pod %v, container %v: %v", pod.Metadata.Name, container.Name, err)
+			msg := fmt.Sprintf("pod %s/%s/%s: %v", pod.Metadata.Namespace, pod.Metadata.Name, container.Name, err)
+			if _, set := pipelineAnnotation(pod, container); set {
+				status.ProcessorErrors.AddMessage(key, msg)
+				processor.ConfigInvalid()
+			}
+			logx.Error(msg)
 		}
 		return
 	}
@@ -222,6 +236,7 @@ func (l *Launcher) addSource(svc *service.Service) {
 // removeSource removes a new log-source from a service
 func (l *Launcher) removeSource(service *service.Service) {
 	containerID := service.GetEntityID()
+	status.ProcessorErrors.RemoveMessage("pod:" + containerID)
 	if ops, exists := l.pendingRetries[containerID]; exists {
 		// Service was added unsuccessfully and is being retried
 		ops.removalScheduled = true
@@ -290,6 +305,12 @@ func (l *Launcher) getSource(pod *kubernetes.Pod, container kubernetes.Container
 		cfg.Service = standardService
 	}
 	cfg.Type = logsconfig.FileType
+	if name, set := pipelineAnnotation(pod, container); set {
+		if name == "" || pod.Metadata.Annotations[AnnotationLogFormatKey] != "" {
+			return nil, fmt.Errorf("empty pipeline or conflicting log_format")
+		}
+		cfg.Pipeline = name
+	}
 	if value := pod.Metadata.Annotations[AnnotationLogFormatKey]; value != "" {
 		if format, ok := logsconfig.ParseLogFormat(value); ok {
 			cfg.LogFormat = format
@@ -306,7 +327,13 @@ func (l *Launcher) getSource(pod *kubernetes.Pod, container kubernetes.Container
 		return nil, fmt.Errorf("invalid kubernetes annotation: %v", err)
 	}
 
-	return coreconfig.NewLogSourceWithGlobalTags(l.getSourceName(pod, container), cfg), nil
+	chain, err := l.chains.Bind(cfg)
+	if err != nil {
+		return nil, err
+	}
+	source := coreconfig.NewLogSourceWithGlobalTags(l.getSourceName(pod, container), cfg)
+	source.Pipeline = chain
+	return source, nil
 }
 
 func buildTags(pod *kubernetes.Pod, container kubernetes.ContainerStatus) []string {
@@ -444,4 +471,13 @@ func (l *Launcher) getShortImageName(pod *kubernetes.Pod, containerName string) 
 
 func ServiceNameFromTags(ctrName, taggerEntity string) string {
 	return ""
+}
+
+func pipelineAnnotation(pod *kubernetes.Pod, container kubernetes.ContainerStatus) (string, bool) {
+	a := pod.Metadata.Annotations
+	name, ok := a["categraf/logs.stdout."+container.Name+".pipeline"]
+	if !ok {
+		name, ok = a[AnnotationPipelineKey]
+	}
+	return strings.TrimSpace(name), ok
 }

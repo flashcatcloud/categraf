@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	coreconfig "flashcat.cloud/categraf/config"
+	logsconfig "flashcat.cloud/categraf/config/logs"
+	"flashcat.cloud/categraf/logs/processor/pipeline"
 	"flashcat.cloud/categraf/logs/util/kubernetes/kubelet"
 	"flashcat.cloud/categraf/pkg/kubernetes"
 )
@@ -126,5 +128,36 @@ func TestGetSourceProcessingRulesAnnotation(t *testing.T) {
 				t.Fatalf("rules = %d, want %d", got, tc.wantRules)
 			}
 		})
+	}
+}
+
+func TestProcessorAnnotations(t *testing.T) {
+	chains := logsconfig.NewPipelines(map[string]pipeline.Spec{"ok": {"processors": []any{pipeline.Spec{"type": "json"}}}}, "http", false, 0)
+	ctr := kubernetes.ContainerStatus{Name: "app", ID: "containerd://abc123"}
+	for _, all := range []bool{true, false} {
+		l := &Launcher{collectAll: all, serviceNameFunc: ServiceNameFromTags, kubeutil: fakeKubeUtil{}, chains: chains}
+		a := map[string]string{AnnotationPipelineKey: "unknown", AnnotationCollectKey: "true"}
+		pod := &kubernetes.Pod{Metadata: kubernetes.PodMetadata{Name: "demo", Namespace: "default", UID: "uid1", Annotations: a}}
+		check := func(want bool) {
+			t.Helper()
+			src, err := l.getSource(pod, ctr)
+			if (err == nil) != want || want && src.Pipeline == nil || !want && src != nil {
+				t.Fatalf("all=%v want=%v err=%v", all, want, err)
+			}
+		}
+		check(false)
+		const key = "categraf/logs.stdout.app.pipeline"
+		a[key] = "ok"
+		check(true)
+		a[AnnotationLogFormatKey] = "logstash"
+		check(false)
+		delete(a, AnnotationLogFormatKey)
+		a[AnnotationPipelineKey] = "ok"
+		a[key] = ""
+		check(false)
+		delete(a, key)
+		check(true)
+		a[AnnotationCollectKey] = "false"
+		check(all)
 	}
 }

@@ -28,6 +28,8 @@ type Message struct {
 	Lambda *Lambda
 	// ExtraFields contains extracted fields for the JSON encoder.
 	ExtraFields map[string]string
+	Exported    map[string]any
+	Dropped     bool
 }
 
 // Lambda is a struct storing information about the Lambda function and function execution.

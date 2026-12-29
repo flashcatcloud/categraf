@@ -40,7 +40,8 @@ func TestDestinationIPv4CanonicalDNS(t *testing.T) {
 	defer destinations.Stop()
 	endpoint := logsconfig.Endpoint{Addr: net.JoinHostPort("bootstrap.invalid.", port), Topic: "logs", APIKey: "test-key"}
 	// A rebuilt client must repeat canonicalization without changing shared cfg.
-	for range 2 {
+	for i := range 2 {
+		coreconfig.Config.Load().Logs.BatchConcurrence = i
 		d, err := newDestination(endpoint, JSONContentType, destinations, time.Second, 1)
 		if err != nil {
 			t.Fatal(err)
@@ -48,7 +49,20 @@ func TestDestinationIPv4CanonicalDNS(t *testing.T) {
 		if len(d.brokers) != 1 || d.brokers[0] != canonical {
 			t.Errorf("bootstrap addresses: %v", d.brokers)
 		}
-		if err := d.Send([]byte(`{"test":true}`)); err != nil {
+		payload := []byte(`{"test":true}`)
+		if i == 1 {
+			if !d.IsAsync() {
+				t.Fatal("expected async producer")
+			}
+			select {
+			case err = <-d.Submit(1, payload):
+			case <-time.After(5 * time.Second):
+				t.Fatal("missing broker acknowledgement")
+			}
+		} else {
+			err = d.Send(payload)
+		}
+		if err != nil {
 			d.Close()
 			t.Fatal(err)
 		}

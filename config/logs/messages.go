@@ -45,6 +45,12 @@ func (m *Messages) GetMessages() []string {
 	return messages
 }
 
+func (m *Messages) Clear() {
+	m.lock.Lock()
+	defer m.lock.Unlock()
+	clear(m.messages)
+}
+
 // RemoveMessage removes a message
 func (m *Messages) RemoveMessage(key string) {
 	m.lock.Lock()

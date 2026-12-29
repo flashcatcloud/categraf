@@ -47,11 +47,23 @@ type deferredLaunch struct {
 	mode   logsconfig.TailingMode
 }
 
+// A name alone can be reused for a different file or a different read policy.
+type sourceKey struct {
+	id, pattern string
+	mode        logsconfig.TailingMode
+}
+
+func sourceIdentity(c *logsconfig.LogsConfig) sourceKey {
+	mode, _ := logsconfig.TailingModeFromString(c.TailingMode)
+	return sourceKey{c.StableID(), filepath.Clean(c.Path), mode}
+}
+
 type fileStart struct {
-	id, mode string
-	offset   int64
-	info     os.FileInfo
-	fileID   string
+	source sourceKey
+	id     string
+	offset int64
+	info   os.FileInfo
+	fileID string
 }
 
 // Scanner checks all files provided by fileProvider and create new tailers
@@ -79,6 +91,7 @@ type Scanner struct {
 	validatePodContainerID bool
 	scanPeriod             time.Duration
 
+	paused   map[sourceKey]bool   // configured but not launched, protected by lifeMu
 	resume   map[string]fileStart // consumed by the scanner loop
 	starts   map[string]fileStart // published at shutdown under lifeMu
 	lifeMu   sync.Mutex
@@ -186,6 +199,20 @@ func (s *Scanner) run() {
 	}
 }
 
+// PauseSource keeps the unconfirmed start across a reload without a tailer.
+// Removed items are never marked paused, so their starts expire at shutdown.
+func (s *Scanner) PauseSource(c *logsconfig.LogsConfig) {
+	if c.Type != logsconfig.FileType {
+		return
+	}
+	s.lifeMu.Lock()
+	defer s.lifeMu.Unlock()
+	if s.paused == nil {
+		s.paused = make(map[sourceKey]bool)
+	}
+	s.paused[sourceIdentity(c)] = true
+}
+
 // Resume carries only unacknowledged starts. Confirmed offsets are handled
 // by the auditor. Never persist the read cursor as a delivery acknowledgement.
 func (s *Scanner) Resume(previous *Scanner, entries map[string]auditor.RegistryEntry) {
@@ -207,13 +234,21 @@ func (s *Scanner) cleanup() {
 		if tailer != nil {
 			if tailer.osFile != nil && tailer.file != nil && tailer.file.Source != nil && tailer.file.Source.Config != nil {
 				info, _ := tailer.osFile.Stat()
-				starts[key] = fileStart{id: tailer.Identifier(), mode: tailer.file.Source.Config.TailingMode, offset: tailer.startOffset, info: info, fileID: tailer.fileID}
+				starts[key] = fileStart{
+					id: tailer.Identifier(), source: sourceIdentity(tailer.file.Source.Config),
+					offset: tailer.startOffset, info: info, fileID: tailer.fileID,
+				}
 			}
 			toStop[tailer] = struct{}{}
 		}
 		delete(s.tailers, key)
 	}
 	s.lifeMu.Lock()
+	for key, start := range s.resume {
+		if s.paused[start.source] {
+			starts[key] = start
+		}
+	}
 	s.starts = starts
 	s.lifeMu.Unlock()
 	for tailer := range s.stoppingTailers {
@@ -325,6 +360,7 @@ func (s *Scanner) addSource(source *logsconfig.LogSource) {
 
 // removeSource removes the source from cache and clears pending retries owned by it.
 func (s *Scanner) removeSource(source *logsconfig.LogSource) {
+	source.RetirePod()
 	for i, src := range s.activeSources {
 		if src == source {
 			// no need to stop the tailer here, it will be stopped in the next iteration of scan.
@@ -479,7 +515,7 @@ func (s *Scanner) startNewTailer(file *File, m logsconfig.TailingMode) bool {
 	// The tailer checks the identity against the file it actually opens.
 	tailer.resumeFileID = entry.FileID
 
-	if start, ok := s.resume[file.GetScanKey()]; ok && start.mode == file.Source.Config.TailingMode {
+	if start, ok := s.resume[file.GetScanKey()]; ok && entry.Offset == "" && start.source == sourceIdentity(file.Source.Config) {
 		// The start belongs to the file the previous tailer had open, not
 		// necessarily to the one the registry last recorded.
 		offset, whence = start.offset, io.SeekStart

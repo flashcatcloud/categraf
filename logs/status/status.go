@@ -9,6 +9,7 @@ package status
 
 import (
 	"expvar"
+
 	logsconfig "flashcat.cloud/categraf/config/logs"
 )
 
@@ -23,9 +24,10 @@ const (
 )
 
 var (
-	builder  *Builder
-	warnings *logsconfig.Messages
-	errors   *logsconfig.Messages
+	ProcessorErrors = logsconfig.NewMessages()
+	builder         *Builder
+	warnings        *logsconfig.Messages
+	errors          *logsconfig.Messages
 
 	// CurrentTransport is the current transport used by logs-agent, i.e TCP or HTTP
 	CurrentTransport Transport
@@ -79,12 +81,12 @@ func Clear() {
 
 // Get returns the status of the logs-agent computed on the fly.
 func Get() Status {
-	if builder == nil {
-		return Status{
-			IsRunning: false,
-		}
+	var result Status
+	if builder != nil {
+		result = builder.BuildStatus()
 	}
-	return builder.BuildStatus()
+	result.Errors = append(result.Errors, ProcessorErrors.GetMessages()...)
+	return result
 }
 
 // AddGlobalWarning keeps track of a warning message to display on the status.

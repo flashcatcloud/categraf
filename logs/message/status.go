@@ -7,16 +7,18 @@
 
 package message
 
+import "flashcat.cloud/categraf/logs/level"
+
 // Status values
 const (
 	StatusEmergency = "emergency"
 	StatusAlert     = "alert"
-	StatusCritical  = "critical"
-	StatusError     = "error"
-	StatusWarning   = "warn"
+	StatusCritical  = level.Critical
+	StatusError     = level.Error
+	StatusWarning   = level.Warning
 	StatusNotice    = "notice"
-	StatusInfo      = "info"
-	StatusDebug     = "debug"
+	StatusInfo      = level.Info
+	StatusDebug     = level.Debug
 )
 
 // Syslog severity levels

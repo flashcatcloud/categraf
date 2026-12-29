@@ -10,6 +10,8 @@ package logs
 import (
 	"fmt"
 	"strings"
+
+	"flashcat.cloud/categraf/logs/processor/pipeline"
 )
 
 // Logs source types
@@ -50,25 +52,34 @@ const (
 // a file to tail or a port to listen to.
 type (
 	LogsConfig struct {
+		InvalidProcessorKey string          `toml:"-" yaml:"-" json:"-"`
+		Pipeline            string          `json:"pipeline,omitempty" toml:"pipeline" yaml:"pipeline"`
+		Processors          []pipeline.Spec `json:"processors,omitempty" toml:"processors" yaml:"processors"`
+		Sensitive           *bool           `json:"sensitive,omitempty" toml:"sensitive" yaml:"sensitive"`
+		MaxDepth            int             `json:"max_depth,omitempty" toml:"max_depth" yaml:"max_depth"`
+		MaxFields           int             `json:"max_fields,omitempty" toml:"max_fields" yaml:"max_fields"`
+		MaxOutputBytes      int             `json:"max_output_bytes,omitempty" toml:"max_output_bytes" yaml:"max_output_bytes"`
+		Export              pipeline.Spec   `json:"export,omitempty" toml:"export" yaml:"export"`
+
 		Type string
 
 		Port        int    // Network
-		IdleTimeout string `mapstructure:"idle_timeout" json:"idle_timeout" toml:"idle_timeout"` // Network
+		IdleTimeout string `mapstructure:"idle_timeout" json:"idle_timeout" toml:"idle_timeout" yaml:"idle_timeout"` // Network
 		Path        string // File, Journald
-		Topic       string `mapstructure:"topic" json:"topic" toml:"topic"`
-		Accuracy    string `mapstructure:"accuracy" json:"accuracy" toml:"accuracy"`
+		Topic       string `mapstructure:"topic" json:"topic" toml:"topic" yaml:"topic"`
+		Accuracy    string `mapstructure:"accuracy" json:"accuracy" toml:"accuracy" yaml:"accuracy"`
 
-		Encoding       string   `mapstructure:"encoding" json:"encoding" toml:"encoding"`                         // File
-		ExcludePaths   []string `mapstructure:"exclude_paths" json:"exclude_paths" toml:"exclude_paths"`          // File
-		TailingMode    string   `mapstructure:"start_position" json:"start_position" toml:"start_position"`       // File
-		LogFormat      string   `mapstructure:"log_format" json:"log_format" toml:"log_format"`                   // File
-		KeepRawContent *bool    `mapstructure:"keep_raw_content" json:"keep_raw_content" toml:"keep_raw_content"` // File, structured parsing only
-		MDCAllowKeys   []string `mapstructure:"mdc_allow_keys" json:"mdc_allow_keys" toml:"mdc_allow_keys"`       // File, structured parsing only
-		MDCDenyKeys    []string `mapstructure:"mdc_deny_keys" json:"mdc_deny_keys" toml:"mdc_deny_keys"`          // File, structured parsing only
+		Encoding       string   `mapstructure:"encoding" json:"encoding" toml:"encoding" yaml:"encoding"`                                 // File
+		ExcludePaths   []string `mapstructure:"exclude_paths" json:"exclude_paths" toml:"exclude_paths" yaml:"exclude_paths"`             // File
+		TailingMode    string   `mapstructure:"start_position" json:"start_position" toml:"start_position" yaml:"start_position"`         // File
+		LogFormat      string   `mapstructure:"log_format" json:"log_format" toml:"log_format" yaml:"log_format"`                         // File
+		KeepRawContent *bool    `mapstructure:"keep_raw_content" json:"keep_raw_content" toml:"keep_raw_content" yaml:"keep_raw_content"` // File, structured parsing only
+		MDCAllowKeys   []string `mapstructure:"mdc_allow_keys" json:"mdc_allow_keys" toml:"mdc_allow_keys" yaml:"mdc_allow_keys"`         // File, structured parsing only
+		MDCDenyKeys    []string `mapstructure:"mdc_deny_keys" json:"mdc_deny_keys" toml:"mdc_deny_keys" yaml:"mdc_deny_keys"`             // File, structured parsing only
 
-		IncludeUnits  []string `mapstructure:"include_units" json:"include_units" toml:"include_units"`    // Journald
-		ExcludeUnits  []string `mapstructure:"exclude_units" json:"exclude_units" toml:"exclude_units"`    // Journald
-		ContainerMode bool     `mapstructure:"container_mode" json:"container_mode" toml:"container_mode"` // Journald
+		IncludeUnits  []string `mapstructure:"include_units" json:"include_units" toml:"include_units" yaml:"include_units"`     // Journald
+		ExcludeUnits  []string `mapstructure:"exclude_units" json:"exclude_units" toml:"exclude_units" yaml:"exclude_units"`     // Journald
+		ContainerMode bool     `mapstructure:"container_mode" json:"container_mode" toml:"container_mode" yaml:"container_mode"` // Journald
 
 		Image string // Docker
 		Label string // Docker
@@ -77,7 +88,7 @@ type (
 		// Identifier contains the container ID
 		Identifier string // Docker
 
-		ChannelPath string `mapstructure:"channel_path" json:"channel_path" toml:"channel_path"` // Windows Event
+		ChannelPath string `mapstructure:"channel_path" json:"channel_path" toml:"channel_path" yaml:"channel_path"` // Windows Event
 		Query       string // Windows Event
 
 		// used as input only by the Channel tailer.
@@ -88,11 +99,11 @@ type (
 		Source          string
 		SourceCategory  string
 		Tags            []string
-		ProcessingRules []*ProcessingRule `mapstructure:"log_processing_rules" json:"log_processing_rules" toml:"log_processing_rules"`
+		ProcessingRules []*ProcessingRule `mapstructure:"log_processing_rules" json:"log_processing_rules" toml:"log_processing_rules" yaml:"log_processing_rules"`
 
-		AutoMultiLine               bool    `mapstructure:"auto_multi_line_detection" json:"auto_multi_line_detection" toml:"auto_multi_line_detectio"`
-		AutoMultiLineSampleSize     int     `mapstructure:"auto_multi_line_sample_size" json:"auto_multi_line_sample_size" toml:"auto_multi_line_sample_size"`
-		AutoMultiLineMatchThreshold float64 `mapstructure:"auto_multi_line_match_threshold" json:"auto_multi_line_match_threshold" toml:"auto_multi_line_match_threshold"`
+		AutoMultiLine               bool    `mapstructure:"auto_multi_line_detection" json:"auto_multi_line_detection" toml:"auto_multi_line_detectio" yaml:"auto_multi_line_detectio"`
+		AutoMultiLineSampleSize     int     `mapstructure:"auto_multi_line_sample_size" json:"auto_multi_line_sample_size" toml:"auto_multi_line_sample_size" yaml:"auto_multi_line_sample_size"`
+		AutoMultiLineMatchThreshold float64 `mapstructure:"auto_multi_line_match_threshold" json:"auto_multi_line_match_threshold" toml:"auto_multi_line_match_threshold" yaml:"auto_multi_line_match_threshold"`
 	}
 )
 

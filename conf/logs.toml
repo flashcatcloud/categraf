@@ -101,3 +101,28 @@ container_logs_parser="containerd"
   ## MDC filters apply only to extracted fields. Use mask_sequences to redact raw text.
   # mdc_allow_keys = []
   # mdc_deny_keys = []
+## Optional log processors for file and Kubernetes logs (HTTP/Kafka JSON).
+## Deploy a compatible agent on every target before enabling a pipeline.
+## For a named chain, set pipeline on the intended [[logs.items]] entry.
+## Do not combine with log_format or inline processors on the same item.
+## Preview with categraf logs test --configs conf --pipeline safe_json --sample -
+#
+# [logs.pipelines.safe_json]
+# sensitive = true
+# [[logs.pipelines.safe_json.processors]]
+# type = "json"
+# [[logs.pipelines.safe_json.processors]]
+# type = "mutate"
+# mask = { phone = "***" }
+# remove = ["token"]
+# [[logs.pipelines.safe_json.processors]]
+# type = "standard"
+# message = "msg"
+# level = "level"
+# [logs.pipelines.safe_json.export]
+# fields = { phone = "phone" }
+#
+# [[logs.items]]
+# type = "file"
+# path = "/var/log/example/*.log"
+# pipeline = "safe_json"

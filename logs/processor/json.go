@@ -79,10 +79,16 @@ func (j *jsonEncoder) Encode(msg *message.Message, redactedMsg []byte) ([]byte, 
 		Topic:     topic,
 		MsgKey:    msgKey,
 	}
-	if len(msg.ExtraFields) == 0 {
+	if len(msg.ExtraFields) == 0 && len(msg.Exported) == 0 {
 		return json.Marshal(payload)
 	}
-	return json.Marshal(payload.withExtraFields(msg.ExtraFields))
+	fields := payload.withExtraFields(msg.ExtraFields)
+	for key, value := range msg.Exported {
+		if _, reserved := fields[key]; !reserved && key != "msg_key" {
+			fields[key] = value
+		}
+	}
+	return json.Marshal(fields)
 }
 
 func (p jsonPayload) withExtraFields(extra map[string]string) map[string]any {

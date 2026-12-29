@@ -1,159 +1,259 @@
 //go:build !no_logs
 
-// Unless explicitly stated otherwise all files in this repository are licensed
-// under the Apache License Version 2.0.
-// This product includes software developed at Datadog (https://www.datadoghq.com/).
-// Copyright 2016-present Datadog, Inc.
-
 package sender
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"flashcat.cloud/categraf/logs/message"
+	"flashcat.cloud/categraf/logs/util"
 	"flashcat.cloud/categraf/pkg/logx"
 )
 
-// batchStrategy contains all the logic to send logs in batch.
-type batchStrategy struct {
-	buffer *MessageBuffer
-	// pipelineName provides a name for the strategy to differentiate it from other instances in other internal pipelines
-	pipelineName     string
-	serializer       Serializer
-	batchWait        time.Duration
-	climit           chan struct{}  // semaphore for limiting concurrent sends
-	pendingSends     sync.WaitGroup // waitgroup for concurrent sends
-	syncFlushTrigger chan struct{}  // trigger a synchronous flush
-	syncFlushDone    chan struct{}  // wait for a synchronous flush to finish
+var (
+	oversized  = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "categraf_logs_sender_dropped_total", Help: "Local drops before delivery."}, []string{"reason"})
+	sendErrors = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "categraf_logs_sender_errors_total", Help: "Delivery failures that stop offset commits."}, []string{"kind"})
+)
+
+func init() {
+	oversized = util.RegisterCollector(prometheus.DefaultRegisterer, oversized)
+	sendErrors = util.RegisterCollector(prometheus.DefaultRegisterer, sendErrors)
 }
 
-// NewBatchStrategy returns a new batch concurrent strategy with the specified batch & content size limits
-// If `maxConcurrent` > 0, then at most that many payloads will be sent concurrently, else there is no concurrency
-// and the pipeline will block while sending each payload.
-func NewBatchStrategy(serializer Serializer, batchWait time.Duration, maxConcurrent int, maxBatchSize int, maxContentSize int, pipelineName string) Strategy {
-	if maxConcurrent < 0 {
-		maxConcurrent = 0
+type submission func(uint64, []byte) <-chan error
+
+type batchStrategy struct {
+	serializer         Serializer
+	wait               time.Duration
+	limit, size, bytes int
+	submit             submission
+	*deliveryState
+	flush   chan chan struct{}
+	stopped chan struct{}
+}
+
+func NewBatchStrategy(serializer Serializer, wait time.Duration, concurrent, size, bytes int, _ string, abort ...<-chan struct{}) Strategy {
+	var cancel <-chan struct{}
+	if len(abort) > 0 {
+		cancel = abort[0]
 	}
 	return &batchStrategy{
-		buffer:           NewMessageBuffer(maxBatchSize, maxContentSize),
-		serializer:       serializer,
-		batchWait:        batchWait,
-		climit:           make(chan struct{}, maxConcurrent),
-		syncFlushTrigger: make(chan struct{}),
-		syncFlushDone:    make(chan struct{}),
-		pipelineName:     pipelineName,
+		deliveryState: newDeliveryState(cancel),
+		serializer:    serializer, wait: wait, limit: max(1, concurrent),
+		size: max(1, size), bytes: bytes,
+		flush: make(chan chan struct{}), stopped: make(chan struct{}),
 	}
+}
 
+// NewAsyncStrategy assigns an ordered slot before waiting for a broker receipt.
+func NewAsyncStrategy(limit int, submit submission, abort <-chan struct{}) Strategy {
+	return &batchStrategy{limit: max(1, limit), submit: submit, deliveryState: newDeliveryState(abort), flush: make(chan chan struct{}), stopped: make(chan struct{})}
 }
 
 func (s *batchStrategy) Flush(ctx context.Context) {
+	done := make(chan struct{})
 	select {
+	case s.flush <- done:
 	case <-ctx.Done():
 		return
-	default:
-		s.syncFlushTrigger <- struct{}{}
-		<-s.syncFlushDone
+	case <-s.failed:
+		return
+	case <-s.stopped:
+		return
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+	case <-s.failed:
+		return
+	case <-s.stopped:
 	}
 }
 
-func (s *batchStrategy) syncFlush(inputChan chan *message.Message, outputChan chan *message.Message, send func([]byte) error) {
-	defer func() {
-		s.flushBuffer(outputChan, send)
-		s.pendingSends.Wait()
-	}()
-	for {
+type pendingBatch struct {
+	entries []*message.Message
+	receipt <-chan error
+}
+
+// One owner handles input, timers, flushes and commits. A completed batch still
+// occupies its slot until all preceding batches have been acknowledged.
+func (s *batchStrategy) Send(in, out chan *message.Message, send func([]byte) error) {
+	defer close(s.stopped)
+	var sends sync.WaitGroup
+	defer sends.Wait()
+	var tick <-chan time.Time
+	var buffer *MessageBuffer
+	if s.submit == nil {
+		timer := time.NewTicker(s.wait)
+		defer timer.Stop()
+		tick = timer.C
+		buffer = NewMessageBuffer(s.size, s.bytes)
+	}
+	var pending []pendingBatch
+	var entries []*message.Message
+	var sequence uint64
+	var failed bool
+	commit := func(err error) {
 		select {
-		case m, isOpen := <-inputChan:
-			if !isOpen {
-				return
-			}
-			s.processMessage(m, outputChan, send)
+		case <-s.abort:
+			failed = true
+			return
 		default:
+		}
+		head := pending[0]
+		if err != nil && s.submit != nil && !errors.Is(err, context.Canceled) {
+			// Retry via the main destination's normal backoff path, waiting for
+			// the real success callback before releasing this slot.
+			err = send(head.entries[0].Content)
+		}
+		if err != nil {
+			s.pause(err)
+			failed = true
 			return
 		}
+		for _, m := range coalesce(head.entries) {
+			select {
+			case <-s.abort:
+				failed = true
+				return
+			case out <- m:
+			}
+		}
+		pending[0] = pendingBatch{}
+		pending = pending[1:]
 	}
-}
-
-// Send accumulates messages to a buffer and sends them when the buffer is full or outdated.
-func (s *batchStrategy) Send(inputChan chan *message.Message, outputChan chan *message.Message, send func([]byte) error) {
-	flushTicker := time.NewTicker(s.batchWait)
-	defer func() {
-		s.flushBuffer(outputChan, send)
-		flushTicker.Stop()
-		s.pendingSends.Wait()
-	}()
-	for {
+	waitHead := func() {
 		select {
-		case m, isOpen := <-inputChan:
-			if !isOpen {
-				// inputChan has been closed, no more payloads are expected
+		case <-s.abort:
+			failed = true
+		case err := <-pending[0].receipt:
+			commit(err)
+		}
+	}
+	// A closed receipt represents a local completion, never an empty request.
+	local := make(chan error)
+	close(local)
+	dispatch := func() {
+		if len(entries) == 0 || failed {
+			return
+		}
+		if len(pending) >= s.limit {
+			waitHead()
+			if failed {
 				return
 			}
-			s.processMessage(m, outputChan, send)
-		case <-flushTicker.C:
-			// the first message that was added to the buffer has been here for too long, send the payload now
-			s.flushBuffer(outputChan, send)
-		case <-s.syncFlushTrigger:
-			s.syncFlush(inputChan, outputChan, send)
-			s.syncFlushDone <- struct{}{}
+		}
+		b := pendingBatch{entries: entries, receipt: local}
+		entries = nil
+		if s.submit != nil {
+			sequence++
+			if m := b.entries[0]; !m.Dropped {
+				b.receipt = s.submit(sequence, m.Content)
+			}
+		} else if !buffer.IsEmpty() {
+			payload := s.serializer.Serialize(buffer.GetMessages())
+			buffer.Clear()
+			done := make(chan error, 1)
+			b.receipt = done
+			sends.Add(1)
+			go func() { defer sends.Done(); done <- send(payload) }()
+		}
+		pending = append(pending, b)
+		if b.receipt == local && len(pending) == 1 {
+			commit(nil)
 		}
 	}
-}
-
-func (s *batchStrategy) processMessage(m *message.Message, outputChan chan *message.Message, send func([]byte) error) {
-	if m.Origin != nil {
-		m.Origin.LogSource.LatencyStats.Add(m.GetLatency())
-	}
-	added := s.buffer.AddMessage(m)
-	if !added || s.buffer.IsFull() {
-		if s.buffer.IsFull() {
-			logx.Infof("buffer full len: %d, size: %d", len(s.buffer.messageBuffer), s.buffer.contentSize)
+	add := func(m *message.Message) {
+		if m.Origin != nil && m.Origin.LogSource != nil {
+			m.Origin.LogSource.LatencyStats.Add(m.GetLatency())
 		}
-		s.flushBuffer(outputChan, send)
-	}
-	if !added {
-		// it's possible that the m could not be added because the buffer was full
-		// so we need to retry once again
-		if !s.buffer.AddMessage(m) {
-			logx.Warnf("Dropped message in pipeline=%s reason=too-large ContentLength=%d ContentSizeLimit=%d", s.pipelineName, len(m.Content), s.buffer.ContentSizeLimit())
-		}
-	}
-}
-
-// flushBuffer sends all the messages that are stored in the buffer and forwards them
-// to the next stage of the pipeline.
-func (s *batchStrategy) flushBuffer(outputChan chan *message.Message, send func([]byte) error) {
-	if s.buffer.IsEmpty() {
-		return
-	}
-	messages := s.buffer.GetMessages()
-	s.buffer.Clear()
-	// if the channel is non-buffered then there is no concurrency and we block on sending each payload
-	if cap(s.climit) == 0 {
-		s.sendMessages(messages, outputChan, send)
-		return
-	}
-	s.climit <- struct{}{}
-	s.pendingSends.Add(1)
-	go func() {
-		s.sendMessages(messages, outputChan, send)
-		s.pendingSends.Done()
-		<-s.climit
-	}()
-}
-
-func (s *batchStrategy) sendMessages(messages []*message.Message, outputChan chan *message.Message, send func([]byte) error) {
-	err := send(s.serializer.Serialize(messages))
-	if err != nil {
-		if shouldStopSending(err) {
+		if s.submit != nil {
+			entries = []*message.Message{m}
+			dispatch()
 			return
 		}
-		logx.Errorf("Could not send payload: %v", err)
+		if len(m.Content) > s.bytes {
+			oversized.WithLabelValues("too_large").Inc()
+			logx.Errorf("log exceeds batch limit (%d > %d), dropping", len(m.Content), s.bytes)
+			m.Content, m.ExtraFields, m.Exported, m.Dropped = nil, nil, nil, true
+		}
+		if !m.Dropped && !buffer.AddMessage(m) {
+			dispatch()
+			buffer.AddMessage(m)
+		}
+		entries = append(entries, m)
+		if buffer.IsEmpty() || buffer.IsFull() || len(entries) >= s.size {
+			dispatch()
+		}
 	}
+	drain := func() {
+		dispatch()
+		for len(pending) > 0 && !failed {
+			waitHead()
+		}
+	}
+	for !failed {
+		if len(pending) >= s.limit {
+			waitHead()
+			continue
+		}
+		var head <-chan error
+		if len(pending) > 0 {
+			head = pending[0].receipt
+		}
+		select {
+		case <-s.abort:
+			failed = true
+		case err := <-head:
+			commit(err)
+		case m, ok := <-in:
+			if !ok {
+				drain()
+				return
+			}
+			add(m)
+		case <-tick:
+			dispatch()
+		case done := <-s.flush:
+			for range len(in) {
+				if failed {
+					break
+				}
+				add(<-in)
+			}
+			drain()
+			close(done)
+		}
+	}
+	// Forced shutdown must unblock a processor stuck on its output channel.
+	for range in {
+	}
+}
 
-	for _, message := range messages {
-		outputChan <- message
+func coalesce(entries []*message.Message) []*message.Message {
+	if len(entries) < 2 {
+		return entries
 	}
+	type key struct {
+		id, file string
+		gen      uint64
+	}
+	last := make(map[key]int)
+	for i, m := range entries {
+		if o := m.Origin; o != nil && o.Identifier != "" {
+			last[key{o.Identifier, o.FileID, o.Generation}] = i
+		}
+	}
+	result := entries[:0]
+	for i, m := range entries {
+		if o := m.Origin; o == nil || o.Identifier == "" || last[key{o.Identifier, o.FileID, o.Generation}] == i {
+			result = append(result, m)
+		}
+	}
+	return result
 }

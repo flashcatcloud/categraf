@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path"
 	"strings"
 
@@ -62,6 +64,13 @@ func LoadMain(configDir string, configPtr any, rejectEmpty bool) error {
 		&multiconfig.EnvironmentLoader{},
 	}
 
+	var readers []*bytes.Reader
+	fileReader := func(data []byte) *bytes.Reader {
+		r := bytes.NewReader(data)
+		readers = append(readers, r)
+		return r
+	}
+	fileStart := len(loaders)
 	files, err := file.FilesUnder(configDir)
 	if err != nil {
 		return fmt.Errorf("failed to list files under: %s : %w", configDir, err)
@@ -76,10 +85,16 @@ func LoadMain(configDir string, configPtr any, rejectEmpty bool) error {
 			}
 			tBuf = append(tBuf, s.Data()...)
 			tBuf = append(tBuf, []byte("\n")...)
-		case strings.HasSuffix(fpath, ".json"):
-			loaders = append(loaders, &multiconfig.JSONLoader{Path: path.Join(configDir, fpath)})
-		case strings.HasSuffix(fpath, ".yaml") || strings.HasSuffix(fpath, ".yml"):
-			loaders = append(loaders, &multiconfig.YAMLLoader{Path: path.Join(configDir, fpath)})
+		case strings.HasSuffix(fpath, ".json"), strings.HasSuffix(fpath, ".yaml"), strings.HasSuffix(fpath, ".yml"):
+			data, err := os.ReadFile(path.Join(configDir, fpath))
+			if err != nil {
+				return err
+			}
+			if strings.HasSuffix(fpath, ".json") {
+				loaders = append(loaders, &multiconfig.JSONLoader{Reader: fileReader(data)})
+			} else {
+				loaders = append(loaders, &multiconfig.YAMLLoader{Reader: fileReader(data)})
+			}
 		}
 		if s.Err() != nil {
 			return s.Err()
@@ -87,14 +102,29 @@ func LoadMain(configDir string, configPtr any, rejectEmpty bool) error {
 	}
 
 	if len(tBuf) != 0 {
-		loaders = append(loaders, &multiconfig.TOMLLoader{Reader: bytes.NewReader(tBuf)})
+		loaders = append(loaders, &multiconfig.TOMLLoader{Reader: fileReader(tBuf)})
 	}
 
 	m := multiconfig.DefaultLoader{
 		Loader:    multiconfig.MultiLoader(loaders...),
 		Validator: multiconfig.MultiValidator(&multiconfig.RequiredValidator{}),
 	}
-	return m.Load(configPtr)
+	if err := m.Load(configPtr); err != nil {
+		return err
+	}
+	// Optional strict subtrees inspect the same bytes as the permissive legacy
+	// decoder. Do not re-open files during a reload.
+	if inspector, ok := configPtr.(interface{ InspectConfigKeys(func(any) error) error }); ok {
+		return inspector.InspectConfigKeys(func(dst any) error {
+			for _, reader := range readers {
+				if _, err := reader.Seek(0, io.SeekStart); err != nil {
+					return err
+				}
+			}
+			return multiconfig.MultiLoader(loaders[fileStart:]...).Load(dst)
+		})
+	}
+	return nil
 }
 
 func LoadConfigs(configs []ConfigWithFormat, configPtr any) error {

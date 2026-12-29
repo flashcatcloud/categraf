@@ -9,13 +9,14 @@ package processor
 
 import (
 	"context"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	logsconfig "flashcat.cloud/categraf/config/logs"
 	"flashcat.cloud/categraf/logs/diagnostic"
 	"flashcat.cloud/categraf/logs/message"
 	"flashcat.cloud/categraf/logs/parser"
+	"flashcat.cloud/categraf/logs/processor/pipeline"
 	"flashcat.cloud/categraf/logs/util"
 	"flashcat.cloud/categraf/pkg/logx"
 )
@@ -30,12 +31,14 @@ type Processor struct {
 	done                      chan struct{}
 	stop                      chan struct{}
 	diagnosticMessageReceiver diagnostic.MessageReceiver
-	mu                        sync.Mutex
+	started                   atomic.Bool
+	flush                     chan chan struct{}
 }
 
 // New returns an initialized Processor.
 func New(inputChan, outputChan chan *message.Message, processingRules []*logsconfig.ProcessingRule, encoder Encoder, diagnosticMessageReceiver diagnostic.MessageReceiver) *Processor {
 	return &Processor{
+		flush:                     make(chan chan struct{}),
 		inputChan:                 inputChan,
 		outputChan:                outputChan,
 		processingRules:           processingRules,
@@ -48,6 +51,7 @@ func New(inputChan, outputChan chan *message.Message, processingRules []*logscon
 
 // Start starts the Processor.
 func (p *Processor) Start() {
+	p.started.Store(true)
 	util.SafeGoWithRestart("logs/processor", p.run, 5*time.Second, p.stop, func() {
 		close(p.done)
 	})
@@ -61,70 +65,157 @@ func (p *Processor) Stop() {
 	<-p.done
 }
 
-// Flush processes synchronously the messages that this processor has to process.
+// Flush requests a barrier from the only consumer. Offline callers also
+// use Flush before Start, when there is no concurrent reader.
 func (p *Processor) Flush(ctx context.Context) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for {
+	p.FlushUntil(ctx, nil)
+}
+
+// FlushUntil also unblocks when the downstream sender has paused. The
+// processor may itself be blocked on a full output channel at that point.
+func (p *Processor) FlushUntil(ctx context.Context, failed <-chan struct{}) {
+	if !p.started.Load() {
+		p.drain(ctx)
+		return
+	}
+	done := make(chan struct{})
+	select {
+	case p.flush <- done:
+	case <-failed:
+		return
+	case <-p.done:
+		return
+	case <-ctx.Done():
+		return
+	}
+	select {
+	case <-done:
+	case <-failed:
+		return
+	case <-p.done:
+	case <-ctx.Done():
+	}
+}
+
+func (p *Processor) drain(ctx context.Context) {
+	for range len(p.inputChan) {
 		select {
 		case <-ctx.Done():
 			return
-		default:
-			if len(p.inputChan) == 0 {
+		case m, ok := <-p.inputChan:
+			if !ok {
 				return
 			}
-			msg := <-p.inputChan
-			p.processMessage(msg)
+			p.processMessage(m)
 		}
 	}
 }
 
-// run starts the processing of the inputChan
 func (p *Processor) run() {
-	for msg := range p.inputChan {
-		p.processMessage(msg)
-		p.mu.Lock() // block here if we're trying to flush synchronously
-		p.mu.Unlock()
+	for {
+		select {
+		case m, ok := <-p.inputChan:
+			if !ok {
+				return
+			}
+			p.processMessage(m)
+		case done := <-p.flush:
+			p.drain(context.Background())
+			close(done)
+		}
 	}
 }
 
 func (p *Processor) processMessage(msg *message.Message) {
-	shouldProcess, redactedMsg := p.applyRedactingRules(msg)
-	if !shouldProcess {
-		return
-	}
-
-	redactedMsg = p.applyStructuredParsing(msg, redactedMsg)
-
-	p.diagnosticMessageReceiver.HandleMessage(*msg, redactedMsg)
-
-	// Encode the message to its final format
-	content, err := p.encoder.Encode(msg, redactedMsg)
-	if err != nil {
-		logx.Errorf("unable to encode msg %v", err)
-		return
-	}
-	msg.Content = content
+	p.Process(msg, nil)
 	p.outputChan <- msg
+}
+
+// Process is shared by live ingestion and offline preview. Dropped messages
+// retain only delivery metadata and never reach diagnostics or the encoder.
+func (p *Processor) Process(msg *message.Message, trace pipeline.Trace) string {
+	chain := msg.Origin.LogSource.Pipeline
+	drop := func(reason string) string {
+		if chain != nil {
+			events.WithLabelValues("dropped").Inc()
+			drops.WithLabelValues(reason).Inc()
+		}
+		msg.Dropped = true
+		msg.Content = nil
+		msg.ExtraFields = nil
+		msg.Exported = nil
+		return reason
+	}
+	keep, body := p.applyRedactingRules(msg)
+	if !keep {
+		return drop("filtered")
+	}
+	result := "kept"
+	if chain == nil {
+		body = p.applyStructuredParsing(msg, body)
+	} else {
+		r := chain.Run(body, msg.GetStatus(), msg.Timestamp, trace)
+		if r.Error != "" {
+			failures.WithLabelValues(r.Error).Inc()
+		}
+		if r.Drop != "" {
+			return drop(r.Drop)
+		}
+		if r.Unmatched {
+			result = "unmatched"
+		}
+		if level := parser.StatusFromLevel(r.Status); level != "" {
+			msg.SetStatus(level)
+		}
+		msg.Timestamp = r.Timestamp
+		msg.Exported = r.Fields
+		msg.ExtraFields = nil
+		body = r.Body
+	}
+	content, err := p.encoder.Encode(msg, body)
+	if err != nil || chain != nil && len(content) > chain.MaxBytes {
+		kind := "limit_exceeded"
+		if err != nil {
+			kind = "convert_error"
+			logx.Error("unable to encode log message")
+		}
+		if chain != nil {
+			failures.WithLabelValues(kind).Inc()
+			if chain.Sensitive {
+				return drop("sensitive_guard")
+			}
+		}
+		return drop(kind)
+	}
+	safe := *msg
+	safe.Content = body
+	p.diagnosticMessageReceiver.HandleMessage(safe, body)
+	msg.Content = content
+	msg.Exported = nil
+	if chain != nil {
+		events.WithLabelValues(result).Inc()
+	}
+	return result
 }
 
 // applyRedactingRules returns given a message if we should process it or not,
 // and a copy of the message with some fields redacted, depending on logsconfig
 func (p *Processor) applyRedactingRules(msg *message.Message) (bool, []byte) {
 	content := msg.Content
-	rules := append(p.processingRules, msg.Origin.LogSource.Config.ProcessingRules...)
-	for _, rule := range rules {
-		switch rule.Type {
-		case logsconfig.ExcludeAtMatch:
-			if rule.Regex.Match(content) {
-				return false, nil
+	for _, rules := range [][]*logsconfig.ProcessingRule{p.processingRules, msg.Origin.LogSource.Config.ProcessingRules} {
+		for _, rule := range rules {
+			switch rule.Type {
+			case logsconfig.ExcludeAtMatch:
+				if rule.Regex.Match(content) {
+					return false, nil
+				}
+			case logsconfig.IncludeAtMatch:
+				if !rule.Regex.Match(content) {
+					return false, nil
+				}
+			case logsconfig.MaskSequences:
+				content = rule.Regex.ReplaceAll(content, rule.Placeholder)
 			}
-		case logsconfig.IncludeAtMatch:
-			if !rule.Regex.Match(content) {
-				return false, nil
-			}
-		case logsconfig.MaskSequences:
-			content = rule.Regex.ReplaceAll(content, rule.Placeholder)
 		}
 	}
 	return true, content
