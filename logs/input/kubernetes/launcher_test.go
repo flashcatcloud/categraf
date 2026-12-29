@@ -130,6 +130,7 @@ func TestGetSourceProcessingRulesAnnotation(t *testing.T) {
 		})
 	}
 }
+
 func TestProcessorAnnotations(t *testing.T) {
 	chains := logsconfig.NewPipelines(map[string]pipeline.Spec{"ok": {"processors": []any{pipeline.Spec{"type": "json"}}}}, "http", false, 0)
 	ctr := kubernetes.ContainerStatus{Name: "app", ID: "containerd://abc123"}

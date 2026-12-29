@@ -27,16 +27,22 @@ type (
 
 	SyncProducerWrapper struct {
 		syncProducer sarama.SyncProducer
-		stop         chan struct{}
 	}
 )
 
 func New(typ string, brokers []string, config *sarama.Config) (Producer, error) {
-	stop := make(chan struct{})
+	if config == nil {
+		config = sarama.NewConfig()
+	}
+	cfg := *config
+	config = &cfg
+	if config.Producer.RequiredAcks == sarama.NoResponse {
+		return nil, fmt.Errorf("logs require Kafka acknowledgements")
+	}
+	config.Producer.Return.Successes = true
+	config.Producer.Return.Errors = true
 	switch typ {
 	case AsyncProducer:
-		config.Producer.Return.Successes = true
-		config.Producer.Return.Errors = true
 		p, err := sarama.NewAsyncProducer(brokers, config)
 		if err != nil {
 			return nil, err
@@ -49,7 +55,7 @@ func New(typ string, brokers []string, config *sarama.Config) (Producer, error) 
 		return apw, nil
 	case SyncProducer:
 		p, err := sarama.NewSyncProducer(brokers, config)
-		return &SyncProducerWrapper{syncProducer: p, stop: stop}, err
+		return &SyncProducerWrapper{syncProducer: p}, err
 	default:
 		return nil, fmt.Errorf("unknown producer type: %s", typ)
 	}
@@ -70,6 +76,7 @@ func (p *AsyncProducerWrapper) enqueue(ctx context.Context, seq uint64, msg *sar
 	}
 	return r.done
 }
+
 func (p *AsyncProducerWrapper) Send(msg *sarama.ProducerMessage) error {
 	return <-p.enqueue(context.Background(), 0, msg)
 }
@@ -109,6 +116,6 @@ func (p *SyncProducerWrapper) Send(msg *sarama.ProducerMessage) error {
 }
 
 func (p *SyncProducerWrapper) Close() error {
-	close(p.stop)
+
 	return p.syncProducer.Close()
 }

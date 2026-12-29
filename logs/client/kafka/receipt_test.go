@@ -5,8 +5,9 @@ package kafka
 import (
 	"context"
 	"errors"
-	"github.com/IBM/sarama"
 	"testing"
+
+	"github.com/IBM/sarama"
 )
 
 type fakeCallbacks struct {
@@ -15,10 +16,14 @@ type fakeCallbacks struct {
 	fail   chan *sarama.ProducerError
 }
 
-func (f fakeCallbacks) Input() chan<- *sarama.ProducerMessage     { return f.in }
+func (f fakeCallbacks) Input() chan<- *sarama.ProducerMessage { return f.in }
+
 func (f fakeCallbacks) Successes() <-chan *sarama.ProducerMessage { return f.ok }
-func (f fakeCallbacks) Errors() <-chan *sarama.ProducerError      { return f.fail }
-func (f fakeCallbacks) AsyncClose()                               { close(f.ok); close(f.fail) }
+
+func (f fakeCallbacks) Errors() <-chan *sarama.ProducerError { return f.fail }
+
+func (f fakeCallbacks) AsyncClose() { close(f.ok); close(f.fail) }
+
 func TestAsyncReceipts(t *testing.T) {
 	f := fakeCallbacks{nil, make(chan *sarama.ProducerMessage, 2), make(chan *sarama.ProducerMessage), make(chan *sarama.ProducerError)}
 	p := &AsyncProducerWrapper{f, make(chan struct{})}
@@ -38,4 +43,12 @@ func TestAsyncReceipts(t *testing.T) {
 		t.Fatal("missing failure")
 	}
 	p.Close()
+}
+
+func TestNoResponseRejected(t *testing.T) {
+	cfg := sarama.NewConfig()
+	cfg.Producer.RequiredAcks = sarama.NoResponse
+	if _, err := New(AsyncProducer, nil, cfg); err == nil {
+		t.Fatal("missing broker acknowledgements")
+	}
 }

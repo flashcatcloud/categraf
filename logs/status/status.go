@@ -9,6 +9,7 @@ package status
 
 import (
 	"expvar"
+
 	logsconfig "flashcat.cloud/categraf/config/logs"
 )
 

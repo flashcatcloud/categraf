@@ -257,6 +257,7 @@ func (d *Destination) prepare(payload []byte) (*sarama.ProducerMessage, error) {
 	}
 	return NewBuilder().WithMessage(msgKey, encodedPayload).WithTopic(topic).build()
 }
+
 func (d *Destination) unconditionalSend(payload []byte) (err error) {
 	ctx := d.destinationsContext.Context()
 

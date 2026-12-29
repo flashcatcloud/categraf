@@ -9,7 +9,6 @@ package processor
 
 import (
 	"context"
-	"flashcat.cloud/categraf/logs/processor/pipeline"
 	"sync/atomic"
 	"time"
 
@@ -17,6 +16,7 @@ import (
 	"flashcat.cloud/categraf/logs/diagnostic"
 	"flashcat.cloud/categraf/logs/message"
 	"flashcat.cloud/categraf/logs/parser"
+	"flashcat.cloud/categraf/logs/processor/pipeline"
 	"flashcat.cloud/categraf/logs/util"
 	"flashcat.cloud/categraf/pkg/logx"
 )
@@ -86,6 +86,7 @@ func (p *Processor) Flush(ctx context.Context) {
 	case <-ctx.Done():
 	}
 }
+
 func (p *Processor) drain(ctx context.Context) {
 	for range len(p.inputChan) {
 		select {
@@ -99,6 +100,7 @@ func (p *Processor) drain(ctx context.Context) {
 		}
 	}
 }
+
 func (p *Processor) run() {
 	for {
 		select {

@@ -64,6 +64,13 @@ func LoadMain(configDir string, configPtr any, rejectEmpty bool) error {
 		&multiconfig.EnvironmentLoader{},
 	}
 
+	var readers []*bytes.Reader
+	fileReader := func(data []byte) *bytes.Reader {
+		r := bytes.NewReader(data)
+		readers = append(readers, r)
+		return r
+	}
+	fileStart := len(loaders)
 	files, err := file.FilesUnder(configDir)
 	if err != nil {
 		return fmt.Errorf("failed to list files under: %s : %w", configDir, err)
@@ -84,9 +91,9 @@ func LoadMain(configDir string, configPtr any, rejectEmpty bool) error {
 				return err
 			}
 			if strings.HasSuffix(fpath, ".json") {
-				loaders = append(loaders, &multiconfig.JSONLoader{Reader: bytes.NewReader(data)})
+				loaders = append(loaders, &multiconfig.JSONLoader{Reader: fileReader(data)})
 			} else {
-				loaders = append(loaders, &multiconfig.YAMLLoader{Reader: bytes.NewReader(data)})
+				loaders = append(loaders, &multiconfig.YAMLLoader{Reader: fileReader(data)})
 			}
 		}
 		if s.Err() != nil {
@@ -95,7 +102,7 @@ func LoadMain(configDir string, configPtr any, rejectEmpty bool) error {
 	}
 
 	if len(tBuf) != 0 {
-		loaders = append(loaders, &multiconfig.TOMLLoader{Reader: bytes.NewReader(tBuf)})
+		loaders = append(loaders, &multiconfig.TOMLLoader{Reader: fileReader(tBuf)})
 	}
 
 	m := multiconfig.DefaultLoader{
@@ -109,26 +116,12 @@ func LoadMain(configDir string, configPtr any, rejectEmpty bool) error {
 	// decoder. Do not re-open files during a reload.
 	if inspector, ok := configPtr.(interface{ InspectConfigKeys(func(any) error) error }); ok {
 		return inspector.InspectConfigKeys(func(dst any) error {
-			for _, loader := range loaders {
-				var reader io.Reader
-				switch l := loader.(type) {
-				case *multiconfig.JSONLoader:
-					reader = l.Reader
-				case *multiconfig.YAMLLoader:
-					reader = l.Reader
-				case *multiconfig.TOMLLoader:
-					reader = l.Reader
-				default:
-					continue
-				}
-				if _, err := reader.(*bytes.Reader).Seek(0, io.SeekStart); err != nil {
-					return err
-				}
-				if err := loader.Load(dst); err != nil {
+			for _, reader := range readers {
+				if _, err := reader.Seek(0, io.SeekStart); err != nil {
 					return err
 				}
 			}
-			return nil
+			return multiconfig.MultiLoader(loaders[fileStart:]...).Load(dst)
 		})
 	}
 	return nil

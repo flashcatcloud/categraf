@@ -1,11 +1,11 @@
 # Issue 1562 日志可配置解析、字段处理与条件过滤：设计与演进方案
 
 - 日期：2026-12-29
-- 状态：设计方案评审中（待确认后分阶段实施）
+- 状态：P0 设计和实现已纳入 [PR #1566](https://github.com/flashcatcloud/categraf/pull/1566)，待合入
 - 代码基线：`17b13423`
 - 关联需求：[Issue 1562：【Feature】为日志采集增加可配置的解析、字段处理和条件过滤](https://github.com/flashcatcloud/categraf/issues/1562)
 
-本文记录 Issue #1562 的 P0 详细设计方案、主流采集 Agent 调研结论、相对 Issue 原文约定的调整说明、分阶段设计与实施计划，以及 P1/P2 架构预留与演进蓝图。本文仅包含设计方案，不代表代码已实现。
+本文记录 Issue #1562 的 P0 详细设计方案、主流采集 Agent 调研结论、相对 Issue 原文约定的调整说明、分阶段设计与实施计划，以及 P1/P2 架构预留与演进蓝图。P0 配置方法和预览命令见[日志采集说明](../logs/README.md)。
 
 ---
 
@@ -328,7 +328,7 @@ metadata:
      - **整批不可重试 HTTP 错误（如 400/401/403 鉴权或配置错）**：**绝不向 `auditor` 提交失败批**（修正基线 `batch_strategy.go` 仍进入 `auditor` 的旧行为）。记录错误日志与 `non_retryable` 错误计数，将失败批 A 保持为未确认状态并阻塞后续 `B`（丢弃）和 `C`（已成功）的位点推进，配合有界队列反压暂停前进。**重启恢复保证边界（P0 不新增首次确认前起读点落盘）**：
        - 同一文件在非强制模式且启动模式不变时，有有效的已落盘 ACK 就从该位点续读；没有有效位点时，`beginning` 从头读，默认 `end` 从文件末尾读。冷启动时 `forceEnd` 始终从末尾读（即使已有 ACK），`forceBeginning` 始终从头读。
        - 文件**首次打开且尚无任何历史 ACK** 且使用默认 `end`（或 `forceEnd`），以及文件已轮转或位点超过 23 小时 TTL 过期时，冷重启沿用现有 `start_position` 语义（`end` 会 seek 到文件末尾，存在首次确认前的未确认丢失窗口）；进程内热重载仍通过 `Scanner.Resume` 保留内存进度。如需彻底消除首次确认前冷重启窗口，后续另行设计初始起读点与 `FileID` 的独立持久化记录。
-4. **Kafka (`StreamStrategy` + `logs/client/kafka`) 真实回调有序确认（纳入 M2）**：
+4. **Kafka (`StreamStrategy` / `NewAsyncStrategy` + `logs/client/kafka`) 真实回调有序确认（纳入 M2）**：
    - **`SyncProducer`（`batch_max_concurrence == 0`）**：保持同步 `SendMessage` 确认成功后再推进 `auditor`；`Dropped` 标记跳过发送并按序推进。
    - **`AsyncProducer`（`batch_max_concurrence > 0`）**：改造 [producer.go](../logs/client/kafka/producer.go)，不再把入队等同于确认，也不再静默丢弃 `Successes()` / 仅打印 `Errors()`：
      - 每条发送消息分配递增序号并挂载至 `sarama.ProducerMessage.Metadata`；`Dropped` 标记共享同一序号序列，**不进入 Sarama broker，分配序号后立即在有序提交器中标为本地已完成**（无需等待不存在的 broker 回调），仅跟随更小序号的在途发送一起推进；
@@ -391,7 +391,7 @@ categraf logs test --configs conf --item 0 --sample sample.log --format json
 
 由于 `BurntSushi/toml` 默认忽略未知字段，**旧版 Agent（以及仅合入 M1/M2 的中间构建）读到含 `processors` / `pipeline` 的配置或 Pod 注解时会静默忽略新处理链并按明文采集**。上线必须遵守以下门禁：
 
-1. **完整就绪再开放**：M1–M4 可分 4 个 PR 研发合入，但对外发布开放新配置能力前，必须同时具备处理链执行、敏感 fail-closed 校验（含安全正文、`explicit` 限制、未知键检查、`@raw` 与 `when` 限制）、HTTP/Kafka 有序位点确认和 `categraf logs test` 离线预览。
+1. **完整就绪再开放**：M1–M4 在同一 PR 中提交。对外开放新配置能力前，必须同时具备处理链执行、敏感 fail-closed 校验（含安全正文、`explicit` 限制、未知键检查、`@raw` 与 `when` 限制）、HTTP/Kafka 有序位点确认和 `categraf logs test` 离线预览。
 2. **下发端能力校验**：任何配置下发平台在推送包含 `processors` / `pipeline` 的配置前，必须先校验目标 Agent 版本能力，禁止下发给不支持该能力的旧版本。
 3. **K8s Pod 调度范围控制**：Pod 注解不经由 Agent 配置下发平台；启用 `categraf/logs.stdout.pipeline`（及容器级覆盖）前，必须确保**所有可调度节点**的 DaemonSet 均已升级至支持版本，灰度期间须通过 `nodeSelector` / `affinity` / taint 将带敏感注解的 Pod 严格限制在已升级节点上。
 4. **降级与回滚纪律**：回滚 Categraf 版本或撤回 `pipeline` 前，必须**先确认受影响日志源已实际停采**（例如：停用对应文件采集项、将容器加入 `container_exclude`、或在 `collect_container_all = false` 模式下关闭 `categraf/logs.stdout.collect`），**或确认等价整行 `mask_sequences` 脱敏规则已生效**；**严禁只删除 `pipeline` 引用却保持采集开启**。注意：[launcher.go](../logs/input/kubernetes/launcher.go) 仅在 `collect_container_all = false` 时检查 `categraf/logs.stdout.collect`（[conf/logs.toml](../conf/logs.toml) 示例默认为 `true`），全量采集模式下将 `collect` 设为 `"false"` **不能**停采。共享过滤器可能缓存旧的 `container_exclude`，不能仅凭配置热重载成功判定已停采。须核实目标文件的 tailer 已退出，必要时在保留原脱敏规则的前提下重启并复核。
@@ -405,7 +405,7 @@ categraf logs test --configs conf --item 0 --sample sample.log --format json
 1. **设计阶段 1（本 PR）**：完成 P0 全部定稿设计（配置模型、语法规范、隔离与敏感策略、有序位点 ACK、离线预览与指标基准），并给出 P1/P2 的架构扩展点与演进蓝图。
 2. **设计阶段 2（P0 生产稳定后）**：根据真实业务反馈，分别针对 P1 高优项（模板解析器、链复用、采样与路由）和 P2 重量级能力（多目的地、磁盘队列、富化、脚本/聚合）输出独立 RFC。
 
-### 5.2 P0 代码实现：分 4 个阶段（4 个可独立评审、合入的 PR）
+### 5.2 P0 代码实现的四个阶段
 
 | 阶段 | 主要交付内容 | 涉及目录/文件 | 验证重点 |
 | --- | --- | --- | --- |

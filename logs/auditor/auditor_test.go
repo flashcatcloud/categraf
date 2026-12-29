@@ -63,6 +63,7 @@ func TestRegistryWithoutFileIDLoads(t *testing.T) {
 		t.Fatalf("FileID = %q, want empty", entry.FileID)
 	}
 }
+
 func TestLateAckAfterReopen(t *testing.T) {
 	a := New(t.TempDir(), "registry.json", time.Hour)
 	a.registry = make(map[string]*RegistryEntry)

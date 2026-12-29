@@ -5,14 +5,16 @@ package sender
 import (
 	"context"
 	"errors"
-	"flashcat.cloud/categraf/logs/message"
 	"testing"
 	"time"
+
+	"flashcat.cloud/categraf/logs/message"
 )
 
 func event(data, offset string) *message.Message {
 	return &message.Message{Content: []byte(data), Dropped: data == "", Origin: &message.Origin{Identifier: "file:test", FileID: "dev:1", Generation: 1, Offset: offset}}
 }
+
 func TestBatchMarkers(t *testing.T) {
 	in, out := make(chan *message.Message, 5), make(chan *message.Message, 5)
 	in <- event("A", "10")
@@ -27,6 +29,7 @@ func TestBatchMarkers(t *testing.T) {
 		t.Fatal(payloads, len(out))
 	}
 }
+
 func TestBlockedBatch(t *testing.T) {
 	for _, err := range []error{nil, errors.New("403"), context.Canceled} {
 		in, out := make(chan *message.Message, 5), make(chan *message.Message, 5)
@@ -67,6 +70,7 @@ func TestBlockedBatch(t *testing.T) {
 		}
 	}
 }
+
 func TestAsyncReceipts(t *testing.T) {
 	in, out := make(chan *message.Message, 4), make(chan *message.Message, 4)
 	for _, s := range []string{"A", "", "C"} {

@@ -131,6 +131,7 @@ func (p *Pipeline) mutation(c stepConfig) (func(*event) string, error) {
 		return result
 	}, nil
 }
+
 func convert(v any, typ string) (any, bool) {
 	s, ok := scalar(v)
 	if !ok {

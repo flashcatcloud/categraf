@@ -52,13 +52,46 @@ func (c *ConfigType) InspectConfigKeys(decode func(any) error) error {
 			if k == "pipeline" && strings.TrimSpace(item.Pipeline) == "" || (k == "processors" || k == "sensitive" || k == "export") && v == nil {
 				item.InvalidProcessorKey = key
 			}
+			if key != k && (k == "pipeline" || k == "sensitive" || k == "processors" || k == "export") {
+				item.InvalidProcessorKey = key
+			}
 			if known[k] {
 				continue
 			}
-			if item.HasProcessors() || strings.HasPrefix(k, "sens") || strings.HasPrefix(k, "pip") || strings.HasPrefix(k, "proc") || strings.HasPrefix(k, "exp") || strings.HasPrefix(k, "max_") {
+			if item.HasProcessors() || resemblesProcessorKey(k) {
 				item.InvalidProcessorKey = key
 			}
 		}
 	}
 	return nil
+}
+
+// Catch a single insertion, deletion, replacement or transposition even when
+// the misspelled option is the only processor key on a legacy source.
+func resemblesProcessorKey(key string) bool {
+	for _, option := range []string{"pipeline", "processors", "sensitive", "max_depth", "max_fields", "max_output_bytes", "export"} {
+		a, b := key, option
+		if len(a) > len(b) {
+			a, b = b, a
+		}
+		if len(b)-len(a) > 1 {
+			continue
+		}
+		for len(a) > 0 && a[0] == b[0] {
+			a, b = a[1:], b[1:]
+		}
+		switch {
+		case len(a) == 0:
+			return true
+		case len(a) < len(b):
+			if a == b[1:] {
+				return true
+			}
+		case a[1:] == b[1:]:
+			return true
+		case len(a) > 1 && a[0] == b[1] && a[1] == b[0] && a[2:] == b[2:]:
+			return true
+		}
+	}
+	return false
 }

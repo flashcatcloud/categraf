@@ -120,7 +120,9 @@ func (e *event) parent(p path, create bool) (map[string]any, string) {
 	}
 	return m, p.keys[len(p.keys)-1]
 }
+
 func (e *event) get(p path) (any, bool) { m, k := e.parent(p, false); v, ok := m[k]; return v, ok }
+
 func (e *event) put(p path, v any, overwrite bool) bool {
 	m, k := e.parent(p, true)
 	if m == nil {
@@ -132,7 +134,9 @@ func (e *event) put(p path, v any, overwrite bool) bool {
 	m[k] = v
 	return true
 }
+
 func (e *event) del(p path) { m, k := e.parent(p, false); delete(m, k) }
+
 func clone(v any) any {
 	switch x := v.(type) {
 	case map[string]any:

@@ -10,5 +10,6 @@ var (
 	drops    = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "categraf_logs_processor_dropped_total", Help: "Log events dropped before sending."}, []string{"reason"})
 )
 
-func init()          { prometheus.MustRegister(events, failures, drops) }
+func init() { prometheus.MustRegister(events, failures, drops) }
+
 func ConfigInvalid() { failures.WithLabelValues("config_invalid").Inc() }

@@ -66,6 +66,7 @@ func TestDocumentedExamples(t *testing.T) {
 		t.Fatal("registry touched")
 	}
 }
+
 func TestPreviewRulesAndValidation(t *testing.T) {
 	dir := t.TempDir()
 	const conf = `[logs]

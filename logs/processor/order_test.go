@@ -4,12 +4,13 @@ package processor
 
 import (
 	"context"
+	"strings"
+	"testing"
+
 	"flashcat.cloud/categraf/config"
 	logsconfig "flashcat.cloud/categraf/config/logs"
 	"flashcat.cloud/categraf/logs/message"
 	"flashcat.cloud/categraf/logs/processor/pipeline"
-	"strings"
-	"testing"
 )
 
 type gateEncoder struct{ start, release chan struct{} }
@@ -21,6 +22,7 @@ func (g gateEncoder) Encode(_ *message.Message, b []byte) ([]byte, error) {
 	}
 	return b, nil
 }
+
 func TestFlushOrdering(t *testing.T) {
 	g := gateEncoder{make(chan struct{}), make(chan struct{})}
 	in, out := make(chan *message.Message, 2), make(chan *message.Message, 2)
@@ -45,6 +47,7 @@ type captureDiag struct{ values []string }
 func (d *captureDiag) HandleMessage(m message.Message, b []byte) {
 	d.values = append(d.values, string(m.Content), string(b))
 }
+
 func TestSensitiveDiagnostic(t *testing.T) {
 	setupLogHostname(t)
 	d := &captureDiag{}

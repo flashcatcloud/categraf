@@ -3,8 +3,9 @@
 package logs
 
 import (
-	"flashcat.cloud/categraf/logs/processor/pipeline"
 	"testing"
+
+	"flashcat.cloud/categraf/logs/processor/pipeline"
 )
 
 func TestProcessorFallback(t *testing.T) {

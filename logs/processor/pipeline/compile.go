@@ -22,6 +22,7 @@ func (s *Spec) UnmarshalJSON(b []byte) error {
 	d.UseNumber()
 	return d.Decode((*map[string]any)(s))
 }
+
 func (s *Spec) UnmarshalYAML(unmarshal func(any) error) error {
 	var x map[string]any
 	if err := unmarshal(&x); err != nil {
@@ -34,6 +35,7 @@ func (s *Spec) UnmarshalYAML(unmarshal func(any) error) error {
 	*s = v.(map[string]any)
 	return nil
 }
+
 func stringKeys(v any) (any, error) {
 	switch x := v.(type) {
 	case map[any]any:
@@ -122,6 +124,7 @@ func strict(b []byte, dst any) error {
 	}
 	return nil
 }
+
 func Compile(spec Spec, batchLimit int) (*Pipeline, error) {
 	b, err := json.Marshal(spec)
 	if err != nil {

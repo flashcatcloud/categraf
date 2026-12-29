@@ -436,7 +436,9 @@ func TestTailerResumeOffset(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tailer, _ := startTailerAt(t, path, tc.recorded, tc.offset, tc.whence)
-			if got := tailer.GetReadOffset(); got != tc.want {
+			// The reader may already have reached EOF when Start returns.
+			// startOffset captures the actual seek before any reader runs.
+			if got := tailer.startOffset; got != tc.want {
 				t.Fatalf("read offset = %d, want %d", got, tc.want)
 			}
 		})

@@ -42,6 +42,7 @@ func TestGateway(t *testing.T) {
 		}
 	}
 }
+
 func TestFields(t *testing.T) {
 	p := build(t, `{"processors":[{"type":"json"},{"type":"json","source":"inner","target":"@tmp.obj"},{"type":"mutate","copy":{"a":"@tmp.obj[\"x.y\"]"},"rename":{"b":"c"},"convert":{"c":"bool"},"mask":{"phone":"***"},"keep":["a","c","phone","id","nullable"]},{"type":"drop","when":{"or":[{"field":"id","eq":9007199254740992},{"not":{"field":"nullable","exists":true}}]}}],"export":{"mode":"structured","strategy":"top_level"}}`)
 	r := p.Run([]byte(`{"inner":"{\"x.y\":7}","b":"true","phone":"secret","id":9007199254740993,"nullable":null}`), "", time.Time{}, nil)
@@ -49,6 +50,7 @@ func TestFields(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
 func TestInvalid(t *testing.T) {
 	for _, input := range []string{`{"type":"drop"}`, `{"type":"regex","pattern":"(.*)"}`, `{"type":"mutate","copy":{"leak":"@raw"}}`, `{"type":"mutate","remove":["a"],"when":{"field":"a","exists":true}}`, `{"type":"json","extra":true}`, `{"type":"standard","message":"a..b"}`, `{"type":"drop","when":{"and":[]}}`} {
 		var spec Spec
@@ -60,6 +62,7 @@ func TestInvalid(t *testing.T) {
 		}
 	}
 }
+
 func TestLimits(t *testing.T) {
 	p := build(t, `{"processors":[{"type":"json"}],"max_depth":2,"max_fields":3}`)
 	for _, s := range []string{`{"a":{"b":{"c":1}}}`, `{"a":[1,2,3]}`} {
@@ -68,6 +71,7 @@ func TestLimits(t *testing.T) {
 		}
 	}
 }
+
 func TestRegex(t *testing.T) {
 	p := build(t, `{"processors":[{"type":"regex","pattern":"^(?P<code>[0-9]+) (?P<message>.*)"},{"type":"standard","message":"message"},{"type":"drop","when":{"field":"code","in":["200","204"]}}],"export":{"strategy":"top_level"}}`)
 	if r := p.Run([]byte("503 bad"), "", time.Time{}, nil); string(r.Body) != "bad" || len(r.Fields) != 1 {
@@ -77,6 +81,7 @@ func TestRegex(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
 func BenchmarkPipeline(b *testing.B) {
 	for _, tc := range []struct{ name, spec, line string }{{"none", "", sample}, {"json", gateway, sample}, {"regex", `{"processors":[{"type":"regex","pattern":"^(?P<code>[0-9]+)"},{"type":"mutate","convert":{"code":"int"}},{"type":"drop","when":{"field":"code","lt":300}},{"type":"standard","message":"code"}],"export":{"strategy":"top_level"}}`, "503 bad"}} {
 		b.Run(tc.name, func(b *testing.B) {

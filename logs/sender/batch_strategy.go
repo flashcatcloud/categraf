@@ -8,9 +8,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"flashcat.cloud/categraf/logs/message"
 	"flashcat.cloud/categraf/pkg/logx"
-	"github.com/prometheus/client_golang/prometheus"
 )
 
 var (
@@ -32,7 +33,7 @@ type batchStrategy struct {
 	stopped            chan struct{}
 }
 
-func NewBatchStrategy(serializer Serializer, wait time.Duration, concurrent, size, bytes int, name string, abort ...<-chan struct{}) Strategy {
+func NewBatchStrategy(serializer Serializer, wait time.Duration, concurrent, size, bytes int, _ string, abort ...<-chan struct{}) Strategy {
 	s := &batchStrategy{serializer: serializer, wait: wait, limit: max(1, concurrent), size: max(1, size), bytes: bytes, flush: make(chan chan struct{}), stopped: make(chan struct{})}
 	if len(abort) > 0 {
 		s.abort = abort[0]
@@ -85,6 +86,12 @@ func (s *batchStrategy) Send(in, out chan *message.Message, send func([]byte) er
 	var sequence uint64
 	var failed bool
 	commit := func(err error) {
+		select {
+		case <-s.abort:
+			failed = true
+			return
+		default:
+		}
 		head := pending[0]
 		if err != nil && s.submit != nil && !errors.Is(err, context.Canceled) {
 			// Retry via the main destination's normal backoff path, waiting for
@@ -149,15 +156,10 @@ func (s *batchStrategy) Send(in, out chan *message.Message, send func([]byte) er
 			sends.Add(1)
 			go func() { defer sends.Done(); done <- send(payload) }()
 		}
-		if b.receipt == local && len(pending) == 0 {
-			select {
-			case out <- b.entries[0]:
-			case <-s.abort:
-				failed = true
-			}
-			return
-		}
 		pending = append(pending, b)
+		if b.receipt == local && len(pending) == 1 {
+			commit(nil)
+		}
 	}
 	add := func(m *message.Message) {
 		if m.Origin != nil && m.Origin.LogSource != nil {

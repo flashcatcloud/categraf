@@ -3,12 +3,13 @@
 package config
 
 import (
-	logsconfig "flashcat.cloud/categraf/config/logs"
-	"flashcat.cloud/categraf/pkg/cfg"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	logsconfig "flashcat.cloud/categraf/config/logs"
+	"flashcat.cloud/categraf/pkg/cfg"
 )
 
 func TestProcessorConfigs(t *testing.T) {
@@ -64,6 +65,7 @@ sensitve=true`,
 		})
 	}
 }
+
 func TestNamedSensitiveType(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(`[logs.pipelines.secure]

@@ -3,10 +3,11 @@
 package logs
 
 import (
-	"flashcat.cloud/categraf/logs/processor/pipeline"
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"flashcat.cloud/categraf/logs/processor/pipeline"
 )
 
 func (c *LogsConfig) StableID() string {
@@ -15,9 +16,11 @@ func (c *LogsConfig) StableID() string {
 	}
 	return c.Type + ":" + filepath.Clean(c.Path)
 }
+
 func (c *LogsConfig) inline() bool {
 	return c.Processors != nil || c.Sensitive != nil || c.Export != nil || c.MaxDepth != 0 || c.MaxFields != 0 || c.MaxOutputBytes != 0
 }
+
 func (c *LogsConfig) HasProcessors() bool {
 	return c.Pipeline != "" || c.inline() || c.InvalidProcessorKey != ""
 }
@@ -47,6 +50,7 @@ func NewPipelines(specs map[string]pipeline.Spec, transport string, proto bool, 
 	}
 	return r
 }
+
 func (r *Pipelines) Bind(c *LogsConfig) (*pipeline.Pipeline, error) {
 	if !c.HasProcessors() {
 		return nil, nil
@@ -89,7 +93,7 @@ func (r *Pipelines) Bind(c *LogsConfig) (*pipeline.Pipeline, error) {
 // Fallback is called only after Bind fails. Missing references and ambiguous
 // changes in sensitivity must never revive a plaintext source.
 func (r *Pipelines) Fallback(c *LogsConfig, old *LogSource) *LogSource {
-	if old == nil || old.Pipeline == nil || c.Type != FileType || old.Config.Path != c.Path || r.limit > 0 && old.Pipeline.MaxBytes > r.limit {
+	if old == nil || old.Pipeline == nil || c.Type != FileType || filepath.Clean(old.Config.Path) != filepath.Clean(c.Path) || r.limit > 0 && old.Pipeline.MaxBytes > r.limit {
 		return nil
 	}
 	if c.Pipeline != "" && r.chains[c.Pipeline] == nil && r.Errors[c.Pipeline] == nil {
@@ -98,5 +102,8 @@ func (r *Pipelines) Fallback(c *LogsConfig, old *LogSource) *LogSource {
 	if !old.Pipeline.Sensitive && (c.InvalidProcessorKey != "" || c.Sensitive != nil && *c.Sensitive || c.Pipeline != "" && (r.Errors[c.Pipeline] != nil || r.chains[c.Pipeline].Sensitive)) {
 		return nil
 	}
-	return old
+	snapshot := NewLogSource(old.Name, old.Config)
+	snapshot.SetGlobalTags(old.GlobalTags())
+	snapshot.Pipeline = old.Pipeline
+	return snapshot
 }

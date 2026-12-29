@@ -8,9 +8,10 @@
 package logs
 
 import (
-	"flashcat.cloud/categraf/logs/processor/pipeline"
 	"fmt"
 	"strings"
+
+	"flashcat.cloud/categraf/logs/processor/pipeline"
 )
 
 // Logs source types

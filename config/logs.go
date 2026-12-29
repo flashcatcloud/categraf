@@ -7,10 +7,10 @@ import (
 	"math"
 	"time"
 
-	"flashcat.cloud/categraf/logs/processor/pipeline"
 	"github.com/IBM/sarama"
 
 	logsconfig "flashcat.cloud/categraf/config/logs"
+	"flashcat.cloud/categraf/logs/processor/pipeline"
 	"flashcat.cloud/categraf/pkg/tls"
 )
 
@@ -105,6 +105,7 @@ func GetLogRunPath() string {
 	}
 	return c.Logs.RunPath
 }
+
 func GetLogReadTimeout() int {
 	return 30
 }
@@ -187,6 +188,7 @@ func LogFrameSize() int {
 	}
 	return c.Logs.FrameSize
 }
+
 func NumberOfPipelines() int {
 	c := Config.Load()
 	if c.Logs.Pipeline == 0 {

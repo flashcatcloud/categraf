@@ -138,6 +138,7 @@ func condition(raw json.RawMessage, sensitive bool, depth int) (predicate, error
 		return true
 	}, nil
 }
+
 func scalar(v any) (string, bool) {
 	switch x := v.(type) {
 	case string:
@@ -153,6 +154,7 @@ func scalar(v any) (string, bool) {
 	}
 	return "", false
 }
+
 func numeric(v any) (string, bool) {
 	switch v.(type) {
 	case int64, float64, json.Number:
@@ -198,6 +200,7 @@ func compare(x, y any) (int, bool) {
 	}
 	return f.Cmp(g), true
 }
+
 func parseTime(s string, formats []string, zone *time.Location) (time.Time, bool) {
 	for _, layout := range formats {
 		switch layout {
