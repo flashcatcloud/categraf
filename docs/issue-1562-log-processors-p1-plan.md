@@ -6,7 +6,7 @@
 - 关联需求：[Issue #1562：【Feature】为日志采集增加可配置的解析、字段处理和条件过滤](https://github.com/flashcatcloud/categraf/issues/1562)
 - 前置方案：[P0 设计与演进方案](issue-1562-log-processors-plan.md)
 
-本文基于已合入的 P0 实现（`a10bc3e4`），给出 P1 阶段的施工级设计草案，覆盖**更多解析格式、处理链组合复用、静态字典与条件采样、白名单受控 Topic 路由（支持 Kafka 与 HTTP）、脱敏后失败事件隔离输出（DLQ）**。本文仅包含设计文档，不代表代码已实现。
+本文基于已合入的 P0 实现（`a10bc3e4`），给出 P1 阶段的施工级设计草案，覆盖**更多解析格式、处理链组合复用、静态字典与条件采样、白名单受控 Topic 路由（支持 Kafka 与 HTTP）、失败事件元数据隔离输出（DLQ）**。本文仅包含设计文档，不代表代码已实现。
 
 ---
 
@@ -28,10 +28,10 @@
 | 板块 | P1 交付范围 | 明确延后至 P2 |
 | --- | --- | --- |
 | **格式覆盖** | `logfmt`、`kv`、`csv`、`dissect`、内置 `preset` 模板（Nginx/Syslog） | `grok`（待明确 Logstash Grok 迁移需求时再按受限 Go RE2 评估）、自定义脚本/WASM 解析、多行结构化重组 |
-| **规则复用** | `use` 子步骤引用、`[[logs.items]]` 的 `pipelines = [...]` 顺序组合（编译期检环 + 展平 + `sensitive` 单调校验） | 跨节点配置中心同步、动态热拉取外部模板 |
-| **清洗与降噪** | `translate` 静态字典映射、`sample` 条件/一致性采样 | GeoIP、远程 HTTP/Redis 富化、跨事件聚合与去重 |
+| **规则复用** | `[logs.fragments.<name>]` 独立复用片段、`use` 片段引用、`[[logs.items]]` 合成入口 `pipelines = [...]`（编译期检环 + 展平 + 入口隔离 + 敏感策略统一重验） | 跨节点配置中心同步、动态热拉取外部模板 |
+| **清洗与降噪** | `translate` 静态字典映射、`sample` 条件/一致性采样（`xxhash/v2` + 来源级 `counter`） | GeoIP、远程 HTTP/Redis 富化、跨事件聚合与去重 |
 | **受控路由** | 白名单 `allowed_topics` 约束的 `route` 动态 Topic 选择（同时支持 `kafka` 与 `http`：`kafka` 投递到物理 Topic，`http` 覆写 JSON 载荷的 `topic` 字段） | 多目的地复制与分流、HTTP 动态目标 URL 路由 |
-| **失败隔离** | `dead_letter`（DLQ）脱敏后失败事件隔离输出（敏感链仅允许 `metadata_only`） | 本地磁盘缓冲队列与重放（复用 [writer-persistent-queue.md](writer-persistent-queue.md)） |
+| **失败隔离** | `dead_letter`（DLQ）失败事件隔离输出（P1 统一仅支持 `metadata_only`，无原文泄露风险） | 带原文的失败回放模式、本地磁盘缓冲队列与重放（复用 [writer-persistent-queue.md](writer-persistent-queue.md)） |
 
 ---
 
@@ -44,6 +44,7 @@
 - `overwrite` 遵循 P0 三态 `putResult`（`written` / `skipped` / `invalidParent`），`overwrite = false` 时保留原目标不报 `convert_error`；
 - 统一支持 `when`、`on_error` / `on_unmatched`；
 - 所有输出字段数与嵌套深度计入 `max_depth` / `max_fields` 预算；
+- **`@raw` 在所有模式（含 `sensitive = false` 与 `sensitive = true`）下均严格只读**，且任何解析器或算子均不得写入内部非公开槽位（如私有路由目标）；
 - `sensitive = true` 下仍严格遵守“`@raw` 仅限解析算子读取”，不产生绕过路径。
 
 ### 2.1 `logfmt`
@@ -96,7 +97,7 @@
 - **编译期校验**：
   - 禁止两个占位符之间无字面量定界符（如 `%{a}%{b}`）；
   - 校验占位符字段名符合 P0 `parsePath` 语法（含点号键与 `@tmp`）；
-  - `sensitive = true` 时禁止写入 `@raw`。
+  - 所有模式下禁止写入 `@raw`（`@raw` 全模式只读），且禁止写入非公开内部槽位（如路由目标）。
 - **运行期**：纯 `strings.Index` 顺序扫描，无回溯、低分配，适合 Nginx / Tomcat / 自定义空格分隔访问日志。未命中定界符记 `unmatched`（非错误）。
 
 ### 2.5 内置 `preset`（P1 不引入 `grok`）
@@ -108,40 +109,45 @@
 
 ---
 
-## 三、全局处理链组合复用（`use` 与 `pipelines`）
+## 三、全局处理链组合复用（`[logs.fragments.<name>]`、`use` 与 `pipelines`）
 
-P0 已支持单命名链 `[logs.pipelines.<name>]` 及采集项 `pipeline = "<name>"`。P1 补充**链与链之间的组合复用**，解决多服务共享同一段“基础 JSON 解析 + 公共字段清洗 + 公共脱敏”的配置重复问题。
+P0 已支持单命名入口链 `[logs.pipelines.<name>]` 及采集项 `pipeline = "<name>"`。P1 通过引入**独立的复用片段块 `[logs.fragments.<name>]`** 解决多服务共享“基础解析 + 公共字段清洗 + 公共脱敏”的配置重复问题，同时从结构上彻底杜绝复用片段被误当入口绑定导致的原文泄露风险。
 
-### 3.1 两种引用形态
+### 3.1 独立复用片段与两种引用形态
 
-1. **在命名链内引用子链**：`processors` 中支持 `{ type = "use", pipeline = "<name>" }`；
-2. **在文件采集项上按顺序组合**：`[[logs.items]]` 新增 `pipelines = ["base_json", "app_rules"]`（与 `pipeline`、内联 `processors`、`log_format` 互斥）。K8s Pod 注解仍只支持单一命名链名称 `categraf/logs.stdout.pipeline`，避免多链顺序在注解字符串里难以表达和排错。
+- **独立片段块 `[logs.fragments.<name>]`**：
+  - 仅允许声明 `processors` 与可选的 `sensitive = true` 标记；
+  - 结构上禁止 `export`、`allowed_topics`、`dead_letter`、`keep_raw_content` 以及 `max_depth` / `max_fields` / `max_output_bytes` 等入口级字段；
+  - **禁止作为独立入口绑定**：文件采集项 `pipeline = "<name>"`、K8s Pod 注解 `categraf/logs.stdout.pipeline` 以及 `categraf logs test --pipeline` 均不得选择片段名（编译/绑定期直接报错），避免像 `base_logfmt` 这类只删除密钥但未声明 `sensitive = true` 或安全正文的片段被误当入口运行时把含密钥的整行原文直接发出。
+- **两种引用形态**：
+  1. **在入口链或片段内引用片段**：`processors` 中支持 `{ type = "use", fragment = "<name>" }`（仅引用 `[logs.fragments.<name>]`；**P1 禁止 `use` 携带 `when`**，防止外层条件绕过敏感链内原本无条件的 `mutate(mask/remove)`）。
+  2. **在文件采集项上形成合成入口**：`[[logs.items]]` 新增 `pipelines = ["base_json", "app_rules"]`（按顺序引用一个或多个 `[logs.fragments.<name>]`），此时该采集项本身作为**合成入口**，允许在采集项上声明 `sensitive`、`export`、`keep_raw_content`、`max_depth`、`max_fields`、`max_output_bytes`、`allowed_topics` 与 `dead_letter`；拒绝空列表 `pipelines = []`，且与 `pipeline`、内联 `processors`、`log_format` 互斥。K8s Pod 注解仍只支持单一入口链 `[logs.pipelines.<name>]`（不能绑定 `fragments`）。
 
 ### 3.2 编译期展平与环检测
 
-- 编译期执行 **DFS 有向图环检测**（如 `A -> B -> A` 直接报错并打印完整环路径 `pipeline.A -> pipeline.B -> pipeline.A`）；
+- 编译期对 `fragment -> fragment` 引用图执行 **DFS 有向图环检测**（如 `A -> B -> A` 直接报错并打印完整环路径 `fragment.A -> fragment.B -> fragment.A`）；
 - 限制最大嵌套深度（默认 `<= 8`）与展平后总步骤数（默认 `<= 64`）；
 - 编译成功后**展平为一维不可变 `[]step` 切片**，运行期零额外函数跳转或 map 查找开销；
-- `categraf logs test --verbose` trace 保留来源路径，例如 `use(base_json)/step[0](id=parse)`，便于快速定位问题步骤。
+- 每个展平步骤保留完整来源路径（例如 `use(base_logfmt)/step[0](id=parse)`），同时服务于 `categraf logs test --verbose` trace 和 DLQ 的 `dlq_step_path`，避免不同片段内步骤 `id` 重复导致排障歧义。
 
-### 3.3 `sensitive` 传播单调性与入口链边界
+### 3.3 入口权限隔离与 `sensitive` 单调校验
 
 这是组合复用最重要的安全不变量，编译期强制校验：
 
-1. **严格单调（只可升级为敏感，绝不可静默降级）**：
-   - 若父链（或采集项）声明 `sensitive = true`，所有被 `use` 的子链步骤**必须按 `sensitive = true` 规则重新校验**（禁止 `mutate(mask/remove)` 带 `when`、禁止非解析算子读 `@raw`、禁止子链 `keep_raw_content = true` 或 `export.strategy = "top_level"`）；
-   - 若**子链本身**声明 `sensitive = true`，则 **`sensitive = false`（或未声明）的父链禁止引用该子链**（校验直接报错，防止用户以为引了敏感子链就自动开启了全链保护，实际上父链其他步骤仍可能回填原文或走 `top_level` 泄露）；
-   - 对 `[[logs.items]]` 的 `pipelines = ["a", "b", ...]` 采用完全一致的语义：末尾链视为入口链，其之前的所有链视为子链——若末尾链声明 `sensitive = true`，前置链全部按 `sensitive = true` 重新校验；若任一非末尾链声明 `sensitive = true` 而末尾链未声明，编译期直接报错。
-2. **导出与路由归属入口链（已锁定硬规则）**：
-   - `export`、`allowed_topics`、`dead_letter` 仅允许定义在**入口链**（或采集项内联）上；被 `use` 引用的子链若定义了这些块，编译期直接报错，消除合并冲突和隐式覆盖；
-   - 对 `[[logs.items]]` 的 `pipelines = ["a", "b", ...]`，仅**最后一条链**作为入口边界允许定义 `export` / `allowed_topics` / `dead_letter`，前面的所有链均按子链约束校验（禁止定义上述块）。
+1. **入口与片段硬隔离（已锁定硬规则）**：
+   - `[logs.fragments.<name>]` 仅允许包含步骤列表及可选 `sensitive = true`，禁止定义 `export`、`allowed_topics`、`dead_letter`、`keep_raw_content` 与限额字段；
+   - `export`、`allowed_topics`、`dead_letter` 及限额仅归属入口链 `[logs.pipelines.<name>]` 或采集项（内联 / `pipelines = [...]` 合成入口）。
+2. **展平后按最终入口策略统一重验与 `sensitive` 严格单调**：
+   - 若入口链或合成入口声明 `sensitive = true`，展平后的**全部片段步骤必须按 `sensitive = true` 规则重新校验**（禁止 `mutate(mask/remove)` 带 `when`、禁止非解析算子读 `@raw`），并且**安全正文规则在整条展平链上统一检查一次**；
+   - 若任意被引用片段自身声明 `sensitive = true`，则 **`sensitive = false`（或未声明）的入口禁止引用该片段**（编译期直接报错，绝不静默降级）。
 
-### 3.4 热重载与错误隔离
+### 3.4 热重载与错误隔离（含撤销白名单保护）
 
-- 当某子链修改失败时，所有直接或间接依赖它的父链与采集项均按 P0 [pipelines.go](../config/logs/pipelines.go) 与 [logs_agent.go](../agent/logs_agent.go) 的既有策略处理：
+- 当某片段或入口链修改失败时，所有直接或间接依赖它的入口链与采集项均按 P0 [pipelines.go](../config/logs/pipelines.go) 与 [logs_agent.go](../agent/logs_agent.go) 的既有策略处理：
   - 新增项/无合法旧快照：暂停并写入 `logs/status`；
   - 明文升敏感失败：强制暂停（绝不回退旧明文）；
-  - 已合法敏感项：保留上一版完整的不可变扁平快照继续运行。
+  - **撤销白名单防回退**：仅当旧快照中全部 `route` 与 `dead_letter` 目标 Topic **仍在新版 `allowed_topics` 允许范围内**时，才允许复用旧快照；若无法确认（例如从 `allowed_topics` 移除了旧 Topic 但因漏改规则导致编译失败），强制暂停该采集项，**绝不继续向已撤销的 Topic 发送数据**；
+  - 已合法且目标仍获新版允许的快照：保留上一版完整的不可变扁平快照继续运行。
 
 ---
 
@@ -167,8 +173,11 @@ P0 已支持单命名链 `[logs.pipelines.<name>]` 及采集项 `pipeline = "<na
   - `on_missing_key`（`"keep"` | `"drop"` | `"fallback_counter"`，默认 `"keep"`）
   - `when`（可选，仅对命中条件的事件执行采样，例如只采样 `2xx` 请求而 `5xx` 100% 保留）
 - **关键语义**：
-  - `counter` 模式：使用确定性无锁累积计数器（或固定步长），**单管线内行为可预测、便于单元测试复现**，无需引入随机源锁竞争；
-  - `hash` 模式：使用 FNV-1a 64-bit 计算 `hash(key) / 2^64 < rate`，保证同一 `trace_id` / `request_id` 的所有日志要么全留、要么全丢；
+  - `counter` 模式：使用确定性无锁累积计数器（或固定步长），**状态归属每个采集项实例（`LogSource`）**而非多来源共享的不可变 `Pipeline` 快照，避免多个文件/容器共用同一条命名链时互相影响；热重载重建采集项/采样器时确定性重置；
+  - `hash` 模式：复用仓库已有直接依赖 **`github.com/cespare/xxhash/v2`**（`xxhash.Sum64String`），**不使用 FNV-1a**（FNV-1a 对连续/递增 ID 存在严重高位偏差，实测 `rate = 0.1` 对 `1..10000` 连续十六进制 ID 保留为 0 条，而 `xxhash64` 稳定均匀）：
+    - 固定键字节表示：字符串原样 UTF-8，数值/布尔按标准十进制/`strconv` 文本序列化后再调用 `xxhash.Sum64String(key)`；
+    - 阈值判定：`rate == 1.0` 全保留，其余按精确 `uint64` 阈值比较（`hash < threshold`），并固化覆盖顺序十六进制/十进制 ID 与随机 ID 的测试向量；
+    - 一致性范围说明：“同一 `trace_id` 全留或全丢”**仅适用于命中同一 `when` 条件、且 `key_field` 与 `rate` 相同的事件**（例如 `ERROR` 日志会绕过带 `when = { field = "lvl", eq = "INFO" }` 的采样步骤）。
   - 被采样丢弃的事件走 P0 **Drop Marker** 有序推进文件位点，计入 `categraf_logs_processor_events_total{result="dropped"}` 与 `categraf_logs_processor_dropped_total{reason="sampled"}`。
 
 ---
@@ -185,9 +194,12 @@ P0 已支持单命名链 `[logs.pipelines.<name>]` 及采集项 `pipeline = "<na
 - **链级字段**：`allowed_topics = ["logs-access", "logs-error", "logs-dlq"]`（编译期去重、禁空）。
 - **算子 `type = "route"`**：
   - `rules`：有序条件列表 `[ { when = <cond>, topic = "<topic>" }, ... ]`；
-  - 首条匹配规则生效并写入内部槽位 `@topic`；未命中时保持原 `@topic`（最终回退 `item.topic` → `logs.topic`）；
+  - **展平后整链最多允许一个 `route` 算子**（编译期拒绝出现多个 `route`），首条匹配规则生效并写入**私有内部结果字段**（如 `event`/`Result` 上的 `targetTopic`）；
+  - **不注册通用可写路径（禁止 `@topic` 出现在 `parsePath` 中）**：严禁 `mutate`、`dissect`、`translate` 等任意算子写入路由目标，防止日志字段值绕过白名单污染目标 Topic；同时重申 `@raw` 在所有模式下只读；
   - 编译期强制校验每条 `rule.topic` 均在 `allowed_topics` 中；
-  - 支持给 `route` 本身加 `when`。
+  - 支持给 `route` 本身加 `when`；
+  - **未命中默认值与 Pod `topic` 注解信任边界**：未命中时回退静态默认值 `item.topic` → `logs.topic`。凡入口链配置了 `allowed_topics`，任何非空的静态 `item.topic`（含 K8s Pod 注解 `categraf/logs.stdout.topic`）在绑定/编译期**也必须属于 `allowed_topics`**，否则拒绝绑定；`item.topic` 为空时回退至集群级可信配置 `logs.topic`。
+- **热重载白名单撤销保护**：详见 §3.4，撤销白名单导致重载失败时禁止回退至包含已撤销目标 Topic 的旧快照，直接暂停采集项。
 - **传输范围与行为差异**：同时支持 **`send_type = "kafka"`** 与 **`send_type = "http"`**（`tcp` / `proto` 仍在校验期报错拒绝）。
   - `kafka`：`jsonEncoder` 写入载荷 `topic` 字段，Kafka `destination` 据此投递至对应的物理 Kafka Topic；
   - `http`：仅将上报 JSON 载荷中的顶层 `"topic"` 字段改写为命中的白名单值，供 HTTP 日志服务端按 `topic` 字段分流；**不修改 HTTP 请求的目标 URL（`send_to`）**，也不引入动态 Endpoint 或按 Topic 拆分连接池。
@@ -202,34 +214,52 @@ P0 已支持单命名链 `[logs.pipelines.<name>]` 及采集项 `pipeline = "<na
 
 ---
 
-## 六、脱敏后失败事件隔离输出（`dead_letter` / DLQ）
+## 六、失败事件隔离输出（`dead_letter` / DLQ）
 
-### 6.1 配置结构（链级）
+### 6.1 配置结构（入口链级）
 
 ```toml
 [logs.pipelines.<name>.dead_letter]
 enable = true
 topic = "logs-dlq"                                      # 必须在 allowed_topics 中，支持 kafka 与 http
-include_errors = ["parse_error", "convert_error", "limit_exceeded"]  # 默认值，不含 filtered/sampled
-mode = "metadata_only"                                  # "metadata_only" | "redacted_raw"
-max_body_bytes = 4096                                   # 仅 redacted_raw 生效
+include_errors = ["parse_error", "convert_error", "limit_exceeded"]  # 默认值，不含 filtered/sampled/missing_safe_body
+mode = "metadata_only"                                  # P1 唯一允许模式（默认 metadata_only，其他值编译期报错）
 ```
 
-### 6.2 敏感保护硬红线
+> 说明：由于前置整行 `mask_sequences` 不会覆盖处理链内的字段级 `mutate(mask/remove)`，即使在普通链中把处理后的“原文”送进 DLQ 仍可能泄露已被字段级删除的敏感键。因此 **P1 无论 `sensitive = true` 或 `false`，统一仅支持 `mode = "metadata_only"`**；带原文的失败回放模式延后至 P2+，且须使用不含误导性的命名并要求显式授权确认。
 
-| 处理链模式 | 允许的 `dead_letter.mode` | 实际发送到 DLQ 的内容 |
+### 6.2 唯一去向矩阵与 `metadata_only` 零泄露构造
+
+每个源位点（offset）严格遵循**唯一去向原则**：最终只产生**正常消息 / DLQ 消息 / 本地 Drop Marker** 三者之一。DLQ 的触发判定为：**事件最终被丢弃，且其根因错误位于 `include_errors` 中**（避免单看 `r.Error` 抢走 `on_error = "keep"` 事件，也避免单看 `r.Drop` 漏掉敏感链的 `sensitive_guard`）。
+
+| 事件结果 / 场景 | P0/P1 内部状态 | 最终去向（DLQ 开启时） |
 | --- | --- | --- |
-| **`sensitive = true`** | 默认关闭；开启时**仅允许 `metadata_only`**（配置 `redacted_raw` 校验期直接报错） | `message` 固定为 `""`，不携带任何 `@raw`、未脱敏中间值或导出业务字段；仅附带来源元数据、`dlq_error_kind`、`dlq_step_id`、`status`、`timestamp` |
-| **`sensitive = false`** | `metadata_only` 或 `redacted_raw` | `redacted_raw` 发送前置 `mask_sequences` 处理后的 `@raw`（按 `max_body_bytes` UTF-8 安全截断），并附带 `dlq_error_kind`、`dlq_step_id` |
+| 普通链解析/转换失败且 `on_error = "keep"` | `r.Error != ""`, `r.Drop == ""` | **正常消息**（不进 DLQ） |
+| 主动 `drop` / `on_unmatched = "drop"` / `sample` 命中 | `Drop = "filtered"` / `"sampled"` | **本地 Drop Marker**（不进 DLQ） |
+| 处理链失败且根因在 `include_errors`（含敏感链 `Drop = "sensitive_guard"` 且根因 `r.Error` 为 `parse_error` / `convert_error` / `limit_exceeded`） | 最终丢弃 + 根因命中 `include_errors` | **1 条 DLQ 消息**（替换正常投递） |
+| 编码失败（`convert_error`）或编码后超过 `max_output_bytes`（`limit_exceeded`）且命中 `include_errors` | 编码阶段失败 | **1 条 DLQ 消息**（从空载荷按白名单重新构造，零业务字段/`trace_id`/原文残留） |
+| 敏感链无前置解析错误、仅缺安全正文（根因 `missing_safe_body`） | `Drop = "sensitive_guard"`, 根因 `missing_safe_body` | 默认**本地 Drop Marker**（可在 `include_errors` 中显式加入） |
+| 根因不在 `include_errors` 或 DLQ 未开启 | 最终丢弃 | **本地 Drop Marker** |
 
-### 6.3 投递、位点与指标
+**`metadata_only` 白名单构造规则**：强制从全新空载荷构建，绝不复用原 `Message.Exported`、`ExtraFields` 或正文：
+- `message` 固定为 `""`；
+- 绝不包含 `@raw`、任何中间变量、导出业务字段、`trace_id` / `span_id`；
+- 仅写入来源元数据（`agent_hostname`、`fcservice`、`fcsource`、`fctags`）、`dlq_error_kind`、`dlq_step_path`（展平后的来源步骤路径，如 `use(base_logfmt)/step[0](id=parse)` 或 `encode`，避免片段内步骤 ID 重复）、`status` 与 `timestamp`。
 
-- **同一有序发送链路**：DLQ 事件只是把目标 Topic 改为 `dead_letter.topic` 后继续送入同一 `Sender`，**只有 DLQ 消息确认发送成功后才推进 `auditor` 位点**：
+### 6.3 投递、大小检查、不可重试错误与位点
+
+- **同一有序发送链路**：DLQ 事件把目标 Topic 设为 `dead_letter.topic` 后继续送入同一 `Sender`，**只有 DLQ 消息确认发送成功后才推进 `auditor` 位点**：
   - `kafka`：投递至物理 `dead_letter.topic`，通过既有 `receipt` 确认回调有序推进 `auditor`；
-  - `http`：仍 POST 至同一 `send_to` URL，载荷顶层 JSON `"topic"` 设为 `dead_letter.topic`，与正常日志共用同一 `BatchStrategy` 有界 Ordered Commit Queue；遇到 400/403 不可重试错误同样暂停推进位点（不会丢弃失败事件）；
-- **自身超限**：若 DLQ 载荷仍超过 `batch_max_content_size`，按 `too_large` 丢弃计数并走有序 Drop Marker；
+  - `http`：仍 POST 至同一 `send_to` URL，载荷顶层 JSON `"topic"` 设为 `dead_letter.topic`，与正常日志共用同一 `BatchStrategy` 有界 Ordered Commit Queue；
+- **提交前统一大小检查（补齐 Kafka 缺口）**：
+  - `http`：复用现有 `batch_strategy.go` 的 `batch_max_content_size` 检查；
+  - `kafka` 异步路径（[batch_strategy.go](../logs/sender/batch_strategy.go) 中 `s.submit != nil` 分支目前会在大小检查前直接返回）与同步路径（[stream_strategy.go](../logs/sender/stream_strategy.go) 目前无大小检查）：P1 必须在提交前统一检查最终编码大小，超限时计 `too_large` 并走有序 Drop Marker；
+- **不可重试错误分类**：
+  - `http`：沿用现有 400/403 不可重试错误暂停位点逻辑；
+  - `kafka`：扩展 [destination.go](../logs/client/kafka/destination.go) 与 [sender.go](../logs/sender/sender.go)（P0 目前把全部 Kafka 错误包装为可重试），区分**本地超限**、**Broker 不可重试拒绝**（如 Sarama `ErrTopicAuthorizationFailed`、`ErrInvalidTopic`、`ErrMessageSizeTooLarge` → 暂停推进位点，不无限重试也不丢弃消息）与**可重试瞬时错误**；
+- **严禁越位提交**：当前序 DLQ 消息失败/暂停时，后序已 ACK 的正常消息绝不能越过它推进 `auditor`；停机干净退出，配置修复重启/重载后可继续恢复；
 - **不递归进 DLQ**：DLQ 消息本身不再重新进入处理链；
-- **低基数指标**：`categraf_logs_processor_dlq_total{reason}`（固定枚举 `parse_error` / `convert_error` / `limit_exceeded`）。
+- **低基数指标**：`categraf_logs_processor_dlq_total{reason}`（固定枚举 `parse_error` / `convert_error` / `limit_exceeded` / `missing_safe_body`）。
 
 ---
 
@@ -289,15 +319,15 @@ allowed_topics = ["nginx-access", "nginx-error"]
 
 > 说明：上述 `route` 处理链在 `send_type = "kafka"` 与 `send_type = "http"` 下表现一致——`kafka` 下路由至物理 Topic `nginx-access` / `nginx-error`；`http` 下仍 POST 至配置的 `send_to` URL，仅将 JSON 载荷中的顶层 `"topic"` 改写为 `nginx-access` / `nginx-error`，由 HTTP 日志服务端按字段分流。
 
-### 示例 2：`use` 子链复用 + `logfmt` + `sensitive = true` + `metadata_only` DLQ
+### 示例 2：`[logs.fragments.<name>]` + `use` 复用 + `logfmt` + `sensitive = true` + `metadata_only` DLQ
 
 ```toml
-[logs.pipelines.base_logfmt]
-  [[logs.pipelines.base_logfmt.processors]]
+[logs.fragments.base_logfmt]
+  [[logs.fragments.base_logfmt.processors]]
   id = "parse"
   type = "logfmt"
 
-  [[logs.pipelines.base_logfmt.processors]]
+  [[logs.fragments.base_logfmt.processors]]
   id = "drop_secrets"
   type = "mutate"
   remove = ["token", "secret"]
@@ -309,7 +339,7 @@ allowed_topics = ["payment-dlq"]
   [[logs.pipelines.payment_logfmt.processors]]
   id = "reuse_base"
   type = "use"
-  pipeline = "base_logfmt"
+  fragment = "base_logfmt"
 
   [[logs.pipelines.payment_logfmt.processors]]
   id = "sample_trace"
@@ -337,6 +367,8 @@ allowed_topics = ["payment-dlq"]
   topic = "payment-dlq"
   mode = "metadata_only"
 ```
+
+> 说明：`base_logfmt` 位于 `[logs.fragments.*]` 下，不能被文件采集项、Pod 注解或 CLI 直接当独立入口绑定；`sample_trace` 仅对命中 `lvl == "INFO"` 的事件执行 `xxhash64` 一致性采样，`ERROR` 等其他级别日志会绕过采样全量保留。
 
 ### 示例 3：`csv` + `kv` 解析
 
@@ -378,12 +410,15 @@ sensitive = false
 
 | 模块 | P1 增量改动 |
 | --- | --- |
-| [config/log_processors.go](../config/log_processors.go) | `resemblesProcessorKey` 补齐 `pipelines`、`allowed_topics`、`dead_letter` 等新键，继续拦截拼写错误 |
-| [config/logs/integration_config.go](../config/logs/integration_config.go)、[config/logs/pipelines.go](../config/logs/pipelines.go) | 新增 `Pipelines []string`（与 `Pipeline`/`Processors`/`LogFormat` 互斥）；`NewPipelines` 支持多遍/DFS 编译展平与依赖反向报错 |
-| [logs/processor/pipeline/compile.go](../logs/processor/pipeline/compile.go) | `options` 白名单扩展 `logfmt`、`kv`、`csv`、`dissect`、`preset`、`use`、`translate`、`sample`、`route`；新增 `allowed_topics`、`dead_letter` 严格未知键校验 |
-| [logs/processor/json.go](../logs/processor/json.go)、[logs/message/message.go](../logs/message/message.go) | `Message` 增加 `TargetTopic` 与 `DLQ` 标记；Kafka 与 HTTP 共用的 `jsonEncoder` 优先级为 `msg.TargetTopic > item.topic > logs.topic`，仍硬性保护保留字段 |
+| [config/log_processors.go](../config/log_processors.go) | `resemblesProcessorKey` 补齐 `fragments`、`pipelines`、`allowed_topics`、`dead_letter` 等新键，继续拦截拼写错误 |
+| [config/logs/integration_config.go](../config/logs/integration_config.go)、[config/logs/pipelines.go](../config/logs/pipelines.go) | 新增 `[logs.fragments.<name>]` 独立配置与采集项合成入口 `Pipelines []string`（拒空、与 `Pipeline`/`Processors`/`LogFormat` 互斥）；禁止把片段当入口绑定；`Bind` 校验非空静态 `item.topic`（含 Pod 注解）在 `allowed_topics` 内；`Fallback` 增加白名单撤销检查（旧目标 Topic 不再被新版允许时直接暂停） |
+| [logs/processor/pipeline/compile.go](../logs/processor/pipeline/compile.go) | `options` 白名单扩展 `logfmt`、`kv`、`csv`、`dissect`、`preset`、`use`（禁 `when`）、`translate`、`sample`、`route`（展平后限 1 个）；新增 `allowed_topics`、`dead_letter`（仅 `metadata_only`）严格未知键校验；展平后统一重验敏感规则与安全正文规则 |
+| [logs/processor/pipeline/path.go](../logs/processor/pipeline/path.go)、[logs/processor/pipeline/run.go](../logs/processor/pipeline/run.go) | 明确 `@raw` 全模式只读；路由目标改为 `event`/`Result` 私有字段（不注册进 `parsePath`）；保留 `dlq_step_path` 展平来源路径与根因错误；`sample` 使用 `xxhash/v2` 与来源级 `counter` 状态 |
+| [logs/processor/processor.go](../logs/processor/processor.go)、[logs/processor/json.go](../logs/processor/json.go)、[logs/message/message.go](../logs/message/message.go) | 按 §6.2 唯一去向矩阵处理普通消息/DLQ/本地 Drop，`metadata_only` 从空载荷按白名单构造（编码失败/超限零字段残留）；`Message` 增加 `TargetTopic` 与 `DLQ` 标记；Kafka 与 HTTP 共用的 `jsonEncoder` 优先级为 `msg.TargetTopic > item.topic > logs.topic`，硬性保护保留字段 |
+| [logs/client/kafka/destination.go](../logs/client/kafka/destination.go)、[logs/sender/sender.go](../logs/sender/sender.go) | 区分本地超限、Sarama Broker 不可重试拒绝（如 `ErrTopicAuthorizationFailed` / `ErrInvalidTopic` / `ErrMessageSizeTooLarge`）与可重试瞬时错误，避免不可重试错误无限重试 |
+| [logs/sender/batch_strategy.go](../logs/sender/batch_strategy.go)、[logs/sender/stream_strategy.go](../logs/sender/stream_strategy.go) | 为 Kafka 异步（`s.submit != nil` 分支）与同步流式路径补齐提交前最终编码大小检查，超限统一记 `too_large` 并走有序 Drop Marker |
 | [logs/processor/metrics.go](../logs/processor/metrics.go) | 新增 `categraf_logs_processor_routed_total{outcome}`、`categraf_logs_processor_dlq_total{reason}`，并在 `dropped_total` 新增 `sampled` 原因枚举 |
-| [logs/preview/preview.go](../logs/preview/preview.go) | 预览输出保留/路由后的最终 `topic` 与 DLQ 产出标记（`sensitive = true` 下同样隐藏敏感原文），不发网络、不写位点 |
+| [logs/preview/preview.go](../logs/preview/preview.go) | 禁止将 `[logs.fragments.*]` 作为 `--pipeline` 独立入口；预览输出保留/路由后的最终 `topic` 与 DLQ 产出标记（`sensitive = true` 下隐藏敏感原文），不发网络、不写位点 |
 
 **上线门禁沿用 P0 §4.14**：旧版 Agent 会忽略新字段；启用 P1 新算子、`pipelines`、`route` 或 `dead_letter` 前，须确认目标节点及可调度 K8s 节点 DaemonSet 已升级到支持 P1 的版本。
 
@@ -396,12 +431,14 @@ sensitive = false
 | 阶段 | 交付内容 | 验证重点 |
 | --- | --- | --- |
 | **P1-M1 · 新解析算子** | `dissect`、`logfmt`、`kv`、`csv`、内置 `preset`（不含 `grok`） | 各格式正常/异常/引号转义/重复键/列不匹配/预算超限/`sensitive` 单测；`dissect` vs `regex` 吞吐与分配 `Benchmark` |
-| **P1-M2 · 组合复用、字典与采样** | `use` / `pipelines`（DFS 检环、展平、`sensitive` 单调校验）、`translate`、`sample`（`counter` / `hash` + Drop Marker） | 环检测、嵌套上限、敏感单调降级拒绝、子链热重载失效隔离、采样率与 `trace_id` 一致性及位点推进 |
-| **P1-M3 · 受控路由与 DLQ** | `allowed_topics`、`route`、`dead_letter`（`metadata_only` / `redacted_raw`）、低基数指标、`categraf logs test` 预览与示例文档 | 非白名单拒绝、TCP/Proto 拒绝、敏感链拒绝 `redacted_raw`、Kafka 异步多物理 Topic 乱序回调确认与 HTTP 载荷 `topic` 覆写（URL 不变）双传输验证、DLQ 400/403 暂停不丢位点、预览零泄露 |
+| **P1-M2 · 组合复用、字典与采样** | `[logs.fragments.<name>]`、`use`（禁 `when`）、`pipelines` 合成入口（DFS 检环、展平、`sensitive` 单调重验与安全正文检查）、`translate`、`sample`（`xxhash/v2` + 来源级 `counter` + Drop Marker） | 片段直绑拒绝（文件/Pod/CLI）、`use.when` 拒绝、环检测、嵌套上限、敏感单调降级拒绝、片段热重载失效隔离、`xxhash/v2` 顺序/随机 ID 测试向量、多源 `counter` 隔离与位点推进 |
+| **P1-M3 · 受控路由与 DLQ** | `allowed_topics`、`route`（私有字段、限 1 个、Pod `topic` 注解白名单校验）、`dead_letter`（P1 仅 `metadata_only`、空载荷白名单构造）、Kafka 同步/异步大小检查与 Sarama 错误分类、低基数指标、`categraf logs test` 预览与示例文档 | 非白名单/通用路径写入拒绝、TCP/Proto 拒绝、撤销白名单重载暂停、编码超限 DLQ 零业务字段/`trace_id`/原文残留、Kafka 异步多物理 Topic 乱序回调确认与 HTTP 载荷 `topic` 覆写（URL 不变）双传输验证、Sarama `ErrTopicAuthorizationFailed`/`ErrMessageSizeTooLarge`/瞬时失败恢复、前序 DLQ 失败阻断后序正常消息越位提交、停机与配置修复后恢复、预览零泄露 |
 
-### 9.2 已确认的 4 项设计决策
+### 9.2 已确认的 6 项设计决策
 
 1. **`grok` 范围**：P1 仅落地 `dissect` + 内置 `preset`（`nginx_combined` / `nginx_error` / `syslog_rfc3164` / `syslog_rfc5424`），不引入 `grok`；后续若有明确 Logstash Grok 迁移需求再按受限 Go RE2 评估。
-2. **子链 `export` / 路由 / DLQ 限制**：被 `use` 引用的子链（以及 `pipelines = [...]` 中非末尾子链）强制禁止定义 `export`、`allowed_topics`、`dead_letter`，仅由入口链统一定义，编译期校验拦截。
-3. **`route` 与 `dead_letter` 协议范围**：同时支持 `send_type = "kafka"` 与 `send_type = "http"`（共享 `allowed_topics` 静态白名单，`tcp` / `proto` 拒绝）；Kafka 路由至物理 Topic，HTTP 仅覆写 JSON 载荷中的 `"topic"` 字段（不改变目标 URL），由 HTTP 日志服务端按字段分流。
-4. **敏感链 `dead_letter` 策略**：`sensitive = true` 下默认关闭，开启时仅允许 `mode = "metadata_only"`（配置 `redacted_raw` 校验期报错）；`sensitive = false` 允许 `metadata_only` 或 `redacted_raw`。
+2. **独立复用片段 `[logs.fragments.<name>]` 与入口边界**：复用片段独立于 `[logs.pipelines.<name>]` 声明，禁止文件/Pod 注解/CLI 直接把片段当入口绑定；`export`、`allowed_topics`、`dead_letter` 及限额仅归属入口链或采集项合成入口 `pipelines = [...]`；P1 禁止 `use` 携带 `when`，展平后按入口策略统一重验敏感规则与安全正文。
+3. **`route` 安全性与协议范围**：路由目标为私有内部结果字段（禁注册通用 `@topic` 路径、`@raw` 全模式只读），展平后限 1 个 `route`；非空静态 `item.topic`（含 Pod `topic` 注解）须在 `allowed_topics` 内；撤销白名单导致重载失败时禁止回退旧快照。协议同时支持 `send_type = "kafka"` 与 `send_type = "http"`（`tcp` / `proto` 拒绝）：Kafka 路由至物理 Topic，HTTP 仅覆写 JSON 载荷中的 `"topic"` 字段（不改变目标 `send_to` URL）。
+4. **P1 `dead_letter` 统一仅支持 `metadata_only`**：无论 `sensitive = true` 或 `false`，P1 首版均仅允许 `metadata_only`（从空载荷按白名单构造，绝不包含原文/业务字段/`trace_id`），按“最终丢弃且根因命中 `include_errors`”保障 1 个位点唯一去向；带原文的失败回放模式延后至 P2+ 并需无误导命名与显式授权。
+5. **Kafka 大小检查与不可重试错误分类**：补齐 Kafka 异步（`batch_strategy.go`）与同步（`stream_strategy.go`）提交前最终编码大小检查，并在 `kafka/destination.go` 与 `sender.go` 区分本地超限、Sarama Broker 不可重试拒绝与可重试错误。
+6. **一致性采样算法与状态归属**：`hash` 模式由 FNV-1a 替换为仓库已有直接依赖 `github.com/cespare/xxhash/v2`（`Sum64String`），固定键字节表示与顺序/随机 ID 测试向量；`counter` 状态按采集项实例 `LogSource` 隔离，不挂在共享快照上。
