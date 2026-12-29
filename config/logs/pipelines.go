@@ -18,7 +18,7 @@ func (c *LogsConfig) StableID() string {
 }
 
 func (c *LogsConfig) inline() bool {
-	return c.Processors != nil || c.Sensitive != nil || c.Export != nil || c.MaxDepth != 0 || c.MaxFields != 0 || c.MaxOutputBytes != 0
+	return c.Pipelines != nil || c.Processors != nil || c.Sensitive != nil || c.Export != nil || c.MaxDepth != 0 || c.MaxFields != 0 || c.MaxOutputBytes != 0
 }
 
 func (c *LogsConfig) HasProcessors() bool {
@@ -29,16 +29,24 @@ type Pipelines struct {
 	transport string
 	limit     int
 	chains    map[string]*pipeline.Pipeline
+	fragments map[string]pipeline.Spec
 	Errors    map[string]error
 }
 
 func NewPipelines(specs map[string]pipeline.Spec, transport string, proto bool, limit int) *Pipelines {
+	return NewPipelinesWithFragments(specs, nil, transport, proto, limit)
+}
+
+func NewPipelinesWithFragments(specs, fragments map[string]pipeline.Spec, transport string, proto bool, limit int) *Pipelines {
 	if proto {
 		transport = "proto"
 	}
-	r := &Pipelines{transport: transport, limit: limit, chains: make(map[string]*pipeline.Pipeline), Errors: make(map[string]error)}
+	r := &Pipelines{fragments: fragments, transport: transport, limit: limit, chains: make(map[string]*pipeline.Pipeline), Errors: make(map[string]error)}
 	for name, s := range specs {
-		p, err := pipeline.Compile(s, limit)
+		p, err := pipeline.CompileWithFragments(s, fragments, limit)
+		if _, exists := fragments[name]; exists {
+			err = fmt.Errorf("pipeline and fragment cannot share a name")
+		}
 		if strings.TrimSpace(name) == "" {
 			err = fmt.Errorf("empty pipeline name")
 		}
@@ -71,6 +79,9 @@ func (r *Pipelines) Bind(c *LogsConfig) (*pipeline.Pipeline, error) {
 		if err := r.Errors[c.Pipeline]; err != nil {
 			return nil, err
 		}
+		if _, exists := r.fragments[c.Pipeline]; exists {
+			return nil, fmt.Errorf("fragment.%s cannot be bound as a pipeline", c.Pipeline)
+		}
 		p := r.chains[c.Pipeline]
 		if p == nil {
 			return nil, fmt.Errorf("pipeline.%s not found", c.Pipeline)
@@ -78,6 +89,16 @@ func (r *Pipelines) Bind(c *LogsConfig) (*pipeline.Pipeline, error) {
 		return p.WithRaw(c.KeepRawContent)
 	}
 	s := pipeline.Spec{"processors": c.Processors, "max_depth": c.MaxDepth, "max_fields": c.MaxFields, "max_output_bytes": c.MaxOutputBytes}
+	if c.Pipelines != nil {
+		if len(c.Pipelines) == 0 || c.Processors != nil {
+			return nil, fmt.Errorf("pipelines requires a non-empty list and conflicts with processors")
+		}
+		steps := make([]pipeline.Spec, len(c.Pipelines))
+		for i, name := range c.Pipelines {
+			steps[i] = pipeline.Spec{"type": "use", "fragment": name}
+		}
+		s["processors"] = steps
+	}
 	if c.Sensitive != nil {
 		s["sensitive"] = *c.Sensitive
 	}
@@ -87,7 +108,7 @@ func (r *Pipelines) Bind(c *LogsConfig) (*pipeline.Pipeline, error) {
 	if c.KeepRawContent != nil {
 		s["keep_raw_content"] = *c.KeepRawContent
 	}
-	return pipeline.Compile(s, r.limit)
+	return pipeline.CompileWithFragments(s, r.fragments, r.limit)
 }
 
 // Fallback is called only after Bind fails. Missing references and ambiguous
@@ -98,6 +119,18 @@ func (r *Pipelines) Fallback(c *LogsConfig, old *LogSource) *LogSource {
 	}
 	if c.Pipeline != "" && r.chains[c.Pipeline] == nil && r.Errors[c.Pipeline] == nil {
 		return nil
+	}
+	// A failed composition may hide a newly sensitive dependency. Never
+	// resume plaintext when the expanded policy could not be verified.
+	if !old.Pipeline.Sensitive {
+		if c.Pipelines != nil {
+			return nil
+		}
+		for _, step := range c.Processors {
+			if step["type"] == "use" {
+				return nil
+			}
+		}
 	}
 	if !old.Pipeline.Sensitive && (c.InvalidProcessorKey != "" || c.Sensitive != nil && *c.Sensitive || c.Pipeline != "" && (r.Errors[c.Pipeline] != nil || r.chains[c.Pipeline].Sensitive)) {
 		return nil

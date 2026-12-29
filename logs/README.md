@@ -200,7 +200,7 @@ path = "/var/log/app/*.log"
 
 ## 文件和 Kubernetes 日志处理链
 
-HTTP 和 Kafka 的 JSON 输出支持命名处理链和文件项内联处理链。整行过滤与 `mask_sequences` 先执行，然后依次运行 `json`、`regex`、`mutate`、`standard`、`drop` 中配置的步骤。每个文件项只能选择 `log_format`、`pipeline`、内联 `processors` 其中一种。未配置时沿用原有行为。
+HTTP 和 Kafka 的 JSON 输出支持命名处理链、文件项内联处理链及片段组合。整行过滤与 `mask_sequences` 先执行，再按配置顺序运行处理步骤。每个文件项只能选择 `log_format`、`pipeline`、`pipelines`、内联 `processors` 其中一种。未配置时沿用原有行为。
 
 在已有的 `[logs]` 中设置 `send_type = "http"` 或 `"kafka"`，随后增加以下配置。
 
@@ -324,3 +324,51 @@ echo 'ERROR api request failed token=private' | categraf logs test --configs con
 - 每条引用路径最多 4 层（包含内置模式），展开后最多 8192 字节，包含生成的分组。编译时校验所有自定义定义。此子集不支持 Logstash 全部模式、环视、反向引用或 `%{INT:code:int}` 式转换，类型转换请用 `mutate.convert`。
 
 输出中的 `status` 是保留字段。要保留 HTTP 状态码，请像示例一样映射到 `http_status`。敏感模式仍需选取安全正文，`msg`、`request` 或 URL 本身含有敏感值时应先脱敏。
+
+### 片段复用、字典映射和采样
+
+`[logs.fragments.<name>]` 仅接受 `processors` 和可选的 `sensitive`。命名入口和片段用 `use` 引用片段，文件项也可以用非空 `pipelines` 列表按顺序组合片段。`pipeline`、Pod 注解和 `logs test --pipeline` 只接受命名入口。片段和入口应使用不同名称。
+
+```toml
+[logs.fragments.app_fields]
+sensitive = true
+processors = [
+  { type = "logfmt", id = "parse" },
+  { type = "mutate", remove = ["token"] },
+  { type = "translate", source = "method", target = "action", dictionary = { GET = "read", POST = "write" }, fallback = "other" },
+]
+
+[logs.fragments.app_output]
+processors = [
+  { type = "sample", mode = "hash", key_field = "request", rate = 0.5, when = { field = "lvl", eq = "INFO" } },
+  { type = "standard", message = "msg", level = "lvl" },
+]
+
+[logs.pipelines.app_requests]
+sensitive = true
+processors = [
+  { type = "use", fragment = "app_fields" },
+  { type = "use", fragment = "app_output" },
+]
+[logs.pipelines.app_requests.export]
+fields = { action = "action" }
+
+[[logs.items]]
+type = "file"
+path = "/var/log/app.log"
+pipelines = ["app_fields", "app_output"]
+sensitive = true
+[logs.items.export]
+fields = { action = "action" }
+```
+
+```sh
+echo 'lvl=INFO request=42 method=GET msg=ok token=private' | categraf logs test --configs conf --pipeline app_requests --verbose
+```
+
+文件项也可用 `--item 0` 预览，索引按实际配置调整。`--verbose` 展示片段引用路径和原始步骤编号。编译时按入口规则展开片段，最多嵌套 8 层、展开后最多 64 个步骤。禁止循环引用和带条件的 `use`。含敏感片段的入口必须开启 `sensitive` 并提供安全正文。仅删除字段无法阻止普通入口回填原文。导出、原文保留和字段限额由入口指定。
+
+- `translate` 按标量的字符串形式精确匹配 1 至 1024 条字符串字典项，默认覆盖源字段。未命中且未指定 `fallback` 时不写入。缺失字段默认跳过，`ignore_missing = false` 时按 `on_error` 处理。`overwrite = false` 保护已有目标。
+- `sample` 的 `rate` 取值为 `(0, 1]`，1 全量保留。默认 `counter` 按命中条件的事件累积比例，每个采集项、每个采样步骤独立计数，重建来源后重新计数。例如 `rate = 0.5` 保留第 2、4、6 条。
+- `mode = "hash"` 使用 `xxhash64` 对 `key_field` 采样。命中相同条件的同键日志在相同采样率下决策一致。上例仅采样 INFO，ERROR 全部保留。键缺失或非标量时 `on_missing_key` 默认 `keep`，也支持 `drop` 和 `fallback_counter`。敏感入口禁止从 `@raw` 读取字典或采样键。
+- 采样丢弃计入 `categraf_logs_processor_dropped_total{reason="sampled"}`，不发送正文，仍按发送顺序确认文件位点。

@@ -131,7 +131,8 @@ func NewLogsAgent() AgentModule {
 	// setup the pipeline provider that provides pairs of processor and sender
 	pipelineProvider := pipeline.NewProvider(coreconfig.NumberOfPipelines(), auditorIns, diagnosticMessageReceiver, processingRules, endpoints, destinationsCtx)
 
-	chains := logsconfig.NewPipelines(coreconfig.Config.Load().Logs.Pipelines, endpoints.Type, endpoints.UseProto, endpoints.BatchMaxContentSize)
+	logConfig := coreconfig.Config.Load().Logs
+	chains := logsconfig.NewPipelinesWithFragments(logConfig.Pipelines, logConfig.Fragments, endpoints.Type, endpoints.UseProto, endpoints.BatchMaxContentSize)
 	validatePodContainerID := coreconfig.ValidatePodContainerID()
 	//
 	containerLaunchables := []container.Launchable{

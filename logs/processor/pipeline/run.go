@@ -145,7 +145,13 @@ func (p *Pipeline) failure(kind string) Result {
 
 // Run owns all mutable data for one event. Trace never receives log values.
 func (p *Pipeline) Run(raw []byte, status string, ts time.Time, trace Trace) Result {
-	e := &event{fields: map[string]any{}, tmp: map[string]any{}, slots: map[string]any{"@raw": string(raw), "@status": status, "@timestamp": ts}}
+	return p.RunWithState(raw, status, ts, trace, nil)
+}
+
+// RunWithState keeps counter sampling independent for each log source.
+// A nil state (as in Run) represents a single, standalone event.
+func (p *Pipeline) RunWithState(raw []byte, status string, ts time.Time, trace Trace, samples *SampleState) Result {
+	e := &event{samples: samples, fields: map[string]any{}, tmp: map[string]any{}, slots: map[string]any{"@raw": string(raw), "@status": status, "@timestamp": ts}}
 	var r Result
 	for i, s := range p.steps {
 		outcome := "unmatched"
@@ -168,6 +174,8 @@ func (p *Pipeline) Run(raw []byte, status string, ts time.Time, trace Trace) Res
 		case "unmatched":
 			r.Unmatched = true
 			continue
+		case "sampled":
+			return Result{Drop: "sampled"}
 		case "filtered", "unmatched_drop":
 			return Result{Drop: "filtered"}
 		case "timestamp_drop":

@@ -154,7 +154,7 @@ func (p *Processor) Process(msg *message.Message, trace pipeline.Trace) string {
 	if chain == nil {
 		body = p.applyStructuredParsing(msg, body)
 	} else {
-		r := chain.Run(body, msg.GetStatus(), msg.Timestamp, trace)
+		r := chain.RunWithState(body, msg.GetStatus(), msg.Timestamp, trace, &msg.Origin.LogSource.Samples)
 		if r.Error != "" {
 			failures.WithLabelValues(r.Error).Inc()
 		}
