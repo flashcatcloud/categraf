@@ -24,6 +24,7 @@ import (
 	"flashcat.cloud/categraf/logs/input/kubernetes"
 	"flashcat.cloud/categraf/logs/input/listener"
 	"flashcat.cloud/categraf/logs/pipeline"
+	"flashcat.cloud/categraf/logs/processor"
 	"flashcat.cloud/categraf/logs/restart"
 	"flashcat.cloud/categraf/logs/status"
 
@@ -49,10 +50,12 @@ const (
 // |                                                        |
 // + ------------------------------------------------------ +
 type LogsAgent struct {
-	sources         *logsconfig.LogSources
-	services        *logService.Services
-	processingRules []*logsconfig.ProcessingRule
-	endpoints       *logsconfig.Endpoints
+	chains           *logsconfig.Pipelines
+	previous, active map[string]*logsconfig.LogSource
+	sources          *logsconfig.LogSources
+	services         *logService.Services
+	processingRules  []*logsconfig.ProcessingRule
+	endpoints        *logsconfig.Endpoints
 
 	auditor                   *auditor.RegistryAuditor
 	files                     *file.Scanner
@@ -128,13 +131,14 @@ func NewLogsAgent() AgentModule {
 	// setup the pipeline provider that provides pairs of processor and sender
 	pipelineProvider := pipeline.NewProvider(coreconfig.NumberOfPipelines(), auditorIns, diagnosticMessageReceiver, processingRules, endpoints, destinationsCtx)
 
+	chains := logsconfig.NewPipelines(coreconfig.Config.Load().Logs.Pipelines, endpoints.Type, endpoints.UseProto, endpoints.BatchMaxContentSize)
 	validatePodContainerID := coreconfig.ValidatePodContainerID()
 	//
 	containerLaunchables := []container.Launchable{
 		{
 			IsAvailable: kubernetes.IsAvailable,
 			Launcher: func() restart.Restartable {
-				return kubernetes.NewLauncher(sources, services, coreconfig.GetContainerCollectAll())
+				return kubernetes.NewLauncher(sources, services, coreconfig.GetContainerCollectAll(), chains)
 			},
 		},
 	}
@@ -152,6 +156,7 @@ func NewLogsAgent() AgentModule {
 	}
 
 	return &LogsAgent{
+		chains:                    chains,
 		sources:                   sources,
 		services:                  services,
 		processingRules:           processingRules,
@@ -166,6 +171,11 @@ func NewLogsAgent() AgentModule {
 }
 
 func (la *LogsAgent) Start() error {
+	status.ProcessorErrors.Clear()
+	la.active = make(map[string]*logsconfig.LogSource)
+	for name, err := range la.chains.Errors {
+		reportPipelineError("pipeline."+name, err)
+	}
 	la.startInner()
 	if !la.pipelineProvider.Ready() {
 		return errors.New("no active log pipelines")
@@ -174,7 +184,19 @@ func (la *LogsAgent) Start() error {
 	// sockets open until commit, avoiding a check-then-bind race.
 	var pending []*logsconfig.LogSource
 	var bound []restart.Restartable
-	for _, item := range coreconfig.Config.Load().Logs.Items {
+	items := coreconfig.Config.Load().Logs.Items
+	counts := make(map[string]int)
+	processed := make(map[string]bool)
+	for _, c := range items {
+		if c == nil {
+			continue
+		}
+		id := c.StableID()
+		counts[id]++
+		processed[id] = processed[id] || c.HasProcessors()
+	}
+	defer func() { la.previous = nil }()
+	for _, item := range items {
 		if item == nil {
 			continue
 		}
@@ -182,10 +204,33 @@ func (la *LogsAgent) Start() error {
 		c.Tags = append([]string(nil), item.Tags...)
 		c.ProcessingRules = cloneRules(item.ProcessingRules)
 		source := coreconfig.NewLogSourceWithGlobalTags(c.Name, &c)
+		id := c.StableID()
+		if counts[id] > 1 && processed[id] {
+			reportPipelineError("item."+id, fmt.Errorf("duplicate source ID"))
+			continue
+		}
 		if err := c.Validate(); err != nil {
-			logx.Warnf("Invalid logs configuration: %v", err)
+			if c.HasProcessors() {
+				reportPipelineError("item."+id, err)
+			} else {
+				logx.Warnf("Invalid logs configuration: %v", err)
+			}
 			source.Status.Error(err)
 			continue
+		}
+		if c.HasProcessors() {
+			chain, err := la.chains.Bind(&c)
+			if err != nil {
+				source = la.chains.Fallback(&c, la.previous[id])
+				if source == nil {
+					reportPipelineError("item."+id, fmt.Errorf("%w (paused)", err))
+					continue
+				}
+				reportPipelineError("item."+id, fmt.Errorf("%w (using last valid snapshot)", err))
+			} else {
+				source.Pipeline = chain
+			}
+			la.active[id] = source
 		}
 		if c.Type != logsconfig.TCPType && c.Type != logsconfig.UDPType {
 			pending = append(pending, source)
@@ -405,6 +450,9 @@ func (la *LogsAgent) prepareReload(previous *LogsAgent) {
 	if previous == nil {
 		return
 	}
+	if la.endpoints != nil && previous.endpoints != nil && la.endpoints.Type == previous.endpoints.Type && la.endpoints.UseProto == previous.endpoints.UseProto {
+		la.previous = previous.active
+	}
 	entries := previous.auditor.GetAllEntries()
 	la.auditor.Resume(entries)
 	la.files.Resume(previous.files, entries)
@@ -435,7 +483,7 @@ func validateLogs(c *coreconfig.ConfigType) error {
 		return err
 	}
 	for _, item := range l.Items {
-		if item == nil {
+		if item == nil || item.HasProcessors() {
 			continue
 		}
 		source := *item
@@ -445,4 +493,11 @@ func validateLogs(c *coreconfig.ConfigType) error {
 		}
 	}
 	return os.MkdirAll(l.RunPath, 0755)
+}
+
+func reportPipelineError(key string, err error) {
+	processor.ConfigInvalid()
+	msg := fmt.Sprintf("%s: %v", key, err)
+	logx.Warn(msg)
+	status.ProcessorErrors.AddMessage(key, msg)
 }

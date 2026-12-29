@@ -7,6 +7,7 @@ import (
 	"math"
 	"time"
 
+	"flashcat.cloud/categraf/logs/processor/pipeline"
 	"github.com/IBM/sarama"
 
 	logsconfig "flashcat.cloud/categraf/config/logs"
@@ -23,67 +24,68 @@ const (
 
 type (
 	Logs struct {
-		APIKey                string                       `json:"api_key" toml:"api_key"`
-		Enable                bool                         `json:"enable" toml:"enable"`
-		SendTo                string                       `json:"send_to" toml:"send_to"`
-		SendType              string                       `json:"send_type" toml:"send_type"`
-		UseCompression        bool                         `json:"use_compression" toml:"use_compression"`
-		CompressionLevel      int                          `json:"compression_level" toml:"compression_level"`
-		SendWithTLS           bool                         `json:"send_with_tls" toml:"send_with_tls"`
-		BatchWait             int                          `json:"batch_wait" toml:"batch_wait"`
-		RunPath               string                       `json:"run_path" toml:"run_path"`
-		OpenFilesLimit        int                          `json:"open_files_limit" toml:"open_files_limit"`
-		MaxTraverseLimit      int                          `json:"max_traverse_limit" toml:"max_traverse_limit"`
-		MaxDepthLimit         int                          `json:"max_depth_limit" toml:"max_depth_limit"`
-		ScanPeriod            int                          `json:"scan_period" toml:"scan_period"`
-		FrameSize             int                          `json:"frame_size" toml:"frame_size"`
-		CollectContainerAll   bool                         `json:"collect_container_all" toml:"collect_container_all"`
-		ContainerInclude      []string                     `json:"container_include" toml:"container_include"`
-		ContainerExclude      []string                     `json:"container_exclude" toml:"container_exclude"`
-		GlobalProcessingRules []*logsconfig.ProcessingRule `json:"processing_rules" toml:"processing_rules"`
-		Items                 []*logsconfig.LogsConfig     `json:"items" toml:"items"`
-		Tags                  []string                     `json:"tags" toml:"tags"`
-		Accuracy              string                       `toml:"accuracy" json:"accuracy"`
-		KafkaConfig
-		KubeConfig
+		Pipelines             map[string]pipeline.Spec     `toml:"pipelines" yaml:"pipelines" json:"pipelines,omitempty"`
+		APIKey                string                       `json:"api_key" toml:"api_key" yaml:"api_key"`
+		Enable                bool                         `json:"enable" toml:"enable" yaml:"enable"`
+		SendTo                string                       `json:"send_to" toml:"send_to" yaml:"send_to"`
+		SendType              string                       `json:"send_type" toml:"send_type" yaml:"send_type"`
+		UseCompression        bool                         `json:"use_compression" toml:"use_compression" yaml:"use_compression"`
+		CompressionLevel      int                          `json:"compression_level" toml:"compression_level" yaml:"compression_level"`
+		SendWithTLS           bool                         `json:"send_with_tls" toml:"send_with_tls" yaml:"send_with_tls"`
+		BatchWait             int                          `json:"batch_wait" toml:"batch_wait" yaml:"batch_wait"`
+		RunPath               string                       `json:"run_path" toml:"run_path" yaml:"run_path"`
+		OpenFilesLimit        int                          `json:"open_files_limit" toml:"open_files_limit" yaml:"open_files_limit"`
+		MaxTraverseLimit      int                          `json:"max_traverse_limit" toml:"max_traverse_limit" yaml:"max_traverse_limit"`
+		MaxDepthLimit         int                          `json:"max_depth_limit" toml:"max_depth_limit" yaml:"max_depth_limit"`
+		ScanPeriod            int                          `json:"scan_period" toml:"scan_period" yaml:"scan_period"`
+		FrameSize             int                          `json:"frame_size" toml:"frame_size" yaml:"frame_size"`
+		CollectContainerAll   bool                         `json:"collect_container_all" toml:"collect_container_all" yaml:"collect_container_all"`
+		ContainerInclude      []string                     `json:"container_include" toml:"container_include" yaml:"container_include"`
+		ContainerExclude      []string                     `json:"container_exclude" toml:"container_exclude" yaml:"container_exclude"`
+		GlobalProcessingRules []*logsconfig.ProcessingRule `json:"processing_rules" toml:"processing_rules" yaml:"processing_rules"`
+		Items                 []*logsconfig.LogsConfig     `json:"items" toml:"items" yaml:"items"`
+		Tags                  []string                     `json:"tags" toml:"tags" yaml:"tags"`
+		Accuracy              string                       `toml:"accuracy" yaml:"accuracy" json:"accuracy"`
+		KafkaConfig           `yaml:",inline"`
+		KubeConfig            `yaml:",inline"`
 
-		ChanSize            int `toml:"chan_size" json:"chan_size"`
-		Pipeline            int `toml:"pipeline" json:"pipeline"`
-		BatchMaxSize        int `toml:"batch_max_size" json:"batch_max_size"`
-		BatchMaxContentSize int `toml:"batch_max_content_size" json:"batch_max_content_size"`
-		BatchConcurrence    int `toml:"batch_max_concurrence" json:"batch_max_concurrence"`
-		ProducerTimeout     int `toml:"producer_timeout" json:"producer_timeout"`
-		FileCloseTimeout    int `json:"file_close_timeout" toml:"file_close_timeout"`
+		ChanSize            int `toml:"chan_size" yaml:"chan_size" json:"chan_size"`
+		Pipeline            int `toml:"pipeline" yaml:"pipeline" json:"pipeline"`
+		BatchMaxSize        int `toml:"batch_max_size" yaml:"batch_max_size" json:"batch_max_size"`
+		BatchMaxContentSize int `toml:"batch_max_content_size" yaml:"batch_max_content_size" json:"batch_max_content_size"`
+		BatchConcurrence    int `toml:"batch_max_concurrence" yaml:"batch_max_concurrence" json:"batch_max_concurrence"`
+		ProducerTimeout     int `toml:"producer_timeout" yaml:"producer_timeout" json:"producer_timeout"`
+		FileCloseTimeout    int `json:"file_close_timeout" toml:"file_close_timeout" yaml:"file_close_timeout"`
 
-		EnableCollectContainer bool `json:"enable_collect_container" toml:"enable_collect_container"`
+		EnableCollectContainer bool `json:"enable_collect_container" toml:"enable_collect_container" yaml:"enable_collect_container"`
 	}
 	KafkaConfig struct {
-		Topic   string   `json:"topic" toml:"topic"`
-		Brokers []string `json:"brokers" toml:"brokers"`
+		Topic   string   `json:"topic" toml:"topic" yaml:"topic"`
+		Brokers []string `json:"brokers" toml:"brokers" yaml:"brokers"`
 		*sarama.Config
 
-		CompressionCodec string `json:"compression_codec" toml:"compression_codec"`
+		CompressionCodec string `json:"compression_codec" toml:"compression_codec" yaml:"compression_codec"`
 
-		KafkaVersion     string `toml:"kafka_version"`
-		SaslEnable       bool   `toml:"sasl_enable"`
-		SaslMechanism    string `toml:"sasl_mechanism"`
-		SaslVersion      int16  `toml:"sasl_version"`
-		SaslHandshake    bool   `toml:"sasl_handshake"`
-		SaslUser         string `toml:"sasl_user"`
-		SaslPassword     string `toml:"sasl_password"`
-		SaslAuthIdentity string `toml:"sasl_auth_identity"`
+		KafkaVersion     string `toml:"kafka_version" yaml:"kafka_version"`
+		SaslEnable       bool   `toml:"sasl_enable" yaml:"sasl_enable"`
+		SaslMechanism    string `toml:"sasl_mechanism" yaml:"sasl_mechanism"`
+		SaslVersion      int16  `toml:"sasl_version" yaml:"sasl_version"`
+		SaslHandshake    bool   `toml:"sasl_handshake" yaml:"sasl_handshake"`
+		SaslUser         string `toml:"sasl_user" yaml:"sasl_user"`
+		SaslPassword     string `toml:"sasl_password" yaml:"sasl_password"`
+		SaslAuthIdentity string `toml:"sasl_auth_identity" yaml:"sasl_auth_identity"`
 
-		CertificateAuth []string `toml:"certificate_authorities"`
+		CertificateAuth []string `toml:"certificate_authorities" yaml:"certificate_authorities"`
 		tls.ClientConfig
-		PartitionStrategy string `toml:"partition_strategy"`
+		PartitionStrategy string `toml:"partition_strategy" yaml:"partition_strategy"`
 	}
 	KubeConfig struct {
-		KubeletHTTPPort  int    `json:"kubernetes_http_kubelet_port" toml:"kubernetes_http_kubelet_port"`
-		KubeletHTTPSPort int    `json:"kubernetes_https_kubelet_port" toml:"kubernetes_https_kubelet_port"`
-		KubeletTokenPath string `json:"kubelet_auth_token_path" toml:"kubelet_auth_token_path"`
-		KubeletCAPath    string `json:"kubelet_client_ca" toml:"kubelet_client_ca"`
+		KubeletHTTPPort  int    `json:"kubernetes_http_kubelet_port" toml:"kubernetes_http_kubelet_port" yaml:"kubernetes_http_kubelet_port"`
+		KubeletHTTPSPort int    `json:"kubernetes_https_kubelet_port" toml:"kubernetes_https_kubelet_port" yaml:"kubernetes_https_kubelet_port"`
+		KubeletTokenPath string `json:"kubelet_auth_token_path" toml:"kubelet_auth_token_path" yaml:"kubelet_auth_token_path"`
+		KubeletCAPath    string `json:"kubelet_client_ca" toml:"kubelet_client_ca" yaml:"kubelet_client_ca"`
 		// PodExpirationDuration is in seconds: 0 means the default, a negative value disables expiration.
-		PodExpirationDuration int `json:"kubernetes_pod_expiration_duration" toml:"kubernetes_pod_expiration_duration"`
+		PodExpirationDuration int `json:"kubernetes_pod_expiration_duration" toml:"kubernetes_pod_expiration_duration" yaml:"kubernetes_pod_expiration_duration"`
 	}
 )
 

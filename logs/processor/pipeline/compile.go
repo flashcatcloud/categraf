@@ -349,3 +349,16 @@ func standard(c stepConfig, sensitive bool) (func(*event) string, error) {
 		return result
 	}, nil
 }
+
+// WithRaw applies a per-source override without mutating a shared chain.
+func (p *Pipeline) WithRaw(enabled *bool) (*Pipeline, error) {
+	if enabled == nil {
+		return p, nil
+	}
+	if p.Sensitive && *enabled {
+		return nil, errors.New("sensitive pipeline forbids keep_raw_content")
+	}
+	copy := *p
+	copy.keepRaw = *enabled
+	return &copy, nil
+}

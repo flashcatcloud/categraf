@@ -347,7 +347,7 @@ func (c *ConfigType) validate() error {
 		return fmt.Errorf("invalid log.level %q, valid values are debug, info, warn, error", c.Log.Level)
 	}
 	if err := c.Logs.Validate(); err != nil {
-		return fmt.Errorf("invalid logs.file_close_timeout")
+		return fmt.Errorf("invalid %w", err)
 	}
 	if err := c.WriterOpt.Persist.normalize(); err != nil {
 		return fmt.Errorf("invalid writer_opt.persist limits")

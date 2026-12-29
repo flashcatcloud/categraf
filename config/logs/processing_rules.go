@@ -23,10 +23,10 @@ const (
 // ProcessingRule defines an exclusion or a masking rule to
 // be applied on log lines
 type ProcessingRule struct {
-	Type               string `mapstructure:"type" json:"type" toml:"type"`
-	Name               string `mapstructure:"name" json:"name" toml:"name"`
-	ReplacePlaceholder string `mapstructure:"replace_placeholder" json:"replace_placeholder" toml:"replace_placeholder"`
-	Pattern            string `mapstructure:"pattern" json:"pattern" toml:"pattern"`
+	Type               string `mapstructure:"type" json:"type" toml:"type" yaml:"type"`
+	Name               string `mapstructure:"name" json:"name" toml:"name" yaml:"name"`
+	ReplacePlaceholder string `mapstructure:"replace_placeholder" json:"replace_placeholder" toml:"replace_placeholder" yaml:"replace_placeholder"`
+	Pattern            string `mapstructure:"pattern" json:"pattern" toml:"pattern" yaml:"pattern"`
 	// TODO: should be moved out
 	Regex       *regexp.Regexp
 	Placeholder []byte

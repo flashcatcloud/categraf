@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path"
 	"strings"
 
@@ -76,10 +78,16 @@ func LoadMain(configDir string, configPtr any, rejectEmpty bool) error {
 			}
 			tBuf = append(tBuf, s.Data()...)
 			tBuf = append(tBuf, []byte("\n")...)
-		case strings.HasSuffix(fpath, ".json"):
-			loaders = append(loaders, &multiconfig.JSONLoader{Path: path.Join(configDir, fpath)})
-		case strings.HasSuffix(fpath, ".yaml") || strings.HasSuffix(fpath, ".yml"):
-			loaders = append(loaders, &multiconfig.YAMLLoader{Path: path.Join(configDir, fpath)})
+		case strings.HasSuffix(fpath, ".json"), strings.HasSuffix(fpath, ".yaml"), strings.HasSuffix(fpath, ".yml"):
+			data, err := os.ReadFile(path.Join(configDir, fpath))
+			if err != nil {
+				return err
+			}
+			if strings.HasSuffix(fpath, ".json") {
+				loaders = append(loaders, &multiconfig.JSONLoader{Reader: bytes.NewReader(data)})
+			} else {
+				loaders = append(loaders, &multiconfig.YAMLLoader{Reader: bytes.NewReader(data)})
+			}
 		}
 		if s.Err() != nil {
 			return s.Err()
@@ -94,7 +102,36 @@ func LoadMain(configDir string, configPtr any, rejectEmpty bool) error {
 		Loader:    multiconfig.MultiLoader(loaders...),
 		Validator: multiconfig.MultiValidator(&multiconfig.RequiredValidator{}),
 	}
-	return m.Load(configPtr)
+	if err := m.Load(configPtr); err != nil {
+		return err
+	}
+	// Optional strict subtrees inspect the same bytes as the permissive legacy
+	// decoder. Do not re-open files during a reload.
+	if inspector, ok := configPtr.(interface{ InspectConfigKeys(func(any) error) error }); ok {
+		return inspector.InspectConfigKeys(func(dst any) error {
+			for _, loader := range loaders {
+				var reader io.Reader
+				switch l := loader.(type) {
+				case *multiconfig.JSONLoader:
+					reader = l.Reader
+				case *multiconfig.YAMLLoader:
+					reader = l.Reader
+				case *multiconfig.TOMLLoader:
+					reader = l.Reader
+				default:
+					continue
+				}
+				if _, err := reader.(*bytes.Reader).Seek(0, io.SeekStart); err != nil {
+					return err
+				}
+				if err := loader.Load(dst); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}
+	return nil
 }
 
 func LoadConfigs(configs []ConfigWithFormat, configPtr any) error {
