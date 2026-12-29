@@ -11,14 +11,16 @@
 
 ## 一、背景与现有代码基线分析
 
-当前日志链路已经支持全局/采集项整行规则（`exclude_at_match`、`include_at_match`、`mask_sequences`）以及基于 `log_format` 的 Logstash JSON / Spring Boot 文本头解析。基于当前基线代码核对，要支持可配置的通用解析、字段处理、敏感保护和条件过滤，存在以下 **6 个核心技术边界与缺口**：
+当前日志链路已经支持全局/采集项整行规则（`exclude_at_match`、`include_at_match`、`mask_sequences`）以及基于 `log_format` 的 Logstash JSON / Spring Boot 文本头解析。基于当前基线代码核对，要支持可配置的通用解析、字段处理、敏感保护和条件过滤，存在以下 **8 个核心技术边界与缺口**：
 
 | 模块 | 当前实现 | 关键缺口或风险 |
 | --- | --- | --- |
-| [processor.go](../logs/processor/processor.go)、[batch_strategy.go](../logs/sender/batch_strategy.go)、[auditor.go](../logs/auditor/auditor.go) | `processMessage` 在规则过滤丢弃时直接 `return`，不通知 `auditor`；`BatchStrategy` 在 `batch_max_concurrence > 0` 时并发发送多个 batch 并按完成顺序写入 `auditor`；`RegistryAuditor.updateRegistry` 直接覆盖记录，无水位线顺序保证 | 文件末尾连续过滤或整文件过滤时位点无法推进，重启会重复读取；若丢弃消息直接旁路写 `auditor`，可能越过前序未确认发送的日志，破坏续读语义 |
+| [processor.go](../logs/processor/processor.go)、[batch_strategy.go](../logs/sender/batch_strategy.go)、[auditor.go](../logs/auditor/auditor.go) | `processMessage` 在规则过滤丢弃时直接 `return`，不通知 `auditor`；`BatchStrategy` 在 `batch_max_concurrence > 0` 时并发发送多个 batch 并按完成顺序写入 `auditor`（普通非重试错误也会进入 `auditor`）；`RegistryAuditor.updateRegistry` 直接覆盖记录，无水位线或代次防护 | 文件末尾连续过滤或整文件过滤时位点无法推进，重启会重复读取；丢弃旁路写 `auditor` 或批内先发后丢会越过/倒退位点；同路径重开跨 pipeline 晚到确认可能覆盖新文件位点 |
+| [producer.go](../logs/client/kafka/producer.go)、[destination.go](../logs/client/kafka/destination.go) | `batch_max_concurrence > 0` 时选用 `AsyncProducerWrapper`；其 `Send()` 仅将消息写入 Sarama `Input()` 即返回 `nil`，`successWorker` 直接丢弃成功回调，`errorWorker` 仅打印日志 | 异步入队不等于发送确认；若 A 尚未成功回调而 B 被过滤丢弃并推进位点，重启后会跳过 A 导致丢日志 |
+| [processor.go](../logs/processor/processor.go)（diagnostic） | `diagnosticMessageReceiver.HandleMessage(*msg, redactedMsg)` 传入的 `*msg` 副本中，`msg.Content` 仍保留原始未脱敏字节 | 敏感模式仅遮盖 `redactedMsg` 或扩展字段仍可能经由 diagnostic 泄露原文 |
 | [structured.go](../logs/parser/structured.go) | `log_format = "logstash"` 将 MDC 数字/布尔强制转成字符串，跳过嵌套对象和数组；默认 `keep_raw_content = true` 将整行写入 `ExtraFields["content"]`；未匹配或解析失败时保留原文进入 `message` | 业务 JSON 字段不固定时无法提取；数字/布尔失真导致数值范围过滤困难；敏感信息可能经由 `content` 或失败回退原文泄露 |
-| [cfg.go](../pkg/cfg/cfg.go) | 通过 `multiconfig` 同时支持 TOML、YAML、JSON 配置加载 | 对嵌套动态 `map[string]any` / 多态接口解析较敏感；新配置结构应尽量扁平、强类型，并在编译期归一化跨格式字面量类型（如 `int`/`int64`/`float64`） |
-| [config.go](../config/config.go)、[logs_agent.go](../agent/logs_agent.go)、[http_provider.go](../inputs/http_provider.go) | `config.go` 中 `c.Logs.Validate()` 返回错误后被硬编码改写为 `invalid logs.file_close_timeout`；启动时对非法 `item` 仅 warn 跳过，重载 `validateLogs` 则拒绝整份配置；`http_provider` 按单配置隔离失败并记录状态 | 吞掉具体错误信息会导致排障困难；在 Web 下发（`http_provider`）批量配置时，若一个处理链写错就整包回滚，会拖垮其他正常采集项 |
+| [cfg.go](../pkg/cfg/cfg.go) | 通过 `multiconfig` 同时支持 TOML、YAML、JSON 配置加载；`BurntSushi/toml` 对强类型字段错（如 `sensitive = "bad"`）直接失败，旧版本二进制默认忽略未知字段 | 强类型字段错误会在逐项校验前让整份 TOML 加载失败；混部/回滚期间旧版本会静默忽略新处理链而按明文采集 |
+| [config.go](../config/config.go)、[agent.go](../agent/agent.go)、[logs_agent.go](../agent/logs_agent.go)、[http_provider.go](../inputs/http_provider.go) | `config.go` 中 `c.Logs.Validate()` 返回错误后被硬编码改写为 `invalid logs.file_close_timeout`；启动时非法 `item` 仅 warn 跳过，重载 `validateLogs` 拒绝整份配置；`agent.go` 在 `Logs` 变化时重建整个 `LogsAgent`；`http_provider` 当前仅注册指标 `inputs`，尚未接管日志下发 | 吞掉具体错误信息不利排障；逐项隔离需在 `LogsAgent` 内按稳定 ID 实现，并先区分整包解码失败与单项编译失败；敏感配置升级失败绝不能回退旧明文项 |
 | [launcher.go](../logs/input/kubernetes/launcher.go) | `categraf/logs.stdout.log_format` 写错会 warn 后回退纯文本；`categraf/logs.stdout.processing_rules` 非法 JSON 会拒绝创建 `LogSource` 暂停采集 | 新处理链引用不存在或校验失败时，必须采用后者的暂停采集（fail-closed）策略，绝不能静默回退为明文采集 |
 | [json.go](../logs/processor/json.go)、[raw.go](../logs/processor/raw.go)、[proto.go](../logs/processor/proto.go)、[destination.go](../logs/client/kafka/destination.go) | JSON 输出可带顶层扩展字段，Kafka `Destination` 用 `easyjson` 从编码后的 JSON 读取 `topic` / `msg_key`；TCP `rawEncoder` 为 RFC5424 纯文本且仅在 `LogFormat != ""` 时转义 `\r`/`\n`；`pb.Log` 为固定 7 个字段 | TCP/Proto 协议本身无位置承载自定义导出字段；JSON 编码层必须继续硬性保护保留字段不被业务字段覆盖 |
 
@@ -58,7 +60,7 @@
 | **3. 与旧 `log_format` 的关系** | 新 `processors` 放在 `log_format` 之后执行 | 同一采集项中 **`log_format` 与 `processors`/`pipeline` 互斥**（旧配置完全不动） | `log_format = "logstash"` 会提前丢弃嵌套对象和数组、将数字/布尔转字符串、并默认把原文写入 `content`；叠加执行既拿不到原生类型，又易与 `sensitive = true` 冲突且增加排障心智负担 |
 | **4. 错误与重载隔离粒度** | 重载失败保留上一版有效配置 | 全局传输/公共参数错保留整体上一版；**单个 `pipeline`/`item` 错误按项隔离**（适配 `http_provider`：新增项 `warn` 跳过并暂停，已有项保留旧版继续运行，报错写入日志与 `logs/status`） | Web 批量下发 20 个采集项时，第 20 个写错不应卡死前 19 个正常采集项的生效或拖垮其他日志采集；安全底线不变：跳过 = 暂停采集该问题项，绝不降级明文 |
 | **5. TCP / Proto 输出组合** | 明确提示不支持的输出组合 | P0 **直接拒绝在 `send_type = "tcp"` 或启用 `Proto` 时配置 `processors`/`pipeline`**，明确提示仅支持 HTTP/Kafka JSON | TCP 文本（RFC5424）和 `pb.Log` 均无法承载自定义导出字段；一刀切拒绝可保持 TCP/Proto 零改动、零协议歧义（后续若有需求再评估放行无导出链） |
-| **6. 敏感开关、导出策略、命名链与预览 CLI** | 声明敏感字段处理时默认关闭原文保留；首期默认扁平标量导出；命名链复用列在 P1；未限定预览 CLI 形态 | 保留**单一链级开关 `sensitive = true/false`**；提供 `export.strategy = "explicit" \| "top_level"` 配合 `exclude` 和 `standard.consume`；P0 落地 `[logs.pipelines.<name>]` 供 Pod 注解及容器级覆盖引用；预览采用子命令 `categraf logs test` | 单一开关无隐式猜测风险；高频场景中“白名单导出”和“自动导出顶层标量”比例接近，双策略可配最实用；Pod 按名称引用本就依赖命名链注册表；子命令模式与现有 `main.go` 服务 flag 解耦清晰 |
+| **6. 敏感开关、导出策略、命名链与预览 CLI** | 声明敏感字段处理时默认关闭原文保留；首期默认扁平标量导出；命名链复用列在 P1；未限定预览 CLI 形态 | 保留**单一链级开关 `sensitive = true/false`**；`sensitive = false` 支持 `export.strategy = "explicit" \| "top_level"` 配合 `exclude` 和 `standard.consume`，**`sensitive = true` 强制只能使用 `explicit` 白名单并要求显式安全正文规则**；P0 落地 `[logs.pipelines.<name>]` 供 Pod 注解及容器级覆盖引用；预览采用子命令 `categraf logs test` | 单一开关无隐式猜测风险；普通链同时覆盖“白名单”与“自动导出顶层标量”高频场景；敏感链禁止 `top_level` 和原始正文回填杜绝新字段/原文意外泄露；Pod 按名称引用本就依赖命名链注册表；子命令模式与现有 `main.go` 服务 flag 解耦清晰 |
 
 ---
 
@@ -94,23 +96,27 @@ Tailer / Container Decoder (CRI·Docker + MultiLine)
    - 若注解引用的处理链不存在或无效，拒绝创建该容器 `LogSource` 并记录错误（暂停采集，不退回明文）；修复注解或恢复有效处理链后从记录位置继续。
 4. **`multiconfig` 兼容**：所有配置结构使用强类型字段；条件中的 `eq`、`in` 及 `mutate.set` 常量值在编译期统一归一化跨 TOML/YAML/JSON 的数字/布尔/字符串表示（如 `int` / `int64` / `uint64` / `float64`）。
 
-### 4.3 校验与错误隔离策略
+### 4.3 校验、错误分层与隔离策略
 
-- **错误定位**：所有校验和编译错误必须精确携带来源（`pipeline.<name>` / `item[<idx>]` / `pod <ns>/<name>/<container>`）及步骤位置（`step[<idx>](id=<id>)`）。
+- **错误定位**：所有校验和编译错误必须精确携带来源（`pipeline.<name>` / 稳定采集项 ID / `pod <ns>/<name>/<container>`）及步骤位置（`step[<idx>](id=<id>)`）。
 - **透传修复**：修复 [config/config.go](../config/config.go) 吞掉 `c.Logs.Validate()` 具体错误的问题，确保调用方与日志都能拿到完整定位信息。
-- **分层隔离**：
+- **先区分两层错误（如实对齐 `cfg.LoadMain` 与 `agent.go` 现状）**：
+  1. **解码层错误（TOML/YAML/JSON 语法或字段类型错）**：如 `sensitive = "bad"`，会在逐项校验前让 [cfg.go](../pkg/cfg/cfg.go) 的 `cfg.LoadMain` 整体失败。启动时报错；重载时保留上一版整体运行配置并报告解码错误。
+  2. **语义/编译层错误（正则错、路径错、引用不存在的 `pipeline`、不安全组合等）**：在启动及 `LogsAgent` 重建时按**稳定采集项 ID** 隔离——禁止使用数组下标匹配旧项；稳定 ID 规则为：优先取显式 `item.name`，缺省时文件项取规范化 `type + ":" + path`（`pipeline` 按名称索引）。
+- **采集项复用与敏感变更优先级**：
+  - **敏感升级/变更优先暂停（绝不回退旧明文）**：若旧项是明文或 `sensitive = false`，而新配置首次启用 `sensitive = true`（或修改为引用敏感链）但编译/引用失败，**严禁沿用旧版配置继续明文上报，必须暂停该采集项并计入 `config_invalid`**。
+  - **允许复用上一版快照的条件**：仅当同时满足：① 稳定 ID 匹配；② 全局输出传输（`send_type` / 兼容模式）未发生破坏性切换；③ 新变更不是失败的敏感升级；④ 旧的不可变 `*CompiledPipeline` 快照本身校验有效。数组重排按稳定 ID 精确匹配；已删除的项正常停止并清理；新增项出错则 `warn` 跳过（暂停不采集）。
   - **全局公共/传输配置错误**（如 `send_to` 非法、TLS 配置错）：启动按原逻辑报错；重载保留上一版整体 `LogsAgent`。
-  - **单个 `pipeline` 或 `item` 错误**（适配 `http_provider` 批量下发）：
-    - 启动 / 新增采集项：打印 `WARN/ERROR` 日志，写入 [logs/status](../logs/status/status.go) 可查询错误状态，计入 `config_invalid` 指标，**跳过该问题项（暂停不采集，绝不降级明文）**，其余正常项照常启动。
-    - 热重载修改已有项：若某 `pipeline` 或 `item` 被改坏，**仅该项保留上一版有效配置继续运行**（其他合法变更正常生效），同时记录错误日志、`logs/status` 与 `config_invalid` 指标。
+  - **与 `http_provider` 的现状说明**：当前 [agent/agent.go](../agent/agent.go) 在 `Logs` 变化时会重建整个 `LogsAgent`，且 [inputs/http_provider.go](../inputs/http_provider.go) 目前仅注册了指标 `inputs`，尚未接管日志配置下发。P0 在 `LogsAgent` 内部落地上述稳定 ID 语义隔离与 `logs/status` 报错记录，未来日志远程下发接入时直接复用同一套校验与隔离引擎。
 - **不可变快照与在途事件**：`CompiledPipeline` 绑定在 `LogSource` 上；已进入管道的 `Message` 持有原 `LogSource` 指针，配置切换期间在途事件沿用原配置；Pod 注解更新通过 [tailer.go](../logs/input/file/tailer.go) 的 `refreshPodSource` 原子切换。
 
 ### 4.4 内部事件模型与路径语法
 
-参考 `gogstash` 的 `LogEvent` + OTel `cache` + Alloy `extracted` 思路，处理期内存结构与最终输出协议解耦：
+参考 `gogstash` 的 `LogEvent` + OTel `cache` + Alloy `extracted` 思路，处理期内存结构与最终输出协议解耦，并**严格分离“只读输入原文”与“输出正文”**：
 
-- **标准槽位**：
-  - `@body`：日志正文（初始为经过整行过滤/遮盖后的内容）
+- **只读输入与输出槽位**：
+  - `@raw`：**只读输入原文**（经过整行过滤/`mask_sequences` 后的原始行，不可覆盖）。`json` / `regex` 的默认 `source` 均为 `@raw`。
+  - `@body`：**最终输出正文**（初始为 **Missing/未设置**；只有经过 `standard.message` 或 `mutate` 显式写入后才有值，最终写入 JSON 的 `message` 字段）。
   - `@timestamp`：事件时间（`time.Time`，UTC）
   - `@status`：规范化级别（复用现有 `statusFromLevel`）
   - `@trace_id`、`@span_id`：链路追踪标识
@@ -126,10 +132,10 @@ Tailer / Container Decoder (CRI·Docker + MultiLine)
 
 | 算子 `type` | 参数 | 关键语义 |
 | --- | --- | --- |
-| **`json`** | `source`（默认 `@body`，支持字段内 JSON 字符串二次解析）、`target`（默认根工作区，可指向子路径或 `@tmp.xxx`）、`overwrite`（默认 `true`）、`on_error`（`keep` \| `drop`） | 仅接受 JSON 对象；截断 JSON、非对象、超 `max_depth`/`max_fields` 记 `parse_error` 或 `limit_exceeded`；`sensitive = true` 时强制丢弃 |
-| **`regex`** | `source`（默认 `@body`）、`pattern`（Go RE2，至少包含 1 个命名捕获组 `(?P<name>...)`）、`target`（默认根工作区）、`overwrite`（默认 `true`）、`on_unmatched`（`continue` \| `drop`，默认 `continue`） | 启动/重载时预编译；未匹配归类 `unmatched`（非错误）；来源缺失按 `on_unmatched` 处理 |
-| **`mutate`** | `set`（常量 map）、`copy`（`{ dst = "src" }`）、`rename`（`{ old = "new" }`）、`convert`（`{ field = "int\|float\|bool\|string" }`）、`mask`（`{ field = "placeholder" }`）、`remove`（路径数组）、`keep`（路径白名单）、`ignore_missing`（默认 `true`）、`overwrite`（默认 `false` 保护 `rename`/`copy` 目标冲突；`set` 默认覆写）、`on_error`（`keep` \| `drop`，默认 `keep`） | 单步内按固定确定顺序执行：`set` → `copy` → `rename` → `convert` → `mask` → `remove` → `keep`；如需自定义顺序，拆成多个 `mutate` 步骤即可。`convert` 失败记 `convert_error`；`mask` 对存在且非缺失的字段整体替换；`keep` 仅裁剪 `Fields`，不影响 `@tmp` 与标准槽位 |
-| **`standard`** | `message`、`level`、`timestamp`、`timestamp_format`（单值或数组：`rfc3339` / `unix_s` / `unix_ms` / 自定义 Go layout）、`timezone`（默认 `UTC`）、`on_timestamp_error`（`keep_existing` \| `use_now` \| `drop`，默认 `keep_existing`）、`trace_id`、`span_id`、`consume`（默认 `false`，为 `true` 时移除已映射源字段） | 级别归一化复用 [structured.go](../logs/parser/structured.go) 的 `statusFromLevel`；时间按候选格式依次解析，失败记 `convert_error` 并按 `on_timestamp_error` 处理 |
+| **`json`** | `source`（默认 `@raw`，支持字段内 JSON 字符串二次解析）、`target`（默认根工作区，可指向子路径或 `@tmp.xxx`）、`overwrite`（默认 `true`）、`on_error`（`keep` \| `drop`） | 仅接受 JSON 对象；截断 JSON、非对象、超 `max_depth`/`max_fields` 记 `parse_error` 或 `limit_exceeded`；`sensitive = true` 时强制丢弃 |
+| **`regex`** | `source`（默认 `@raw`）、`pattern`（Go RE2，至少包含 1 个命名捕获组 `(?P<name>...)`）、`target`（默认根工作区）、`overwrite`（默认 `true`）、`on_unmatched`（`continue` \| `drop`，默认 `continue`） | 启动/重载时预编译；未匹配归类 `unmatched`（非错误）；来源缺失按 `on_unmatched` 处理 |
+| **`mutate`** | `set`（常量 map）、`copy`（`{ dst = "src" }`）、`rename`（`{ old = "new" }`）、`convert`（`{ field = "int\|float\|bool\|string" }`）、`mask`（`{ field = "placeholder" }`）、`remove`（路径数组）、`keep`（路径白名单）、`ignore_missing`（默认 `true`）、`overwrite`（默认 `false` 保护 `rename`/`copy` 目标冲突；`set` 默认覆写）、`on_error`（`keep` \| `drop`，默认 `keep`） | 单步内按固定确定顺序执行：`set` → `copy` → `rename` → `convert` → `mask` → `remove` → `keep`；如需自定义顺序，拆成多个 `mutate` 步骤即可。`convert` 失败记 `convert_error`；`mask` 对存在且非缺失的字段整体替换；`keep` 仅裁剪 `Fields`，不影响 `@tmp` 与标准槽位；`@raw` 只读，禁止作为写入目标 |
+| **`standard`** | `message`、`allow_empty_message`（默认 `false`）、`level`、`timestamp`、`timestamp_format`（单值或数组：`rfc3339` / `unix_s` / `unix_ms` / 自定义 Go layout）、`timezone`（默认 `UTC`）、`on_timestamp_error`（`keep_existing` \| `use_now` \| `drop`，默认 `keep_existing`）、`trace_id`、`span_id`、`consume`（默认 `false`，为 `true` 时移除已映射源字段） | `message` 显式写入 `@body`；`sensitive = true` 时禁止 `message = "@raw"`，且必须配置 `message` 或 `allow_empty_message = true`。级别归一化复用 [structured.go](../logs/parser/structured.go) 的 `statusFromLevel`；时间按候选格式依次解析，失败记 `convert_error` 并按 `on_timestamp_error` 处理 |
 | **`drop`** | `when`（必填，防止误丢全量日志） | 命中条件即主动丢弃，记 `dropped{reason="filtered"}` |
 
 ### 4.6 条件语法 `when` 规范
@@ -148,12 +154,13 @@ Tailer / Container Decoder (CRI·Docker + MultiLine)
 ### 4.7 `export` 导出规则与保留字段硬保护
 
 - **`export.strategy`**：
-  - `"explicit"`（默认）：只导出 `export.fields` 显式声明的字段（支持嵌套提升与改名，如 `http_status = "http.status"`）。
-  - `"top_level"`：自动导出 `Fields` 中全部顶层标量（跳过对象/数组/`null`/保留字段/`@tmp` 及 `export.exclude` 中的字段），同时可叠加 `export.fields` 提升嵌套字段或改名（`fields` 优先）。
+  - `"explicit"`（默认）：只导出 `export.fields` 显式声明的字段（支持嵌套提升与改名，如 `http_status = "http.status"`）。**当 `sensitive = true` 时，强制只能使用 `"explicit"`**（配置 `"top_level"` 在校验期直接报错，杜绝业务新增顶层敏感字段意外透传）。
+  - `"top_level"`（仅 `sensitive = false` 可用）：自动导出 `Fields` 中全部顶层标量（跳过对象/数组/`null`/保留字段/`@tmp` 及 `export.exclude` 中的字段），同时可叠加 `export.fields` 提升嵌套字段或改名（`fields` 优先）。
+- **禁止导出原始输入**：任何模式下均禁止在 `export.fields` 中引用 `@raw`（`@body` 仅通过显式映射生成，且 `sensitive = true` 下若未成功生成安全正文则整条事件已丢弃）。
 - **`export.mode`**：
   - `"flat_string"`（默认）：标量按确定性规则转字符串写入顶层，完全兼容现有下游协议，不新增 `attributes` 包装层。
   - `"structured"`（显式开启）：允许输出原生数字/布尔与嵌套对象（仍不新增 `attributes` 包装层）。
-- **标准映射输出**：`trace_id`、`span_id` 非空时写入顶层字符串（与现有 `log_format` 一致）；`@body`、`@status`、`@timestamp` 写入 `message`、`status`、`timestamp`。
+- **标准映射输出**：`trace_id`、`span_id` 非空时写入顶层字符串（与现有 `log_format` 一致）；`@status`、`@timestamp` 写入 `status`、`timestamp`；`@body` 写入 `message`（`@body` 未设置时：`sensitive = false` 回退 `@raw`，`sensitive = true` 仅在 `allow_empty_message = true` 且无安全错误时输出 `""`，否则丢弃）。
 - **9 个保留字段硬保护**：`message`、`status`、`timestamp`、`agent_hostname`、`fcservice`、`fcsource`、`fctags`、`topic`、`msg_key`。校验期拒绝将 `export.fields` 的目标键设为保留字段，编码期（[json.go](../logs/processor/json.go)）再次拦截，确保业务字段绝不覆盖保留字段或改变 Kafka `topic` / `msg_key` 语义。
 - **输出长度限制**：超过 `max_output_bytes` 时记 `limit_exceeded`；`sensitive = true` 时强制丢弃，普通模式可配置丢弃。
 
@@ -170,7 +177,7 @@ max_output_bytes = 65536
 
   [[logs.pipelines.gateway_json.processors]]
   id = "parse"
-  type = "json"               # 默认 source = "@body"，解析到工作区根路径
+  type = "json"               # 默认 source = "@raw"，解析到工作区根路径
 
   [[logs.pipelines.gateway_json.processors]]
   id = "clean"
@@ -266,8 +273,15 @@ sensitive = true
   copy = { service_name = '@tmp.inner["service.name"]' }
   mask = { phone = "***" }
 
+  [[logs.pipelines.nested_json.processors]]
+  id = "map_std"
+  type = "standard"
+  # sensitive = true 必须显式生成安全正文（或设 allow_empty_message = true），绝不回填 @raw
+  message = "@tmp.inner.msg"
+  allow_empty_message = false
+
   [logs.pipelines.nested_json.export]
-  strategy = "explicit"
+  strategy = "explicit"       # sensitive = true 时强制只能使用 explicit
   fields = { service_name = "service_name", phone = "phone" }
 ```
 
@@ -289,23 +303,34 @@ metadata:
   3. `convert_error`：类型转换失败或时间戳解析失败
   4. `dropped`：主动 `drop` 过滤，或因 `on_error = "drop"` / `limit_exceeded` / `sensitive_guard` 丢弃
 - **`sensitive = true`（单一链级开关，默认 `false`）**：
-  - `sensitive = false`：解析/转换失败按 `on_error` 保留已做整行处理后的正文或丢弃；允许显式开启 `keep_raw_content`。
+  - `sensitive = false`：解析/转换失败按 `on_error` 保留已做整行处理后的 `@raw` 或丢弃；`@body` 未显式设置时回退 `@raw`；允许显式开启 `keep_raw_content` 或使用 `export.strategy = "top_level"`。
   - `sensitive = true`（fail-closed）：
-    1. 强制关闭原文保留（不写入 `content` 副本；若显式配置 `keep_raw_content = true`，校验报错）；
-    2. 发生 `parse_error`、深度/字段数/输出大小超限、或处理链因错误中止导致脱敏未完成时，**一律丢弃并按 `sensitive_guard` 计数**；
-    3. 原始未脱敏行绝不进入 `message`、`content`、`diagnostic`、Agent 日志或 `categraf logs test` 报错输出。
+    1. **强制关闭原文保留**：不写入 `content` 副本（显式配置 `keep_raw_content = true` 校验报错）；
+    2. **强制 `export.strategy = "explicit"`**：校验期拒绝 `export.strategy = "top_level"`，禁止导出 `@raw`；
+    3. **强制显式安全正文规则**：校验期必须配置 `standard.message`（且来源不得为 `@raw`）或显式设置 `standard.allow_empty_message = true`。运行期若 `@body` 未成功生成（如缺失 `msg` 字段、正则未命中、映射/脱敏步骤被 `when` 跳过），仅在 `allow_empty_message = true` 且无安全错误时发出 `message: ""`，否则**一律丢弃并按 `sensitive_guard` 计数**，严禁从 `@raw` 回填；
+    4. **异常一律丢弃**：发生 `parse_error`、深度/字段数/输出大小超限、或处理链因错误中止导致脱敏未完成时，**一律丢弃并按 `sensitive_guard` 计数**；
+    5. **零旁路泄露**：原始未脱敏行绝不进入 `message`、`content`、`diagnostic`、Agent 日志或 `categraf logs test` 报错输出。其中 [processor.go](../logs/processor/processor.go) 调用 `diagnosticMessageReceiver.HandleMessage` 前必须构造安全副本（用处理后的安全正文覆盖 `msg.Content`），且已丢弃事件绝不送入 diagnostic。
 - **两类脱敏边界**：`mutate.remove` / `mutate.mask` 仅作用于结构化提取后的字段；正文中独立出现的敏感文本（如异常栈、自由文本中的 Token/手机号）必须另配整行 `log_processing_rules` 的 `mask_sequences`（在进入处理链之前执行）。
 
 ### 4.10 丢弃事件有序推进文件位点（Drop-Safe Offset Ack）
 
-1. **同一文件单管线流转**：单个 `Tailer` 固定绑定单一 `Pipeline`，消息严格按读取顺序流经同一 `Processor` → 同一 `Sender`。
+1. **同一文件单管线流转与代次标识**：单个 `Tailer` 打开文件时分配进程内单调递增的 `Generation uint64`，写入 `Origin.Generation`，并固定绑定单一 `Pipeline`，消息严格按读取顺序流经同一 `Processor` → 同一 `Sender`。
 2. **丢弃标记（Drop Marker）**：`Processor` 丢弃消息（含旧 `processing_rules` 过滤与新处理链 `drop`/错误丢弃）时，立即清空 `msg.Content = nil`、`msg.ExtraFields = nil`（释放内存并杜绝敏感泄露），置 `msg.Dropped = true`，**继续送入 `senderChan`**。
-3. **Sender 有序确认**：
-   - **Kafka (`StreamStrategy`)**：读到 `msg.Dropped == true` 直接跳过网络发送，按顺序透传给 `auditor`。
-   - **HTTP (`BatchStrategy`)**：
-     - 当前 `buffer` 为空且无更早未确认 batch 时，`Dropped` 标记直接推进给 `auditor`（覆盖**整文件过滤**和**文件末尾连续过滤**，不发空 HTTP 请求）；
-     - 当前 `buffer` 非空时，`Dropped` 标记挂载在当前 batch 的尾部确认列表，待该 batch 发送确认成功后按顺序交给 `auditor`；
-     - `batch_max_concurrence > 0` 时，新增轻量**按批序号有序提交器（Ordered Commit Queue）**，确保并发发送的批次及其跟随的 `Dropped` 标记严格按批序号提交到 `auditor`，**绝不越过前序未确认发送的记录**。
+3. **HTTP (`BatchStrategy`) 有序确认**：
+   - **批内载荷与确认记录分离**：网络发送载荷仅包含保留消息，而**确认记录（`ackEntries`）严格保留原始到达顺序**；批发送成功后按 `(Identifier, FileID, Generation)` 合并推进至本批覆盖的连续最大 offset。例如同一批交错读到保留 `A(10)`、丢弃 `B(20)`、保留 `C(30)` 时，最终直接推进至 `30`，不会出现 `10 → 30 → 20` 位点倒退。
+   - **空 buffer 的丢弃标记同样受队列排序约束**：只有当**当前 `buffer` 为空且无任何在途未确认批次**时，`Dropped` 标记才可直接推进给 `auditor`（覆盖整文件过滤和文件末尾连续过滤，不发空 HTTP 请求）；只要前序还有未确认批次，即使 `buffer` 为空，新到的 `Dropped` 标记也必须进入 **Ordered Commit Queue** 排在其后，绝不能越过阻塞中的第 1 批。
+   - **有界待确认队列与反压**：Ordered Commit Queue 设定明确容量上限（如按批数或消息数上限）；当第 1 批长期阻塞而后续批次先完成时，达到上限即对上游施加背压，避免内存无限增长。
+   - **异常边界明确语义**：
+     - `context.Canceled`（停机取消）：不推进位点；
+     - 可重试错误：持续重试，不推进位点；
+     - 单条超大（`> BatchMaxContentSize`）或不可重试客户端错误：记录错误日志与独立指标（不得静默吞掉或假装发送成功），按明确策略处理以免单条死信永久阻塞文件位点。
+4. **Kafka (`StreamStrategy` + `logs/client/kafka`) 真实回调有序确认（纳入 M2）**：
+   - **`SyncProducer`（`batch_max_concurrence == 0`）**：保持同步 `SendMessage` 确认成功后再推进 `auditor`；`Dropped` 标记跳过发送并按序推进。
+   - **`AsyncProducer`（`batch_max_concurrence > 0`）**：改造 [producer.go](../logs/client/kafka/producer.go)，不再把入队等同于确认，也不再静默丢弃 `Successes()` / 仅打印 `Errors()`：
+     - 每条发送消息分配递增序号并挂载至 `sarama.ProducerMessage.Metadata`；`Dropped` 标记共享同一序号序列；
+     - 独立确认器消费 `Successes()` 与 `Errors()`，**仅推进连续成功确认的前缀**（回调乱序完成时等待缺失序号；失败消息按重试策略重试且在成功前不推进后续位点）；
+     - 限制在途未确认队列大小并提供背压；停机关闭时尝试排空已入队消息，未收到成功回调的条目绝不写入 `auditor`。
+5. **Auditor 代次与单调防护**：[auditor.go](../logs/auditor/auditor.go) 的 `updateRegistry` 校验同一路径的 `(Generation, FileID)`：拒绝更旧 `Generation` 的晚到确认覆盖新打开的 tailer，并在相同 `(Generation, FileID)` 下拒绝更小 offset 倒退（防止同路径重开跨 pipeline 乱序覆写）。
 
 ### 4.11 离线预览子命令 `categraf logs test`
 
@@ -321,7 +346,7 @@ categraf logs test --configs conf --item 0 --sample sample.log --format json
 
 - 复用生产环境的配置校验、编译、执行与 JSON 编码代码；
 - **不连接任何下游、不启动 tailer、不读写 `registry.json`**；
-- `--verbose` 输出每步状态（命中/跳过/字段变化/错误分类）；`sensitive = true` 下报错和预览同样脱敏，绝不回显原始敏感行；
+- `--verbose` 输出每步状态（命中/跳过/字段变化/错误分类）；`sensitive = true` 下报错和预览默认**隐藏 `@raw` 及未脱敏中间值**，绝不回显原始敏感行；
 - 配置校验失败返回非零退出码并输出定位到 `item`/`pipeline`/`step` 的错误，供 Web 后台或 CI 发布前预检。
 
 ### 4.12 安全限额、低基数指标与性能基准
@@ -343,9 +368,21 @@ categraf logs test --configs conf --item 0 --sample sample.log --format json
 | 验收网关 503 请求 | 保留事件；毫秒精度下 `timestamp = 1798074000000`、`status = "error"`、`message = "upstream timeout"`；默认兼容输出 `http_status = "503"`、`elapsed_ms = "1200"`，内部可按数值比较 |
 | 改为 200 `/health` 与 200 `/api/order` | 只丢弃成功的健康检查，普通业务 200 保留 |
 | 截断 JSON、类型转换失败、超限 | `sensitive = true` 时测试 `token` 不出现在最终载荷、原文副本、diagnostic、预览及错误日志中，可通过指标区分原因 |
+| 敏感模式安全正文边界（示例 C 成功、缺 `msg`、正则未命中、`when` 跳过脱敏） | 仅输出显式生成的安全正文（或显式 `allow_empty_message = true` 时输出 `""`）；禁止从 `@raw` 回填；未生成时丢弃并记 `sensitive_guard`；`sensitive = true` 配 `top_level` 在校验期拒绝；核查最终 JSON、diagnostic 与 `--verbose` 预览均无原文泄露 |
 | Nginx 文本、CRI 分片、Docker 外层包裹 JSON | 正则提取状态码和耗时；容器日志先完成外层解码与多行合并，再执行新处理链 |
 | 旧普通文本、`logstash`、`spring-boot` 配置 | 固定样本对比变更前后 HTTP/Kafka、TCP、Proto 编码及续读行为，旧配置无需迁移 |
-| 位点与生命周期回归 | 文件末尾连续过滤、整文件过滤、下游阻塞、并发批次（`batch_max_concurrence > 0`）、文件轮转、重启续读、热重载在途事件、Pod 注解失效暂停与恢复 |
+| HTTP 批内交错与并发有序位点 | 覆盖 `A(10)` 保留、`B(20)` 丢弃、`C(30)` 保留同批（只推进至 `30` 不倒退）；第 1 批阻塞、第 2 批先完成且空 `buffer` 收到丢弃标记 `D(40)`（`D` 必须排在第 1 批之后且队列有上限背压）；取消不提交、超大单条/不可重试错误有明确指标与日志 |
+| Kafka `AsyncProducer` 回调有序确认 | 模拟 `Successes()` 乱序返回、`Errors()` 失败、发送与 `Dropped` 交错、停机与重启；未确认成功前位点绝不前移，仅推进连续成功前缀 |
+| 同路径重开跨 pipeline 晚到确认 | 旧 tailer 代次（`Generation`）晚到的确认不覆盖新打开文件的位点 |
+| 错误分层与敏感升级回退 | TOML 类型错（如 `sensitive = "bad"`）走整包解码失败并保留上一版；明文旧项升级敏感链但引用无效时强制暂停该项（绝不回退旧明文）；重排/删除/新增坏项按稳定 ID 隔离 |
+| 其他生命周期回归 | 文件末尾连续过滤、整文件过滤、下游阻塞、文件轮转、重启续读、热重载在途事件、Pod 注解失效暂停与恢复 |
+
+### 4.14 上线与灰度发布门禁
+
+由于 `BurntSushi/toml` 默认忽略未知字段，**旧版 Agent（以及仅合入 M1/M2 的中间构建）读到含 `processors` / `pipeline` 的配置时会静默忽略新处理链并按明文采集**。上线必须遵守以下门禁：
+
+1. **完整就绪再开放**：M1–M4 可分 4 个 PR 研发合入，但对外发布开放新配置能力前，必须同时具备处理链执行、敏感 fail-closed 校验（含安全正文与 `explicit` 限制）、HTTP/Kafka 有序位点确认和 `categraf logs test` 离线预览。
+2. **下发端能力校验**：任何配置下发平台在推送包含 `processors` / `pipeline` 的配置前，必须先校验目标 Agent 版本能力，禁止下发给不支持该能力的旧版本，并在回滚路径上先停采或移除敏感配置。
 
 ---
 
@@ -360,10 +397,10 @@ categraf logs test --configs conf --item 0 --sample sample.log --format json
 
 | 阶段 | 主要交付内容 | 涉及目录/文件 | 验证重点 |
 | --- | --- | --- | --- |
-| **M1 · 配置与核心引擎** | 配置结构体、路径预编译、条件树、5 个算子、限额与 `sensitive` 状态机、引擎与基准测试 | `config/logs/`、`logs/processor/pipeline/` | 单元测试覆盖全部算子/条件/含点号键名/二次 JSON/跨格式类型归一化；3 组 `Benchmark` |
-| **M2 · 主流水线与有序位点** | 接入 `Processor`、JSON 编码器保留字段与导出模式扩展、Drop Marker、`BatchStrategy` 尾部挂载与 Ordered Commit Queue | `logs/message/`、`logs/processor/`、`logs/sender/` | Issue 5 类验收样例、旧格式对比回归、末尾/整文件过滤、阻塞/并发批次/轮转/重启续读 |
-| **M3 · 错误隔离与 K8s 联动** | `config/config.go` 错误透传、按 `pipeline`/`item` 粒度的 `warn & skip` 与重载旧配置保留、`logs/status` 报错记录、Pod/容器级注解及失效暂停 | `config/config.go`、`agent/logs_agent.go`、`logs/input/kubernetes/launcher.go` | `http_provider` 模拟局部坏配置隔离、热重载在途事件不变、Pod 注解失效暂停与恢复 |
-| **M4 · 离线预览、指标与文档** | `categraf logs test` 子命令、低基数 Prometheus 指标、`conf/logs.toml` 与 `logs/README.md` 示例及脱敏边界文档 | `main.go`、`logs/processor/pipeline/`、`conf/logs.toml`、`logs/README.md` | CLI `--verbose`/`--format json`/stdin/敏感脱敏/非零退出码测试、指标标签基数核查 |
+| **M1 · 配置与核心引擎** | 配置结构体、路径预编译（`@raw`/`@body`/`@tmp`）、条件树、5 个算子、`sensitive = true`（强制 `explicit` + 安全正文规则）与限额状态机、引擎与基准测试 | `config/logs/`、`logs/processor/pipeline/` | 单元测试覆盖全部算子/条件/含点号键名/二次 JSON/跨格式类型归一化/示例 C 安全正文边界；3 组 `Benchmark` |
+| **M2 · 主流水线与有序位点** | 接入 `Processor`（含 `HandleMessage` 安全副本）、JSON 编码器保留字段与导出模式扩展、Drop Marker、`BatchStrategy` 批内合并与有界 Ordered Commit Queue、**Kafka `AsyncProducer` 真实回调有序确认**、`Auditor` 代次与单调防护 | `logs/message/`、`logs/processor/`、`logs/sender/`、`logs/client/kafka/`、`logs/auditor/` | Issue 5 类验收样例、旧格式对比回归、HTTP 交错/并发/阻塞/取消/超大/非重试、Kafka 异步乱序/失败/停机重启、跨代次晚到确认 |
+| **M3 · 错误隔离与 K8s 联动** | `config/config.go` 错误透传、解码层 vs 语义层错误划分、按稳定 ID 的 `warn & skip` 与敏感升级强制暂停、`logs/status` 报错记录、Pod/容器级注解及失效暂停 | `config/config.go`、`agent/logs_agent.go`、`logs/input/kubernetes/launcher.go` | TOML 解码错 vs 单项语义错、明文升敏感失效暂停、重排/删除/局部坏项隔离、热重载在途事件不变、Pod 注解失效暂停与恢复 |
+| **M4 · 离线预览、指标与文档** | `categraf logs test` 子命令（敏感模式默认隐藏 `@raw` 与未脱敏中间值）、低基数 Prometheus 指标、`conf/logs.toml` 与 `logs/README.md` 示例、脱敏边界与灰度门禁文档 | `main.go`、`logs/processor/pipeline/`、`conf/logs.toml`、`logs/README.md` | CLI `--verbose`/`--format json`/stdin/敏感脱敏/非零退出码测试、指标标签基数核查 |
 
 ---
 
