@@ -6,7 +6,7 @@
 - 关联需求：[Issue #1562：【Feature】为日志采集增加可配置的解析、字段处理和条件过滤](https://github.com/flashcatcloud/categraf/issues/1562)
 - 前置方案：[P0 设计与演进方案](issue-1562-log-processors-plan.md)
 
-本文基于已合入的 P0 实现（`a10bc3e4`），给出 P1 阶段的施工级设计草案，覆盖**更多解析格式、处理链组合复用、静态字典与条件采样、白名单受控 Kafka Topic 路由、脱敏后失败事件隔离输出（DLQ）**。本文仅包含设计文档，不代表代码已实现。
+本文基于已合入的 P0 实现（`a10bc3e4`），给出 P1 阶段的施工级设计草案，覆盖**更多解析格式、处理链组合复用、静态字典与条件采样、白名单受控 Topic 路由（支持 Kafka 与 HTTP）、脱敏后失败事件隔离输出（DLQ）**。本文仅包含设计文档，不代表代码已实现。
 
 ---
 
@@ -27,10 +27,10 @@
 
 | 板块 | P1 交付范围 | 明确延后至 P2 |
 | --- | --- | --- |
-| **格式覆盖** | `logfmt`、`kv`、`csv`、`dissect`、内置 `preset` 模板（Nginx/Syslog）及受限 Go RE2 `grok` 评估 | 自定义脚本/WASM 解析、多行结构化重组 |
+| **格式覆盖** | `logfmt`、`kv`、`csv`、`dissect`、内置 `preset` 模板（Nginx/Syslog） | `grok`（待明确 Logstash Grok 迁移需求时再按受限 Go RE2 评估）、自定义脚本/WASM 解析、多行结构化重组 |
 | **规则复用** | `use` 子步骤引用、`[[logs.items]]` 的 `pipelines = [...]` 顺序组合（编译期检环 + 展平 + `sensitive` 单调校验） | 跨节点配置中心同步、动态热拉取外部模板 |
 | **清洗与降噪** | `translate` 静态字典映射、`sample` 条件/一致性采样 | GeoIP、远程 HTTP/Redis 富化、跨事件聚合与去重 |
-| **受控路由** | 白名单 `allowed_topics` 约束的 Kafka `route` 动态 Topic 选择 | 多目的地复制与分流、HTTP 动态 URL 路由 |
+| **受控路由** | 白名单 `allowed_topics` 约束的 `route` 动态 Topic 选择（同时支持 `kafka` 与 `http`：`kafka` 投递到物理 Topic，`http` 覆写 JSON 载荷的 `topic` 字段） | 多目的地复制与分流、HTTP 动态目标 URL 路由 |
 | **失败隔离** | `dead_letter`（DLQ）脱敏后失败事件隔离输出（敏感链仅允许 `metadata_only`） | 本地磁盘缓冲队列与重放（复用 [writer-persistent-queue.md](writer-persistent-queue.md)） |
 
 ---
@@ -99,15 +99,12 @@
   - `sensitive = true` 时禁止写入 `@raw`。
 - **运行期**：纯 `strings.Index` 顺序扫描，无回溯、低分配，适合 Nginx / Tomcat / 自定义空格分隔访问日志。未命中定界符记 `unmatched`（非错误）。
 
-### 2.5 内置 `preset` 与受限 `grok` 评估
+### 2.5 内置 `preset`（P1 不引入 `grok`）
 
-- **内置 `preset`（推荐优先落地）**：在 `regex` 或新 `preset` 算子中提供少量经测试、无回溯风险的常用格式模板（编译期展开为 Go RE2 或 `dissect`）：
+- **内置 `preset`（P1 交付）**：在 `regex` 或新 `preset` 算子中提供少量经测试、无回溯风险的常用格式模板（编译期展开为 Go RE2 或 `dissect`）：
   - `nginx_combined`、`nginx_error`
   - `syslog_rfc3164`、`syslog_rfc5424`
-- **受限 `grok`（按实际需求评估，严禁引入回溯引擎）**：
-  - 仅基于 Go 标准库 RE2 编译（**不引入** Oniguruma / `regexp2` 等支持回溯的引擎，杜绝 ReDoS）；
-  - 只内置精选高频模式子集（如 `IP`、`IPV4`、`IPV6`、`PORT`、`WORD`、`DATA`、`GREEDYDATA`、`URI`、`URIPATH`、`HTTPDATE`、`TIMESTAMP_ISO8601`、`NUMBER`、`INT`、`LOGLEVEL`），并支持用户在算子内附带小规模自定义 `patterns` map（上限如 `64` 条）；
-  - 编译期限制模式展开深度（`<= 4`）与展开后正则总长度（`<= 8192` 字节），防止模式膨胀导致启动慢或内存飙升。
+- **P1 明确不引入 `grok`**：包括受限 Go RE2 `grok` 在内均延后至 P2+，避免在 P1 引入模式库膨胀、维护成本以及潜在的回溯引擎依赖；常见结构化与半结构化格式由 `dissect` + `preset` + P0 `regex` 覆盖。后续仅在出现明确的 Logstash Grok 迁移需求时再重新评估，且若未来引入，仍须严格限定为 Go 标准库 RE2 编译（禁止 Oniguruma / `regexp2` 等回溯引擎），并限制模式展开深度 `<= 4` 与展开后正则总长度 `<= 8192` 字节。
 
 ---
 
@@ -133,9 +130,11 @@ P0 已支持单命名链 `[logs.pipelines.<name>]` 及采集项 `pipeline = "<na
 
 1. **严格单调（只可升级为敏感，绝不可静默降级）**：
    - 若父链（或采集项）声明 `sensitive = true`，所有被 `use` 的子链步骤**必须按 `sensitive = true` 规则重新校验**（禁止 `mutate(mask/remove)` 带 `when`、禁止非解析算子读 `@raw`、禁止子链 `keep_raw_content = true` 或 `export.strategy = "top_level"`）；
-   - 若**子链本身**声明 `sensitive = true`，则 **`sensitive = false`（或未声明）的父链禁止引用该子链**（校验直接报错，防止用户以为引了敏感子链就自动开启了全链保护，实际上父链其他步骤仍可能回填原文或走 `top_level` 泄露）。
-2. **导出与路由归属入口链**：
-   - `export`、`allowed_topics`、`dead_letter` 仅允许定义在**入口链**（或采集项内联）上；被 `use` 引用的子链若定义了这些块，编译期直接报错，消除合并冲突和隐式覆盖。
+   - 若**子链本身**声明 `sensitive = true`，则 **`sensitive = false`（或未声明）的父链禁止引用该子链**（校验直接报错，防止用户以为引了敏感子链就自动开启了全链保护，实际上父链其他步骤仍可能回填原文或走 `top_level` 泄露）；
+   - 对 `[[logs.items]]` 的 `pipelines = ["a", "b", ...]` 采用完全一致的语义：末尾链视为入口链，其之前的所有链视为子链——若末尾链声明 `sensitive = true`，前置链全部按 `sensitive = true` 重新校验；若任一非末尾链声明 `sensitive = true` 而末尾链未声明，编译期直接报错。
+2. **导出与路由归属入口链（已锁定硬规则）**：
+   - `export`、`allowed_topics`、`dead_letter` 仅允许定义在**入口链**（或采集项内联）上；被 `use` 引用的子链若定义了这些块，编译期直接报错，消除合并冲突和隐式覆盖；
+   - 对 `[[logs.items]]` 的 `pipelines = ["a", "b", ...]`，仅**最后一条链**作为入口边界允许定义 `export` / `allowed_topics` / `dead_letter`，前面的所有链均按子链约束校验（禁止定义上述块）。
 
 ### 3.4 热重载与错误隔离
 
@@ -174,11 +173,11 @@ P0 已支持单命名链 `[logs.pipelines.<name>]` 及采集项 `pipeline = "<na
 
 ---
 
-## 五、白名单受控 Kafka Topic 路由（`route`）
+## 五、白名单受控 Topic 路由（`route`，支持 Kafka 与 HTTP）
 
 ### 5.1 安全原则
 
-- **绝不允许日志字段值直接拼装 Topic 名**（防止异常或恶意日志污染 Kafka 集群创建大量垃圾 Topic 或越权写入其他业务 Topic）。
+- **绝不允许日志字段值直接拼装 Topic 名**（防止异常或恶意日志污染 Kafka 集群创建大量垃圾 Topic，或越权写入其他业务/HTTP 路由 Topic）。
 - 必须在入口链显式声明静态白名单 **`allowed_topics = [...]`**。
 
 ### 5.2 配置与执行语义
@@ -189,12 +188,16 @@ P0 已支持单命名链 `[logs.pipelines.<name>]` 及采集项 `pipeline = "<na
   - 首条匹配规则生效并写入内部槽位 `@topic`；未命中时保持原 `@topic`（最终回退 `item.topic` → `logs.topic`）；
   - 编译期强制校验每条 `rule.topic` 均在 `allowed_topics` 中；
   - 支持给 `route` 本身加 `when`。
-- **传输限制**：P1 仅在 `send_type = "kafka"` 时允许配置 `route` / `allowed_topics`（`http` / `tcp` / `proto` 校验期报错拒绝）。
+- **传输范围与行为差异**：同时支持 **`send_type = "kafka"`** 与 **`send_type = "http"`**（`tcp` / `proto` 仍在校验期报错拒绝）。
+  - `kafka`：`jsonEncoder` 写入载荷 `topic` 字段，Kafka `destination` 据此投递至对应的物理 Kafka Topic；
+  - `http`：仅将上报 JSON 载荷中的顶层 `"topic"` 字段改写为命中的白名单值，供 HTTP 日志服务端按 `topic` 字段分流；**不修改 HTTP 请求的目标 URL（`send_to`）**，也不引入动态 Endpoint 或按 Topic 拆分连接池。
 - **编码与保留字段保护**：
   - `logs/message.Message` 新增内部字段 `TargetTopic string`（不序列化进用户扩展字段）；
-  - `jsonEncoder` 按优先级 **`msg.TargetTopic > item.topic > logs.topic`** 写入载荷的 `topic` 字段；
+  - Kafka 与 HTTP 共用的 `jsonEncoder` 按优先级 **`msg.TargetTopic > item.topic > logs.topic`** 写入载荷的 `"topic"` 字段；
   - `export.fields` 仍硬性禁止写入保留字段 `topic` 与 `msg_key`（维持 P0 保护）。
-- **异步确认兼容**：Kafka `AsyncProducer` 现有的 `receipt` 序号模型本身与 Topic 无关，同一管线向多个 Topic 交错发送时，仍严格按连续成功前缀推进 `auditor`。
+- **有序确认兼容**：
+  - Kafka：`AsyncProducer` 现有的 `receipt` 序号模型本身与 Topic 无关，同一管线向多个物理 Topic 交错发送时，仍严格按连续成功前缀推进 `auditor`；
+  - HTTP：改写 `topic` 后的 JSON 载荷仍进入同一 `BatchStrategy` 批次，复用 P0 有界 Ordered Commit Queue 推进位点（无需按 Topic 拆批）。
 - **低基数指标**：`categraf_logs_processor_routed_total{outcome}`，`outcome` 仅取 `"matched"` | `"default"`（**严禁将 topic 名作为指标标签**）。
 
 ---
@@ -206,7 +209,7 @@ P0 已支持单命名链 `[logs.pipelines.<name>]` 及采集项 `pipeline = "<na
 ```toml
 [logs.pipelines.<name>.dead_letter]
 enable = true
-topic = "logs-dlq"                                      # 必须在 allowed_topics 中，仅 kafka
+topic = "logs-dlq"                                      # 必须在 allowed_topics 中，支持 kafka 与 http
 include_errors = ["parse_error", "convert_error", "limit_exceeded"]  # 默认值，不含 filtered/sampled
 mode = "metadata_only"                                  # "metadata_only" | "redacted_raw"
 max_body_bytes = 4096                                   # 仅 redacted_raw 生效
@@ -221,7 +224,9 @@ max_body_bytes = 4096                                   # 仅 redacted_raw 生�
 
 ### 6.3 投递、位点与指标
 
-- **同一有序发送链路**：DLQ 事件只是把目标 Topic 改为 `dead_letter.topic` 后继续送入同一 `Sender`，**只有 DLQ 消息确认发送成功后才推进 `auditor` 位点**；若 DLQ 遇到 403/不可重试错误，同样按 P0 语义暂停推进位点（不会丢弃失败事件）；
+- **同一有序发送链路**：DLQ 事件只是把目标 Topic 改为 `dead_letter.topic` 后继续送入同一 `Sender`，**只有 DLQ 消息确认发送成功后才推进 `auditor` 位点**：
+  - `kafka`：投递至物理 `dead_letter.topic`，通过既有 `receipt` 确认回调有序推进 `auditor`；
+  - `http`：仍 POST 至同一 `send_to` URL，载荷顶层 JSON `"topic"` 设为 `dead_letter.topic`，与正常日志共用同一 `BatchStrategy` 有界 Ordered Commit Queue；遇到 400/403 不可重试错误同样暂停推进位点（不会丢弃失败事件）；
 - **自身超限**：若 DLQ 载荷仍超过 `batch_max_content_size`，按 `too_large` 丢弃计数并走有序 Drop Marker；
 - **不递归进 DLQ**：DLQ 消息本身不再重新进入处理链；
 - **低基数指标**：`categraf_logs_processor_dlq_total{reason}`（固定枚举 `parse_error` / `convert_error` / `limit_exceeded`）。
@@ -281,6 +286,8 @@ allowed_topics = ["nginx-access", "nginx-error"]
   strategy = "top_level"
   exclude = ["client_ip"]
 ```
+
+> 说明：上述 `route` 处理链在 `send_type = "kafka"` 与 `send_type = "http"` 下表现一致——`kafka` 下路由至物理 Topic `nginx-access` / `nginx-error`；`http` 下仍 POST 至配置的 `send_to` URL，仅将 JSON 载荷中的顶层 `"topic"` 改写为 `nginx-access` / `nginx-error`，由 HTTP 日志服务端按字段分流。
 
 ### 示例 2：`use` 子链复用 + `logfmt` + `sensitive = true` + `metadata_only` DLQ
 
@@ -373,8 +380,8 @@ sensitive = false
 | --- | --- |
 | [config/log_processors.go](../config/log_processors.go) | `resemblesProcessorKey` 补齐 `pipelines`、`allowed_topics`、`dead_letter` 等新键，继续拦截拼写错误 |
 | [config/logs/integration_config.go](../config/logs/integration_config.go)、[config/logs/pipelines.go](../config/logs/pipelines.go) | 新增 `Pipelines []string`（与 `Pipeline`/`Processors`/`LogFormat` 互斥）；`NewPipelines` 支持多遍/DFS 编译展平与依赖反向报错 |
-| [logs/processor/pipeline/compile.go](../logs/processor/pipeline/compile.go) | `options` 白名单扩展 `logfmt`、`kv`、`csv`、`dissect`、`preset`（及可选 `grok`）、`use`、`translate`、`sample`、`route`；新增 `allowed_topics`、`dead_letter` 严格未知键校验 |
-| [logs/processor/json.go](../logs/processor/json.go)、[logs/message/message.go](../logs/message/message.go) | `Message` 增加 `TargetTopic` 与 `DLQ` 标记；`jsonEncoder` 优先级为 `msg.TargetTopic > item.topic > logs.topic`，仍硬性保护保留字段 |
+| [logs/processor/pipeline/compile.go](../logs/processor/pipeline/compile.go) | `options` 白名单扩展 `logfmt`、`kv`、`csv`、`dissect`、`preset`、`use`、`translate`、`sample`、`route`；新增 `allowed_topics`、`dead_letter` 严格未知键校验 |
+| [logs/processor/json.go](../logs/processor/json.go)、[logs/message/message.go](../logs/message/message.go) | `Message` 增加 `TargetTopic` 与 `DLQ` 标记；Kafka 与 HTTP 共用的 `jsonEncoder` 优先级为 `msg.TargetTopic > item.topic > logs.topic`，仍硬性保护保留字段 |
 | [logs/processor/metrics.go](../logs/processor/metrics.go) | 新增 `categraf_logs_processor_routed_total{outcome}`、`categraf_logs_processor_dlq_total{reason}`，并在 `dropped_total` 新增 `sampled` 原因枚举 |
 | [logs/preview/preview.go](../logs/preview/preview.go) | 预览输出保留/路由后的最终 `topic` 与 DLQ 产出标记（`sensitive = true` 下同样隐藏敏感原文），不发网络、不写位点 |
 
@@ -382,19 +389,19 @@ sensitive = false
 
 ---
 
-## 九、P1 实施分阶段计划与待讨论决策点
+## 九、P1 实施分阶段计划与已确认设计决策
 
 ### 9.1 拆分为 3 个独立 PR 实施
 
 | 阶段 | 交付内容 | 验证重点 |
 | --- | --- | --- |
-| **P1-M1 · 新解析算子** | `dissect`、`logfmt`、`kv`、`csv`、内置 `preset`（及待定 `grok`） | 各格式正常/异常/引号转义/重复键/列不匹配/预算超限/`sensitive` 单测；`dissect` vs `regex` 吞吐与分配 `Benchmark` |
+| **P1-M1 · 新解析算子** | `dissect`、`logfmt`、`kv`、`csv`、内置 `preset`（不含 `grok`） | 各格式正常/异常/引号转义/重复键/列不匹配/预算超限/`sensitive` 单测；`dissect` vs `regex` 吞吐与分配 `Benchmark` |
 | **P1-M2 · 组合复用、字典与采样** | `use` / `pipelines`（DFS 检环、展平、`sensitive` 单调校验）、`translate`、`sample`（`counter` / `hash` + Drop Marker） | 环检测、嵌套上限、敏感单调降级拒绝、子链热重载失效隔离、采样率与 `trace_id` 一致性及位点推进 |
-| **P1-M3 · 受控路由与 DLQ** | `allowed_topics`、`route`、`dead_letter`（`metadata_only` / `redacted_raw`）、低基数指标、`categraf logs test` 预览与示例文档 | 非白名单拒绝、HTTP/TCP/Proto 拒绝、敏感链拒绝 `redacted_raw`、Kafka 异步多 Topic 乱序回调确认、DLQ 403 暂停不丢位点、预览零泄露 |
+| **P1-M3 · 受控路由与 DLQ** | `allowed_topics`、`route`、`dead_letter`（`metadata_only` / `redacted_raw`）、低基数指标、`categraf logs test` 预览与示例文档 | 非白名单拒绝、TCP/Proto 拒绝、敏感链拒绝 `redacted_raw`、Kafka 异步多物理 Topic 乱序回调确认与 HTTP 载荷 `topic` 覆写（URL 不变）双传输验证、DLQ 400/403 暂停不丢位点、预览零泄露 |
 
-### 9.2 待评审拍板的 4 个设计点
+### 9.2 已确认的 4 项设计决策
 
-1. **`grok` 范围**：P1 是仅落地 `dissect` + 内置 `preset`（零风险、最轻量），还是同步引入受限 Go RE2 `grok`（含精选模式库与小自定义 `patterns` 表）？
-2. **子链 `export` 限制**：被 `use` 引用的子链强制禁止自带 `export` / `allowed_topics` / `dead_letter`（仅入口链定义），是否符合预期？
-3. **`route` 协议范围**：P1 `route` 仅开放给 `send_type = "kafka"`，还是同时允许 `http`（仅覆盖 JSON 载荷里的 `topic` 字段，由下游按字段分流）？
-4. **敏感链 `dead_letter` 策略**：`sensitive = true` 时强制仅允许 `metadata_only`（绝不把任何原文送进 DLQ），是否满足排障诉求？
+1. **`grok` 范围**：P1 仅落地 `dissect` + 内置 `preset`（`nginx_combined` / `nginx_error` / `syslog_rfc3164` / `syslog_rfc5424`），不引入 `grok`；后续若有明确 Logstash Grok 迁移需求再按受限 Go RE2 评估。
+2. **子链 `export` / 路由 / DLQ 限制**：被 `use` 引用的子链（以及 `pipelines = [...]` 中非末尾子链）强制禁止定义 `export`、`allowed_topics`、`dead_letter`，仅由入口链统一定义，编译期校验拦截。
+3. **`route` 与 `dead_letter` 协议范围**：同时支持 `send_type = "kafka"` 与 `send_type = "http"`（共享 `allowed_topics` 静态白名单，`tcp` / `proto` 拒绝）；Kafka 路由至物理 Topic，HTTP 仅覆写 JSON 载荷中的 `"topic"` 字段（不改变目标 URL），由 HTTP 日志服务端按字段分流。
+4. **敏感链 `dead_letter` 策略**：`sensitive = true` 下默认关闭，开启时仅允许 `mode = "metadata_only"`（配置 `redacted_raw` 校验期报错）；`sensitive = false` 允许 `metadata_only` 或 `redacted_raw`。
