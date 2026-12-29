@@ -9,11 +9,14 @@ package sender
 
 import (
 	"context"
+	"errors"
+	"sync"
 	"time"
 
 	"flashcat.cloud/categraf/logs/client"
 	"flashcat.cloud/categraf/logs/message"
 	"flashcat.cloud/categraf/logs/util"
+	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // Strategy should contain all logic to send logs to a remote destination
@@ -21,6 +24,46 @@ import (
 type Strategy interface {
 	Send(inputChan chan *message.Message, outputChan chan *message.Message, send func([]byte) error)
 	Flush(ctx context.Context)
+	BeginShutdown()
+	Failed() <-chan struct{}
+}
+
+// deliveryState separates an orderly shutdown from forced cancellation.
+// Only a permanently failed strategy waits for stopping. Healthy strategies
+// keep sending and committing through the normal input close.
+type deliveryState struct {
+	abort    <-chan struct{}
+	failed   chan struct{}
+	stopping chan struct{}
+	begin    sync.Once
+}
+
+func newDeliveryState(abort <-chan struct{}) *deliveryState {
+	return &deliveryState{abort: abort, failed: make(chan struct{}), stopping: make(chan struct{})}
+}
+
+func (s *deliveryState) BeginShutdown() {
+	s.begin.Do(func() { close(s.stopping) })
+}
+
+func (s *deliveryState) Failed() <-chan struct{} { return s.failed }
+
+// Called once by the commit owner. Stop accepting input until shutdown,
+// but immediately release flush waiters, including the upstream processor.
+func (s *deliveryState) pause(err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	sendErrors.WithLabelValues("non_retryable").Inc()
+	logx.Error("log delivery failed permanently, suspending offset commits")
+	if s.abort == nil {
+		return
+	}
+	close(s.failed)
+	select {
+	case <-s.stopping:
+	case <-s.abort:
+	}
 }
 
 // Sender sends logs to different destinations.
@@ -52,9 +95,14 @@ func (s *Sender) Start() {
 	})
 }
 
+func (s *Sender) BeginShutdown() { s.strategy.BeginShutdown() }
+
+func (s *Sender) Failed() <-chan struct{} { return s.strategy.Failed() }
+
 // Stop stops the sender,
 // this call blocks until inputChan is flushed
 func (s *Sender) Stop() {
+	s.BeginShutdown()
 	close(s.stop)
 	close(s.inputChan)
 	<-s.done
@@ -94,9 +142,4 @@ func (s *Sender) send(payload []byte) error {
 	}
 
 	return nil
-}
-
-// shouldStopSending returns true if a component should stop sending logs.
-func shouldStopSending(err error) bool {
-	return err == context.Canceled
 }

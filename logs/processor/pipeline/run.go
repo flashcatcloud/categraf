@@ -44,11 +44,12 @@ func readValue(d *json.Decoder, depth int, left *int) (any, string) {
 	}
 	var m map[string]any
 	var a []any
-	if delim == '{' {
+	switch delim {
+	case '{':
 		m = make(map[string]any)
-	} else if delim == '[' {
+	case '[':
 		a = []any{}
-	} else {
+	default:
 		return nil, "parse_error"
 	}
 	for d.More() {
@@ -111,7 +112,7 @@ func (p *Pipeline) parser(src, dst path, re *regexp.Regexp, overwrite, dropUnmat
 				return "parse_error"
 			}
 		} else {
-			match := re.FindStringSubmatch(s)
+			match := re.FindStringSubmatchIndex(s)
 			if !ok || match == nil {
 				if dropUnmatched {
 					return "unmatched_drop"
@@ -120,13 +121,15 @@ func (p *Pipeline) parser(src, dst path, re *regexp.Regexp, overwrite, dropUnmat
 			}
 			fields = make(map[string]any)
 			for i, name := range re.SubexpNames() {
-				if name != "" {
-					fields[name] = match[i]
+				// Only participating groups define fields. A matched empty
+				// string is distinct from an absent optional group.
+				if start := match[2*i]; name != "" && start >= 0 {
+					fields[name] = s[start:match[2*i+1]]
 				}
 			}
 		}
 		if len(dst.keys) > 0 {
-			if !e.put(dst, fields, overwrite) {
+			if e.put(dst, fields, overwrite) == invalidParent {
 				return "convert_error"
 			}
 		} else {

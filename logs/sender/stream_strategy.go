@@ -11,16 +11,17 @@ import (
 	"context"
 
 	"flashcat.cloud/categraf/logs/message"
-	"flashcat.cloud/categraf/pkg/logx"
 )
 
 // StreamStrategy is a shared stream strategy.
-var StreamStrategy Strategy = &streamStrategy{}
+var StreamStrategy Strategy = NewStreamStrategy(nil)
 
 // streamStrategy contains all the logic to send one log at a time.
-type streamStrategy struct{ abort <-chan struct{} }
+type streamStrategy struct{ *deliveryState }
 
-func NewStreamStrategy(abort <-chan struct{}) Strategy { return &streamStrategy{abort: abort} }
+func NewStreamStrategy(abort <-chan struct{}) Strategy {
+	return &streamStrategy{newDeliveryState(abort)}
+}
 
 func (s *streamStrategy) Flush(ctx context.Context) {
 	// nothing to do
@@ -34,13 +35,7 @@ func (s *streamStrategy) Send(inputChan chan *message.Message, outputChan chan *
 		}
 		if !m.Dropped {
 			if err := send(m.Content); err != nil {
-				if !shouldStopSending(err) {
-					sendErrors.WithLabelValues("non_retryable").Inc()
-					logx.Error("log delivery failed permanently, suspending offset commits")
-					if s.abort != nil {
-						<-s.abort
-					}
-				}
+				s.pause(err)
 				for range inputChan {
 				}
 				return

@@ -99,3 +99,64 @@ func BenchmarkPipeline(b *testing.B) {
 		})
 	}
 }
+
+func TestProtectedTarget(t *testing.T) {
+	const raw = `{"msg":"ok","src":"new","dst":"old","inner":"{\"x\":42}"}`
+	for name, step := range map[string]string{
+		"copy":   `{"type":"mutate","copy":{"dst":"src"}}`,
+		"rename": `{"type":"mutate","rename":{"src":"dst"}}`,
+		"json":   `{"type":"json","source":"inner","target":"dst","overwrite":false}`,
+		"regex":  `{"type":"regex","source":"src","pattern":"(?P<x>.+)","target":"dst","overwrite":false}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			config := `{"sensitive":true,"processors":[{"type":"json"},` + step + `,{"type":"standard","message":"msg"}],"export":{"fields":{"src":"src","dst":"dst"}}}`
+			p := build(t, config)
+			r := p.Run([]byte(raw), "", time.Time{}, nil)
+			if r.Error != "" || r.Drop != "" || r.Fields["dst"] != "old" || r.Fields["src"] != "new" || string(r.Body) != "ok" {
+				t.Fatal(r)
+			}
+			invalid := build(t, strings.Replace(config, `"dst"`, `"dst.child"`, 1))
+			r = invalid.Run([]byte(raw), "", time.Time{}, nil)
+			if r.Error != "convert_error" || r.Drop != "sensitive_guard" {
+				t.Fatal("invalid parent", r)
+			}
+		})
+	}
+	p := build(t, `{"processors":[{"type":"json"},{"type":"mutate","overwrite":true,"rename":{"src":"dst"}}],"export":{"strategy":"top_level"}}`)
+	if r := p.Run([]byte(raw), "", time.Time{}, nil); r.Fields["dst"] != "new" || r.Fields["src"] != nil {
+		t.Fatal(r)
+	}
+}
+
+func TestRegexParticipatingGroups(t *testing.T) {
+	p := build(t, `{"sensitive":true,"processors":[{"type":"regex","pattern":"^(?:A:(?P<id>[0-9]+)|B:(?P<id>[0-9]*)|C)$"},{"type":"standard","message":"id"}],"export":{"fields":{"value":"id"}}}`)
+	for _, tc := range []struct{ input, body, drop string }{
+		{"A:123", "123", ""}, {"B:456", "456", ""}, {"B:", "", ""}, {"C", "", "sensitive_guard"},
+	} {
+		r := p.Run([]byte(tc.input), "", time.Time{}, nil)
+		if r.Drop != tc.drop || string(r.Body) != tc.body || r.Drop == "" && r.Fields["value"] != tc.body {
+			t.Fatalf("%s: %+v", tc.input, r)
+		}
+	}
+	// A missing optional group must also stay missing for exists predicates.
+	optional := build(t, `{"processors":[{"type":"regex","pattern":"^a(?P<x>b)?"},{"type":"drop","when":{"field":"x","exists":false}}]}`)
+	if r := optional.Run([]byte("a"), "", time.Time{}, nil); r.Drop != "filtered" {
+		t.Fatal(r)
+	}
+}
+
+func TestDuplicateJSONKeys(t *testing.T) {
+	for _, tc := range []struct{ spec, drop string }{
+		{`{"processors":[{"type":"json"}]}`, ""},
+		{`{"processors":[{"type":"json","on_error":"drop"}]}`, "parse_error"},
+		{`{"sensitive":true,"processors":[{"type":"json"},{"type":"standard","message":"msg"}]}`, "sensitive_guard"},
+	} {
+		p := build(t, tc.spec)
+		for _, line := range []string{`{"msg":"one","msg":"two"}`, `{"msg":"ok","obj":{"x":null,"x":0}}`} {
+			r := p.Run([]byte(line), "", time.Time{}, nil)
+			if r.Error != "parse_error" || r.Drop != tc.drop || r.Drop == "" && string(r.Body) != line || r.Drop != "" && r.Body != nil {
+				t.Fatal(r)
+			}
+		}
+	}
+}

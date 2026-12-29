@@ -7,6 +7,8 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+
+	"flashcat.cloud/categraf/logs/util"
 )
 
 func TestRegisterCollectorReusesExistingOnDuplicate(t *testing.T) {
@@ -16,7 +18,7 @@ func TestRegisterCollectorReusesExistingOnDuplicate(t *testing.T) {
 		Name: "test_reuse_counter_total",
 		Help: "first counter",
 	})
-	gotFirst := registerCollector(reg, first)
+	gotFirst := util.RegisterCollector(reg, first)
 	if gotFirst != first {
 		t.Fatalf("expected first registration to return original collector")
 	}
@@ -25,7 +27,7 @@ func TestRegisterCollectorReusesExistingOnDuplicate(t *testing.T) {
 		Name: "test_reuse_counter_total",
 		Help: "first counter",
 	})
-	gotSecond := registerCollector(reg, second)
+	gotSecond := util.RegisterCollector(reg, second)
 	if gotSecond != first {
 		t.Fatalf("expected duplicate registration to return existing collector")
 	}

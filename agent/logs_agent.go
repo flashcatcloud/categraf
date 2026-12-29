@@ -366,6 +366,8 @@ func (a *LogsAgent) Stop() error {
 			return errors.New("log pipeline still stopping")
 		}
 	}
+	// A failed sender must drain before we wait for tailers and processors.
+	a.pipelineProvider.BeginShutdown()
 	if a.stopScan != nil {
 		a.stopScan()
 	}

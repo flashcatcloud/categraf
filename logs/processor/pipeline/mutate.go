@@ -78,7 +78,7 @@ func (p *Pipeline) mutation(c stepConfig) (func(*event) string, error) {
 		result := ""
 		for _, op := range ops {
 			if op.kind == "set" {
-				if !e.put(op.dst, op.value, true) {
+				if e.put(op.dst, op.value, true) == invalidParent {
 					result = "convert_error"
 				}
 				continue
@@ -92,7 +92,11 @@ func (p *Pipeline) mutation(c stepConfig) (func(*event) string, error) {
 			}
 			switch op.kind {
 			case "copy", "rename":
-				if !e.put(op.dst, clone(v), overwrite) {
+				switch e.put(op.dst, clone(v), overwrite) {
+				case skipped:
+					// A protected destination also leaves the source of a rename intact.
+					continue
+				case invalidParent:
 					result = "convert_error"
 					continue
 				}

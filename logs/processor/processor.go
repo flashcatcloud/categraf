@@ -68,6 +68,12 @@ func (p *Processor) Stop() {
 // Flush requests a barrier from the only consumer. Offline callers also
 // use Flush before Start, when there is no concurrent reader.
 func (p *Processor) Flush(ctx context.Context) {
+	p.FlushUntil(ctx, nil)
+}
+
+// FlushUntil also unblocks when the downstream sender has paused. The
+// processor may itself be blocked on a full output channel at that point.
+func (p *Processor) FlushUntil(ctx context.Context, failed <-chan struct{}) {
 	if !p.started.Load() {
 		p.drain(ctx)
 		return
@@ -75,6 +81,8 @@ func (p *Processor) Flush(ctx context.Context) {
 	done := make(chan struct{})
 	select {
 	case p.flush <- done:
+	case <-failed:
+		return
 	case <-p.done:
 		return
 	case <-ctx.Done():
@@ -82,6 +90,8 @@ func (p *Processor) Flush(ctx context.Context) {
 	}
 	select {
 	case <-done:
+	case <-failed:
+		return
 	case <-p.done:
 	case <-ctx.Done():
 	}
@@ -124,9 +134,12 @@ func (p *Processor) processMessage(msg *message.Message) {
 // Process is shared by live ingestion and offline preview. Dropped messages
 // retain only delivery metadata and never reach diagnostics or the encoder.
 func (p *Processor) Process(msg *message.Message, trace pipeline.Trace) string {
+	chain := msg.Origin.LogSource.Pipeline
 	drop := func(reason string) string {
-		events.WithLabelValues("dropped").Inc()
-		drops.WithLabelValues(reason).Inc()
+		if chain != nil {
+			events.WithLabelValues("dropped").Inc()
+			drops.WithLabelValues(reason).Inc()
+		}
 		msg.Dropped = true
 		msg.Content = nil
 		msg.ExtraFields = nil
@@ -137,7 +150,6 @@ func (p *Processor) Process(msg *message.Message, trace pipeline.Trace) string {
 	if !keep {
 		return drop("filtered")
 	}
-	chain := msg.Origin.LogSource.Pipeline
 	result := "kept"
 	if chain == nil {
 		body = p.applyStructuredParsing(msg, body)
@@ -167,9 +179,11 @@ func (p *Processor) Process(msg *message.Message, trace pipeline.Trace) string {
 			kind = "convert_error"
 			logx.Error("unable to encode log message")
 		}
-		failures.WithLabelValues(kind).Inc()
-		if chain != nil && chain.Sensitive {
-			return drop("sensitive_guard")
+		if chain != nil {
+			failures.WithLabelValues(kind).Inc()
+			if chain.Sensitive {
+				return drop("sensitive_guard")
+			}
 		}
 		return drop(kind)
 	}

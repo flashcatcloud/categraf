@@ -103,3 +103,22 @@ message="msg"`
 		}
 	}
 }
+
+type brokenWriter struct{}
+
+func (brokenWriter) Write([]byte) (int, error) { return 0, os.ErrClosed }
+
+func TestVerboseOutputFailure(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "logs.toml"), []byte(`[logs]
+send_type="http"
+[[logs.pipelines.test.processors]]
+type="json"`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	code := Run([]string{"test", "--configs", dir, "--pipeline", "test", "--verbose"}, strings.NewReader("{}"), &out, brokenWriter{})
+	if code == 0 || out.Len() != 0 {
+		t.Fatal("expected a preview error when trace cannot be written")
+	}
+}

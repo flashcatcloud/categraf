@@ -123,16 +123,24 @@ func (e *event) parent(p path, create bool) (map[string]any, string) {
 
 func (e *event) get(p path) (any, bool) { m, k := e.parent(p, false); v, ok := m[k]; return v, ok }
 
-func (e *event) put(p path, v any, overwrite bool) bool {
+type putResult uint8
+
+const (
+	written putResult = iota
+	skipped
+	invalidParent
+)
+
+func (e *event) put(p path, v any, overwrite bool) putResult {
 	m, k := e.parent(p, true)
 	if m == nil {
-		return false
+		return invalidParent
 	}
 	if _, exists := m[k]; exists && !overwrite {
-		return false
+		return skipped
 	}
 	m[k] = v
-	return true
+	return written
 }
 
 func (e *event) del(p path) { m, k := e.parent(p, false); delete(m, k) }

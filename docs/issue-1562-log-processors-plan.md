@@ -132,7 +132,7 @@ Tailer / Container Decoder (CRI·Docker + MultiLine)
 
 | 算子 `type` | 参数 | 关键语义 |
 | --- | --- | --- |
-| **`json`** | `source`（默认 `@raw`，支持字段内 JSON 字符串二次解析）、`target`（默认根工作区，可指向子路径或 `@tmp.xxx`）、`overwrite`（默认 `true`）、`on_error`（`keep` \| `drop`） | 仅接受 JSON 对象；截断 JSON、非对象、超 `max_depth`/`max_fields` 记 `parse_error` 或 `limit_exceeded`；`sensitive = true` 时强制丢弃 |
+| **`json`** | `source`（默认 `@raw`，支持字段内 JSON 字符串二次解析）、`target`（默认根工作区，可指向子路径或 `@tmp.xxx`）、`overwrite`（默认 `true`）、`on_error`（`keep` \| `drop`） | 仅接受 JSON 对象。同一对象内有重复键（包括嵌套对象）时记 `parse_error`，避免同名字段取值歧义。截断 JSON、非对象、超 `max_depth`/`max_fields` 记 `parse_error` 或 `limit_exceeded`；`sensitive = true` 时强制丢弃 |
 | **`regex`** | `source`（默认 `@raw`）、`pattern`（Go RE2，至少包含 1 个命名捕获组 `(?P<name>...)`）、`target`（默认根工作区）、`overwrite`（默认 `true`）、`on_unmatched`（`continue` \| `drop`，默认 `continue`） | 启动/重载时预编译；未匹配归类 `unmatched`（非错误）；来源缺失按 `on_unmatched` 处理 |
 | **`mutate`** | `set`（常量 map）、`copy`（`{ dst = "src" }`）、`rename`（`{ old = "new" }`）、`convert`（`{ field = "int\|float\|bool\|string" }`）、`mask`（`{ field = "placeholder" }`）、`remove`（路径数组）、`keep`（路径白名单）、`ignore_missing`（默认 `true`）、`overwrite`（默认 `false` 保护 `rename`/`copy` 目标冲突；`set` 默认覆写）、`on_error`（`keep` \| `drop`，默认 `keep`） | 单步内按固定确定顺序执行：`set` → `copy` → `rename` → `convert` → `mask` → `remove` → `keep`；如需自定义顺序，拆成多个 `mutate` 步骤即可。`convert` 失败记 `convert_error`；`mask` 对存在且非缺失的字段整体替换；`keep` 仅裁剪 `Fields`，不影响 `@tmp` 与标准槽位；`@raw` 只读，禁止作为写入目标。**`sensitive = true` 时**：禁止 `mutate`（`set`/`copy`/`rename`）读取 `@raw`，且禁止对包含 `mask` 或 `remove` 的 `mutate` 步骤附带 `when` 条件（`sensitive = false` 不受此限） |
 | **`standard`** | `message`、`allow_empty_message`（默认 `false`）、`level`、`timestamp`、`timestamp_format`（单值或数组：`rfc3339` / `unix_s` / `unix_ms` / 自定义 Go layout）、`timezone`（默认 `UTC`）、`on_timestamp_error`（`keep_existing` \| `use_now` \| `drop`，默认 `keep_existing`）、`trace_id`、`span_id`、`consume`（默认 `false`，为 `true` 时移除已映射源字段） | `message` 显式写入 `@body`；`sensitive = true` 时禁止引用 `@raw`，且必须配置 `message` 或 `allow_empty_message = true`。级别归一化复用 [structured.go](../logs/parser/structured.go) 的 `statusFromLevel`；时间按候选格式依次解析，失败记 `convert_error` 并按 `on_timestamp_error` 处理 |
@@ -325,7 +325,7 @@ metadata:
      - `context.Canceled`（停机取消）：不推进位点；
      - 可重试错误：持续重试，不推进位点；
      - **单条本地确定超限（`> BatchMaxContentSize`）**：永远无法重试成功，记录错误日志与 `too_large` 丢弃计数后，转为**本地有序 Drop Marker**（排在前序未确认发送之后推进位点，不永久卡死整个文件）；
-     - **整批不可重试 HTTP 错误（如 400/401/403 鉴权或配置错）**：**绝不向 `auditor` 提交失败批**（修正基线 `batch_strategy.go` 仍进入 `auditor` 的旧行为）。记录错误日志与 `non_retryable` 错误计数，将失败批 A 保持为未确认状态并阻塞后续 `B`（丢弃）和 `C`（已成功）的位点推进，配合有界队列反压暂停前进。**重启恢复保证边界（P0 不新增首次确认前起读点落盘）**：
+     - **整批不可重试 HTTP 错误（如 400/401/403 鉴权或配置错）**：**绝不向 `auditor` 提交失败批**（修正基线 `batch_strategy.go` 仍进入 `auditor` 的旧行为）。记录错误日志与 `non_retryable` 错误计数，将失败批 A 保持为未确认状态并阻塞后续 `B`（丢弃）和 `C`（已成功）的位点推进，配合有界队列反压暂停前进。暂停期间 `Flush` 结束等待，位点保持不变。停机或重载时在停止输入前唤醒已暂停的发送器，排空上游且不确认失败批和后续记录。健康管线继续正常发送和确认。**重启恢复保证边界（P0 不新增首次确认前起读点落盘）**：
        - 同一文件在非强制模式且启动模式不变时，有有效的已落盘 ACK 就从该位点续读；没有有效位点时，`beginning` 从头读，默认 `end` 从文件末尾读。冷启动时 `forceEnd` 始终从末尾读（即使已有 ACK），`forceBeginning` 始终从头读。
        - 文件**首次打开且尚无任何历史 ACK** 且使用默认 `end`（或 `forceEnd`），以及文件已轮转或位点超过 23 小时 TTL 过期时，冷重启沿用现有 `start_position` 语义（`end` 会 seek 到文件末尾，存在首次确认前的未确认丢失窗口）；进程内热重载仍通过 `Scanner.Resume` 保留内存进度。如需彻底消除首次确认前冷重启窗口，后续另行设计初始起读点与 `FileID` 的独立持久化记录。
 4. **Kafka (`StreamStrategy` / `NewAsyncStrategy` + `logs/client/kafka`) 真实回调有序确认（纳入 M2）**：
@@ -357,7 +357,7 @@ categraf logs test --configs conf --item 0 --sample sample.log --format json
 
 - **默认限额（可按链覆盖）**：`max_depth = 16`、`max_fields = 256`、`max_output_bytes = 262144`（同时不得超过 `batch_max_content_size`）。
 - **低基数 Prometheus 指标**（沿用 [logs/input/file/metrics.go](../logs/input/file/metrics.go) 注册方式，**严禁将日志内容、文件路径、容器名或 Pod 名放入标签**）：
-  - 处理链层：
+  - 处理链层（事件和丢弃计数仅统计绑定了处理链的采集项，包括在整行规则阶段被过滤的事件）
     - `categraf_logs_processor_events_total{result}`：`kept` | `dropped` | `unmatched`
     - `categraf_logs_processor_errors_total{kind}`：`parse_error` | `convert_error` | `limit_exceeded` | `sensitive_guard` | `config_invalid`
     - `categraf_logs_processor_dropped_total{reason}`：`filtered` | `parse_error` | `convert_error` | `limit_exceeded` | `sensitive_guard`

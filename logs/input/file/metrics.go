@@ -3,11 +3,9 @@
 package file
 
 import (
-	"errors"
-
 	"github.com/prometheus/client_golang/prometheus"
 
-	"flashcat.cloud/categraf/pkg/logx"
+	"flashcat.cloud/categraf/logs/util"
 )
 
 var (
@@ -49,23 +47,9 @@ var (
 )
 
 func init() {
-	tailerForceStopTotal = registerCollector(prometheus.DefaultRegisterer, tailerForceStopTotal)
-	tailerDroppedMessagesTotal = registerCollector(prometheus.DefaultRegisterer, tailerDroppedMessagesTotal)
-	tailerDroppedBytesTotal = registerCollector(prometheus.DefaultRegisterer, tailerDroppedBytesTotal)
-	tailerUnhandedBytesTotal = registerCollector(prometheus.DefaultRegisterer, tailerUnhandedBytesTotal)
-	scannerStoppingTailers = registerCollector(prometheus.DefaultRegisterer, scannerStoppingTailers)
-}
-
-func registerCollector[T prometheus.Collector](reg prometheus.Registerer, c T) T {
-	if err := reg.Register(c); err != nil {
-		if are, ok := errors.AsType[prometheus.AlreadyRegisteredError](err); ok {
-			if existing, ok := are.ExistingCollector.(T); ok {
-				return existing
-			}
-			logx.Warnf("collector already registered with mismatched type: %T", are.ExistingCollector)
-			return c
-		}
-		logx.Warnf("failed to register file logs metric: %v", err)
-	}
-	return c
+	tailerForceStopTotal = util.RegisterCollector(prometheus.DefaultRegisterer, tailerForceStopTotal)
+	tailerDroppedMessagesTotal = util.RegisterCollector(prometheus.DefaultRegisterer, tailerDroppedMessagesTotal)
+	tailerDroppedBytesTotal = util.RegisterCollector(prometheus.DefaultRegisterer, tailerDroppedBytesTotal)
+	tailerUnhandedBytesTotal = util.RegisterCollector(prometheus.DefaultRegisterer, tailerUnhandedBytesTotal)
+	scannerStoppingTailers = util.RegisterCollector(prometheus.DefaultRegisterer, scannerStoppingTailers)
 }

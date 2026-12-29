@@ -11,6 +11,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"flashcat.cloud/categraf/logs/message"
+	"flashcat.cloud/categraf/logs/util"
 	"flashcat.cloud/categraf/pkg/logx"
 )
 
@@ -19,7 +20,10 @@ var (
 	sendErrors = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "categraf_logs_sender_errors_total", Help: "Delivery failures that stop offset commits."}, []string{"kind"})
 )
 
-func init() { prometheus.MustRegister(oversized, sendErrors) }
+func init() {
+	oversized = util.RegisterCollector(prometheus.DefaultRegisterer, oversized)
+	sendErrors = util.RegisterCollector(prometheus.DefaultRegisterer, sendErrors)
+}
 
 type submission func(uint64, []byte) <-chan error
 
@@ -28,22 +32,27 @@ type batchStrategy struct {
 	wait               time.Duration
 	limit, size, bytes int
 	submit             submission
-	abort              <-chan struct{}
-	flush              chan chan struct{}
-	stopped            chan struct{}
+	*deliveryState
+	flush   chan chan struct{}
+	stopped chan struct{}
 }
 
 func NewBatchStrategy(serializer Serializer, wait time.Duration, concurrent, size, bytes int, _ string, abort ...<-chan struct{}) Strategy {
-	s := &batchStrategy{serializer: serializer, wait: wait, limit: max(1, concurrent), size: max(1, size), bytes: bytes, flush: make(chan chan struct{}), stopped: make(chan struct{})}
+	var cancel <-chan struct{}
 	if len(abort) > 0 {
-		s.abort = abort[0]
+		cancel = abort[0]
 	}
-	return s
+	return &batchStrategy{
+		deliveryState: newDeliveryState(cancel),
+		serializer:    serializer, wait: wait, limit: max(1, concurrent),
+		size: max(1, size), bytes: bytes,
+		flush: make(chan chan struct{}), stopped: make(chan struct{}),
+	}
 }
 
 // NewAsyncStrategy assigns an ordered slot before waiting for a broker receipt.
 func NewAsyncStrategy(limit int, submit submission, abort <-chan struct{}) Strategy {
-	return &batchStrategy{limit: max(1, limit), submit: submit, abort: abort, flush: make(chan chan struct{}), stopped: make(chan struct{})}
+	return &batchStrategy{limit: max(1, limit), submit: submit, deliveryState: newDeliveryState(abort), flush: make(chan chan struct{}), stopped: make(chan struct{})}
 }
 
 func (s *batchStrategy) Flush(ctx context.Context) {
@@ -52,12 +61,16 @@ func (s *batchStrategy) Flush(ctx context.Context) {
 	case s.flush <- done:
 	case <-ctx.Done():
 		return
+	case <-s.failed:
+		return
 	case <-s.stopped:
 		return
 	}
 	select {
 	case <-done:
 	case <-ctx.Done():
+	case <-s.failed:
+		return
 	case <-s.stopped:
 	}
 }
@@ -99,13 +112,7 @@ func (s *batchStrategy) Send(in, out chan *message.Message, send func([]byte) er
 			err = send(head.entries[0].Content)
 		}
 		if err != nil {
-			if !errors.Is(err, context.Canceled) {
-				sendErrors.WithLabelValues("non_retryable").Inc()
-				logx.Error("log delivery failed permanently, suspending offset commits")
-				if s.abort != nil {
-					<-s.abort
-				}
-			}
+			s.pause(err)
 			failed = true
 			return
 		}

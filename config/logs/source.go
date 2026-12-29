@@ -9,11 +9,11 @@ package logs
 
 import (
 	"expvar"
-
-	"flashcat.cloud/categraf/logs/processor/pipeline"
 	"strings"
 	"sync"
 	"time"
+
+	"flashcat.cloud/categraf/logs/processor/pipeline"
 )
 
 // SourceType used for log line parsing logic.

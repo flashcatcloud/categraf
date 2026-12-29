@@ -3,10 +3,14 @@
 package agent
 
 import (
+	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -68,5 +72,72 @@ message="msg"
 	f.expect("resumed", "SECRET")
 	if len(status.Get().Errors) != 0 {
 		t.Fatal("stale errors after recovery")
+	}
+}
+
+func TestLogsReloadAfterForbidden(t *testing.T) {
+	f := newLogFixture(t)
+	healthy := f.sink
+	rejected := make(chan struct{}, 1)
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+		select {
+		case rejected <- struct{}{}:
+		default:
+		}
+	}))
+	t.Cleanup(srv.Close)
+	f.sink = strings.TrimPrefix(srv.URL, "http://")
+	path := filepath.Join(f.dir, "input.log")
+	items := fmt.Sprintf(`chan_size=1
+batch_max_size=1
+[[logs.items]]
+type="file"
+start_position="beginning"
+path=%q
+[[logs.items.log_processing_rules]]
+type="exclude_at_match"
+name="health"
+pattern="^health$"
+`, path)
+	const prefix = "accepted\n"
+	f.append(prefix + "rejected\nhealth\n" + strings.Repeat("later\n", 8))
+	a := f.start(items)
+	old := a.agents[logsModule].(*LogsAgent)
+	select {
+	case <-rejected:
+	case <-time.After(5 * time.Second):
+		t.Fatal("expected HTTP 403")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	old.Flush(ctx)
+	if ctx.Err() != nil {
+		t.Fatal("flush blocked on paused sender")
+	}
+
+	// The input, processor and sender can all be backed up. A repaired
+	// destination must resume at the first failure without forced cancellation.
+	f.sink = healthy
+	f.configure("send_type='http'", items)
+	start := time.Now()
+	if err := a.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("reload took %s", elapsed)
+	} else {
+		t.Logf("reload after 403 took %s", elapsed)
+	}
+	if got := old.auditor.GetOffset("file:" + path); got != strconv.Itoa(len(prefix)) || requests.Load() != 2 {
+		t.Fatalf("old offset=%s, requests=%d", got, requests.Load())
+	}
+	f.expect("rejected", "accepted")
+	for range 8 {
+		f.expect("later", "health")
 	}
 }

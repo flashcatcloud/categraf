@@ -9,6 +9,7 @@ package pipeline
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 
 	"flashcat.cloud/categraf/logs/diagnostic"
@@ -25,6 +26,7 @@ import (
 // Provider provides message channels
 type Provider interface {
 	Ready() bool
+	BeginShutdown()
 	Start()
 	Stop()
 	NextPipelineChan() chan *message.Message
@@ -41,6 +43,7 @@ type provider struct {
 	processingRules           []*config.ProcessingRule
 	endpoints                 *config.Endpoints
 
+	mu                   sync.Mutex // protects the pipeline list during concurrent Flush and Stop
 	pipelines            []*Pipeline
 	currentPipelineIndex atomic.Int32
 	destinationsContext  *client.DestinationsContext
@@ -100,6 +103,14 @@ func (p *provider) Start() {
 // Ready reports whether initialization produced a working pipeline.
 func (p *provider) Ready() bool { return len(p.pipelines) > 0 }
 
+// BeginShutdown wakes failed senders before input shutdown can wait on
+// blocked processors. It leaves healthy senders and network requests alone.
+func (p *provider) BeginShutdown() {
+	for _, pipeline := range p.pipelines {
+		pipeline.sender.BeginShutdown()
+	}
+}
+
 // Stop stops all pipelines in parallel,
 // this call blocks until all pipelines are stopped
 func (p *provider) Stop() {
@@ -108,7 +119,9 @@ func (p *provider) Stop() {
 		stopper.Add(pipeline)
 	}
 	stopper.Stop()
-	p.pipelines = p.pipelines[:0]
+	p.mu.Lock()
+	p.pipelines = nil
+	p.mu.Unlock()
 	p.outputChan = nil
 	if p.dropChan != nil {
 		close(p.dropChan)
@@ -129,7 +142,10 @@ func (p *provider) NextPipelineChan() chan *message.Message {
 
 // Flush flushes synchronously all the contained pipeline of this provider.
 func (p *provider) Flush(ctx context.Context) {
-	for _, p := range p.pipelines {
+	p.mu.Lock()
+	pipelines := p.pipelines
+	p.mu.Unlock()
+	for _, p := range pipelines {
 		select {
 		case <-ctx.Done():
 			return

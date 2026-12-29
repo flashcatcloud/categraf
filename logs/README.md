@@ -240,4 +240,8 @@ categraf logs test --configs conf --item 0 --sample sample.log --format json
 
 Pod 可使用 `categraf/logs.stdout.pipeline: "safe_json"`，容器级 `categraf/logs.stdout.<容器名>.pipeline` 优先。引用无效会暂停对应容器。修复注解后按现有位点规则恢复。先升级所有目标节点的 Agent，再启用处理链。旧版本会忽略新字段。降级前确认相关 tailer 已停采，或已有等价的整行遮盖规则。
 
+`json` 算子拒绝同一对象内的重复键，包括嵌套对象，避免不同解析器对同一字段取值不一致。普通链按 `on_error` 处理 `parse_error`，敏感链丢弃该事件。`overwrite = false` 时，已存在的目标会保留，`rename` 也会保留源字段。父路径为标量时仍会报转换错误。
+
+`categraf_logs_processor_events_total` 和 `categraf_logs_processor_dropped_total` 只统计绑定了处理链的采集项，包含进入链之前被整行规则过滤的事件。计算丢弃率时，分母应包含 `kept`、`unmatched` 和 `dropped`。
+
 敏感链使用显式导出，解析异常、超限或缺失安全正文会丢弃。`mask` 仅替换指定字段，`msg` 内的自由文本要另配 `mask_sequences`。发送层按顺序确认位点，HTTP 不可重试错误会阻塞后续确认。首次确认前使用默认 `end` 的文件冷重启可能跳过未确认内容。详见[处理链设计、样例和重启边界](../docs/issue-1562-log-processors-plan.md)。

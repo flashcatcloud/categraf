@@ -24,9 +24,9 @@ type discard struct{}
 func (discard) HandleMessage(message.Message, []byte) {}
 
 // Run is a standalone CLI entry point. Stdout contains only JSON events.
-func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	if len(args) == 0 || args[0] != "test" {
-		fmt.Fprintln(stderr, "usage: categraf logs test --configs DIR (--pipeline NAME | --item INDEX) --sample FILE|- [--verbose]")
+		_, _ = fmt.Fprintln(stderr, "usage: categraf logs test --configs DIR (--pipeline NAME | --item INDEX) --sample FILE|- [--verbose]")
 		return 2
 	}
 	flags := flag.NewFlagSet("logs test", flag.ContinueOnError)
@@ -47,7 +47,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		flags.Usage()
 		return 2
 	}
-	fail := func(err error) int { fmt.Fprintln(stderr, err); return 1 }
+	fail := func(err error) int { _, _ = fmt.Fprintln(stderr, err); return 1 }
 	c := &config.ConfigType{}
 	if err := cfg.LoadMain(*dir, c, false); err != nil {
 		return fail(fmt.Errorf("load configuration: %w", err))
@@ -91,7 +91,11 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if err != nil {
 			return fail(err)
 		}
-		defer f.Close()
+		defer func() {
+			if err := f.Close(); err != nil && code == 0 {
+				code = fail(err)
+			}
+		}()
 		stdin = f
 	}
 	// Resolve local identity without InitHostInfo's outbound probe or updater.
@@ -113,9 +117,12 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	scanner.Buffer(make([]byte, 64<<10), max(16<<20, l.FrameSize))
 	line := 0
 	var trace pipeline.Trace
+	var traceErr error
 	if *verbose {
 		trace = func(i int, id, kind, result string, fields int) {
-			fmt.Fprintf(stderr, "line %d step[%d](id=%s) %s %s fields=%d\n", line, i, id, kind, result, fields)
+			if traceErr == nil {
+				_, traceErr = fmt.Fprintf(stderr, "line %d step[%d](id=%s) %s %s fields=%d\n", line, i, id, kind, result, fields)
+			}
 		}
 	}
 	for scanner.Scan() {
@@ -123,7 +130,12 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		m := message.NewMessageWithSource(scanner.Bytes(), "", source, time.Now().UnixNano())
 		result := proc.Process(m, trace)
 		if *verbose {
-			fmt.Fprintf(stderr, "line %d result=%s dropped=%t\n", line, result, m.Dropped)
+			if traceErr != nil {
+				return 1
+			}
+			if _, err := fmt.Fprintf(stderr, "line %d result=%s dropped=%t\n", line, result, m.Dropped); err != nil {
+				return 1
+			}
 		}
 		if m.Dropped {
 			continue

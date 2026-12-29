@@ -106,12 +106,13 @@ func (p *Pipeline) Start() {
 
 // Stop stops the pipeline
 func (p *Pipeline) Stop() {
+	p.sender.BeginShutdown()
 	p.processor.Stop()
 	p.sender.Stop()
 }
 
 // Flush flushes synchronously the processor and sender managed by this pipeline.
 func (p *Pipeline) Flush(ctx context.Context) {
-	p.processor.Flush(ctx) // flush messages in the processor into the sender
-	p.sender.Flush(ctx)    // flush the sender
+	p.processor.FlushUntil(ctx, p.sender.Failed()) // flush messages in the processor into the sender
+	p.sender.Flush(ctx)                            // flush the sender
 }
