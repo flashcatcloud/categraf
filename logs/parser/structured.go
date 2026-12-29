@@ -188,7 +188,10 @@ func parseSpringBootText(line []byte) *StructuredLog {
 	return nil
 }
 
-func statusFromLevel(level string) string {
+func statusFromLevel(level string) string { return StatusFromLevel(level) }
+
+// StatusFromLevel normalizes application levels for both parsing modes.
+func StatusFromLevel(level string) string {
 	switch strings.ToUpper(strings.TrimSpace(level)) {
 	case "TRACE", "DEBUG":
 		return message.StatusDebug

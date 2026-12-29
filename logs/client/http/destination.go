@@ -49,6 +49,7 @@ type Destination struct {
 	payloadChan         chan []byte
 	climit              chan struct{} // semaphore for limiting concurrent background sends
 	backoff             backoff.Policy
+	mu                  sync.Mutex
 	nbErrors            int
 	blockedUntil        time.Time
 	protocol            logsconfig.IntakeProtocol
@@ -107,12 +108,15 @@ func errorToTag(err error) string {
 // Send sends a payload over HTTP,
 // the error returned can be retryable and it is the responsibility of the callee to retry.
 func (d *Destination) Send(payload []byte) error {
-	if d.blockedUntil.After(time.Now()) {
-		// log.Printf("%s: sleeping until %v before retrying\n", d.url, d.blockedUntil)
-		d.waitForBackoff()
+	d.mu.Lock()
+	until := d.blockedUntil
+	d.mu.Unlock()
+	if until.After(time.Now()) {
+		d.waitForBackoff(until)
 	}
-
 	err := d.unconditionalSend(payload)
+	d.mu.Lock()
+	defer d.mu.Unlock()
 
 	if _, ok := err.(*client.RetryableError); ok {
 		d.nbErrors = d.backoff.IncError(d.nbErrors)
@@ -281,8 +285,8 @@ func CheckConnectivity(endpoint logsconfig.Endpoint) logsconfig.HTTPConnectivity
 	return err == nil
 }
 
-func (d *Destination) waitForBackoff() {
-	ctx, cancel := context.WithDeadline(d.destinationsContext.Context(), d.blockedUntil)
+func (d *Destination) waitForBackoff(until time.Time) {
+	ctx, cancel := context.WithDeadline(d.destinationsContext.Context(), until)
 	defer cancel()
 	<-ctx.Done()
 }

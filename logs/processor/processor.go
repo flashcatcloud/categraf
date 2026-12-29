@@ -9,7 +9,8 @@ package processor
 
 import (
 	"context"
-	"sync"
+	"flashcat.cloud/categraf/logs/processor/pipeline"
+	"sync/atomic"
 	"time"
 
 	logsconfig "flashcat.cloud/categraf/config/logs"
@@ -30,13 +31,14 @@ type Processor struct {
 	done                      chan struct{}
 	stop                      chan struct{}
 	diagnosticMessageReceiver diagnostic.MessageReceiver
-	mu                        sync.Mutex
+	started                   atomic.Bool
+	flush                     chan chan struct{}
 }
 
 // New returns an initialized Processor.
 func New(inputChan, outputChan chan *message.Message, processingRules []*logsconfig.ProcessingRule, encoder Encoder, diagnosticMessageReceiver diagnostic.MessageReceiver) *Processor {
 	return &Processor{
-		inputChan:                 inputChan,
+		flush: make(chan chan struct{}), inputChan: inputChan,
 		outputChan:                outputChan,
 		processingRules:           processingRules,
 		encoder:                   encoder,
@@ -48,6 +50,7 @@ func New(inputChan, outputChan chan *message.Message, processingRules []*logscon
 
 // Start starts the Processor.
 func (p *Processor) Start() {
+	p.started.Store(true)
 	util.SafeGoWithRestart("logs/processor", p.run, 5*time.Second, p.stop, func() {
 		close(p.done)
 	})
@@ -61,51 +64,121 @@ func (p *Processor) Stop() {
 	<-p.done
 }
 
-// Flush processes synchronously the messages that this processor has to process.
+// Flush requests a barrier from the only consumer. Offline callers also
+// use Flush before Start, when there is no concurrent reader.
 func (p *Processor) Flush(ctx context.Context) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for {
+	if !p.started.Load() {
+		p.drain(ctx)
+		return
+	}
+	done := make(chan struct{})
+	select {
+	case p.flush <- done:
+	case <-p.done:
+		return
+	case <-ctx.Done():
+		return
+	}
+	select {
+	case <-done:
+	case <-p.done:
+	case <-ctx.Done():
+	}
+}
+func (p *Processor) drain(ctx context.Context) {
+	for range len(p.inputChan) {
 		select {
 		case <-ctx.Done():
 			return
-		default:
-			if len(p.inputChan) == 0 {
+		case m, ok := <-p.inputChan:
+			if !ok {
 				return
 			}
-			msg := <-p.inputChan
-			p.processMessage(msg)
+			p.processMessage(m)
+		}
+	}
+}
+func (p *Processor) run() {
+	for {
+		select {
+		case m, ok := <-p.inputChan:
+			if !ok {
+				return
+			}
+			p.processMessage(m)
+		case done := <-p.flush:
+			p.drain(context.Background())
+			close(done)
 		}
 	}
 }
 
-// run starts the processing of the inputChan
-func (p *Processor) run() {
-	for msg := range p.inputChan {
-		p.processMessage(msg)
-		p.mu.Lock() // block here if we're trying to flush synchronously
-		p.mu.Unlock()
-	}
+func (p *Processor) processMessage(msg *message.Message) {
+	p.Process(msg, nil)
+	p.outputChan <- msg
 }
 
-func (p *Processor) processMessage(msg *message.Message) {
-	shouldProcess, redactedMsg := p.applyRedactingRules(msg)
-	if !shouldProcess {
-		return
+// Process is shared by live ingestion and offline preview. Dropped messages
+// retain only delivery metadata and never reach diagnostics or the encoder.
+func (p *Processor) Process(msg *message.Message, trace pipeline.Trace) string {
+	drop := func(reason string) string {
+		events.WithLabelValues("dropped").Inc()
+		drops.WithLabelValues(reason).Inc()
+		msg.Dropped = true
+		msg.Content = nil
+		msg.ExtraFields = nil
+		msg.Exported = nil
+		return reason
 	}
-
-	redactedMsg = p.applyStructuredParsing(msg, redactedMsg)
-
-	p.diagnosticMessageReceiver.HandleMessage(*msg, redactedMsg)
-
-	// Encode the message to its final format
-	content, err := p.encoder.Encode(msg, redactedMsg)
-	if err != nil {
-		logx.Errorf("unable to encode msg %v", err)
-		return
+	keep, body := p.applyRedactingRules(msg)
+	if !keep {
+		return drop("filtered")
 	}
+	chain := msg.Origin.LogSource.Pipeline
+	result := "kept"
+	if chain == nil {
+		body = p.applyStructuredParsing(msg, body)
+	} else {
+		r := chain.Run(body, msg.GetStatus(), msg.Timestamp, trace)
+		if r.Error != "" {
+			failures.WithLabelValues(r.Error).Inc()
+		}
+		if r.Drop != "" {
+			return drop(r.Drop)
+		}
+		if r.Unmatched {
+			result = "unmatched"
+		}
+		if level := parser.StatusFromLevel(r.Status); level != "" {
+			msg.SetStatus(level)
+		}
+		msg.Timestamp = r.Timestamp
+		msg.Exported = r.Fields
+		msg.ExtraFields = nil
+		body = r.Body
+	}
+	content, err := p.encoder.Encode(msg, body)
+	if err != nil || chain != nil && len(content) > chain.MaxBytes {
+		kind := "limit_exceeded"
+		if err != nil {
+			kind = "convert_error"
+			logx.Error("unable to encode log message")
+		}
+		failures.WithLabelValues(kind).Inc()
+		if chain != nil && chain.Sensitive {
+			return drop("sensitive_guard")
+		}
+		return drop(kind)
+	}
+	safe := *msg
+	safe.Content = body
+	p.diagnosticMessageReceiver.HandleMessage(safe, body)
 	msg.Content = content
-	p.outputChan <- msg
+	msg.Exported = nil
+	if chain != nil {
+		events.WithLabelValues(result).Inc()
+	}
+	return result
 }
 
 // applyRedactingRules returns given a message if we should process it or not,

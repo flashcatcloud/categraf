@@ -18,7 +18,9 @@ import (
 var StreamStrategy Strategy = &streamStrategy{}
 
 // streamStrategy contains all the logic to send one log at a time.
-type streamStrategy struct{}
+type streamStrategy struct{ abort <-chan struct{} }
+
+func NewStreamStrategy(abort <-chan struct{}) Strategy { return &streamStrategy{abort: abort} }
 
 func (s *streamStrategy) Flush(ctx context.Context) {
 	// nothing to do
@@ -26,17 +28,24 @@ func (s *streamStrategy) Flush(ctx context.Context) {
 
 // Send sends one message at a time and forwards them to the next stage of the pipeline.
 func (s *streamStrategy) Send(inputChan chan *message.Message, outputChan chan *message.Message, send func([]byte) error) {
-	for message := range inputChan {
-		if message.Origin != nil {
-			message.Origin.LogSource.LatencyStats.Add(message.GetLatency())
+	for m := range inputChan {
+		if m.Origin != nil && m.Origin.LogSource != nil {
+			m.Origin.LogSource.LatencyStats.Add(m.GetLatency())
 		}
-		err := send(message.Content)
-		if err != nil {
-			if shouldStopSending(err) {
+		if !m.Dropped {
+			if err := send(m.Content); err != nil {
+				if !shouldStopSending(err) {
+					sendErrors.WithLabelValues("non_retryable").Inc()
+					logx.Error("log delivery failed permanently, suspending offset commits")
+					if s.abort != nil {
+						<-s.abort
+					}
+				}
+				for range inputChan {
+				}
 				return
 			}
-			logx.Errorf("Could not send payload: %v", err)
 		}
-		outputChan <- message
+		outputChan <- m
 	}
 }

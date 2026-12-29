@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -41,6 +42,7 @@ type Registry interface {
 // A RegistryEntry represents an entry in the registry where we keep track
 // of current offsets
 type RegistryEntry struct {
+	Generation  uint64 `json:"-"` // local to the current process
 	LastUpdated time.Time
 	Offset      string
 	TailingMode string
@@ -202,7 +204,7 @@ func (a *RegistryAuditor) run() {
 				return
 			}
 			// update the registry with new entry
-			a.updateRegistry(msg.Origin.Identifier, msg.Origin.Offset, msg.Origin.LogSource.Config.TailingMode, msg.Origin.FileID)
+			a.updateRegistry(msg.Origin.Identifier, msg.Origin.Offset, msg.Origin.LogSource.Config.TailingMode, msg.Origin.FileID, msg.Origin.Generation)
 		case <-cleanUpTicker.C:
 			// remove expired offsets from registry
 			a.cleanupRegistry()
@@ -254,7 +256,7 @@ func (a *RegistryAuditor) cleanupRegistry() {
 }
 
 // updateRegistry updates the registry entry matching identifier with new the offset and timestamp
-func (a *RegistryAuditor) updateRegistry(identifier string, offset string, tailingMode string, fileID string) {
+func (a *RegistryAuditor) updateRegistry(identifier string, offset string, tailingMode string, fileID string, generation uint64) {
 	a.registryMutex.Lock()
 	defer a.registryMutex.Unlock()
 	if identifier == "" {
@@ -263,7 +265,19 @@ func (a *RegistryAuditor) updateRegistry(identifier string, offset string, taili
 		// specially want to avoid storing the offset
 		return
 	}
-	a.registry[identifier] = &RegistryEntry{
+	if prev := a.registry[identifier]; prev != nil && generation != 0 {
+		if prev.Generation > generation {
+			return
+		}
+		if prev.Generation == generation && prev.FileID == fileID {
+			old, e1 := strconv.ParseInt(prev.Offset, 10, 64)
+			next, e2 := strconv.ParseInt(offset, 10, 64)
+			if e1 == nil && e2 == nil && next < old {
+				return
+			}
+		}
+	}
+	a.registry[identifier] = &RegistryEntry{Generation: generation,
 		LastUpdated: time.Now().UTC(),
 		Offset:      offset,
 		TailingMode: tailingMode,

@@ -14,8 +14,8 @@ func TestRegistryFileIDRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	a := New(dir, "registry.json", time.Hour)
 	a.registry = make(map[string]*RegistryEntry)
-	a.updateRegistry("file:/var/log/app.log", "42", "beginning", "2049:1234")
-	a.updateRegistry("file:/var/log/old.log", "7", "beginning", "")
+	a.updateRegistry("file:/var/log/app.log", "42", "beginning", "2049:1234", 0)
+	a.updateRegistry("file:/var/log/old.log", "7", "beginning", "", 0)
 	if entry, ok := a.GetEntry("file:/var/log/app.log"); !ok || entry.FileID != "2049:1234" || entry.Offset != "42" || entry.TailingMode != "beginning" {
 		t.Fatalf("GetEntry() = %+v, %v", entry, ok)
 	}
@@ -61,5 +61,16 @@ func TestRegistryWithoutFileIDLoads(t *testing.T) {
 	}
 	if entry, _ := a.GetEntry("file:/var/log/app.log"); entry.FileID != "" {
 		t.Fatalf("FileID = %q, want empty", entry.FileID)
+	}
+}
+func TestLateAckAfterReopen(t *testing.T) {
+	a := New(t.TempDir(), "registry.json", time.Hour)
+	a.registry = make(map[string]*RegistryEntry)
+	a.updateRegistry("f", "123", "end", "old", 1)
+	a.updateRegistry("f", "20", "end", "new", 2)
+	a.updateRegistry("f", "12", "end", "new", 2)
+	a.updateRegistry("f", "999", "end", "old", 1)
+	if got := a.GetOffset("f"); got != "20" {
+		t.Fatal(got)
 	}
 }

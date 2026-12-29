@@ -9,6 +9,8 @@ package logs
 
 import (
 	"expvar"
+
+	"flashcat.cloud/categraf/logs/processor/pipeline"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +35,7 @@ type LogSource struct {
 	// be 64-bit aligned on 32-bit systems. See https://golang.org/pkg/sync/atomic/#pkg-note-BUG
 	BytesRead expvar.Int
 
+	Pipeline *pipeline.Pipeline
 	Name     string
 	Config   *LogsConfig
 	Status   *LogStatus

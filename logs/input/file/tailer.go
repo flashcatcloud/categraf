@@ -49,6 +49,7 @@ const (
 
 // Tailer tails one file and sends messages to an output channel
 type Tailer struct {
+	generation    uint64
 	startOffset   int64 // actual seek result before the first read
 	readOffset    atomic.Int64
 	decodedOffset int64
@@ -167,6 +168,8 @@ func NewDecoderFromSourceWithPattern(source *logsconfig.LogSource, multiLinePatt
 
 	return decoder.NewDecoderWithEndLineMatcher(source, lineParser, matcher, multiLinePattern)
 }
+
+var nextGeneration atomic.Uint64
 
 // NewTailer returns an initialized Tailer using the default close timeout.
 func NewTailer(outputChan chan *message.Message, file *File, sleepDuration time.Duration, decoder *decoder.Decoder) *Tailer {
@@ -302,6 +305,7 @@ func (t *Tailer) Start(offset int64, whence int) error {
 		return err
 	}
 	t.startOffset = t.GetReadOffset()
+	t.generation = nextGeneration.Add(1)
 	if source := t.source.Load(); source != nil {
 		source.Status.Success()
 		source.AddInput(t.file.Path)
@@ -736,6 +740,7 @@ func (t *Tailer) forwardMessages() {
 		origin.Identifier = identifier
 		origin.Offset = strconv.FormatInt(offset, 10)
 		origin.FileID = t.fileID
+		origin.Generation = t.generation
 		origin.SetTags(append(t.tags, t.tagProvider.GetTags()...))
 		msg := message.NewMessage(output.Content, origin, output.Status, output.IngestionTimestamp)
 

@@ -3,13 +3,10 @@
 package kafka
 
 import (
+	"context"
 	"fmt"
-	"time"
 
 	"github.com/IBM/sarama"
-
-	"flashcat.cloud/categraf/logs/util"
-	"flashcat.cloud/categraf/pkg/logx"
 )
 
 const (
@@ -25,7 +22,7 @@ type (
 
 	AsyncProducerWrapper struct {
 		asyncProducer sarama.AsyncProducer
-		stop          chan struct{}
+		done          chan struct{}
 	}
 
 	SyncProducerWrapper struct {
@@ -38,16 +35,17 @@ func New(typ string, brokers []string, config *sarama.Config) (Producer, error) 
 	stop := make(chan struct{})
 	switch typ {
 	case AsyncProducer:
+		config.Producer.Return.Successes = true
+		config.Producer.Return.Errors = true
 		p, err := sarama.NewAsyncProducer(brokers, config)
 		if err != nil {
 			return nil, err
 		}
 		apw := &AsyncProducerWrapper{
 			asyncProducer: p,
-			stop:          stop,
+			done:          make(chan struct{}),
 		}
-		util.SafeGoWithRestart("logs/kafka/errorWorker", apw.errorWorker, 5*time.Second, apw.stop, nil)
-		util.SafeGoWithRestart("logs/kafka/successWorker", apw.successWorker, 5*time.Second, apw.stop, nil)
+		go apw.consume()
 		return apw, nil
 	case SyncProducer:
 		p, err := sarama.NewSyncProducer(brokers, config)
@@ -57,34 +55,50 @@ func New(typ string, brokers []string, config *sarama.Config) (Producer, error) 
 	}
 }
 
+type receipt struct {
+	sequence uint64
+	done     chan error
+}
+
+func (p *AsyncProducerWrapper) enqueue(ctx context.Context, seq uint64, msg *sarama.ProducerMessage) <-chan error {
+	r := &receipt{seq, make(chan error, 1)}
+	msg.Metadata = r
+	select {
+	case p.asyncProducer.Input() <- msg:
+	case <-ctx.Done():
+		r.done <- ctx.Err()
+	}
+	return r.done
+}
 func (p *AsyncProducerWrapper) Send(msg *sarama.ProducerMessage) error {
-	p.asyncProducer.Input() <- msg
-	return nil
+	return <-p.enqueue(context.Background(), 0, msg)
 }
 
 func (p *AsyncProducerWrapper) Close() error {
-	close(p.stop)
-	return p.asyncProducer.Close()
+	p.asyncProducer.AsyncClose()
+	<-p.done
+	return nil
 }
 
-func (p *AsyncProducerWrapper) errorWorker() {
-	for {
+// Always drain both channels through AsyncClose. One buffered receipt per
+// request keeps out-of-order broker callbacks independent of commit order.
+func (p *AsyncProducerWrapper) consume() {
+	defer close(p.done)
+	successes, failures := p.asyncProducer.Successes(), p.asyncProducer.Errors()
+	for successes != nil || failures != nil {
 		select {
-		case err := <-p.asyncProducer.Errors():
-			logx.Errorf("kafka producer error %v", err)
-		case <-p.stop:
-			return
-		}
-	}
-}
-
-func (p *AsyncProducerWrapper) successWorker() {
-	for {
-		select {
-		case <-p.asyncProducer.Successes():
-			// Drained so the producer does not block on Return.Successes.
-		case <-p.stop:
-			return
+		case m, ok := <-successes:
+			if !ok {
+				successes = nil
+				continue
+			}
+			m.Metadata.(*receipt).done <- nil
+		case e, ok := <-failures:
+			if !ok {
+				failures = nil
+				continue
+			}
+			e.Msg.Metadata.(*receipt).done <- e.Err
 		}
 	}
 }

@@ -225,18 +225,28 @@ func (d *Destination) Send(payload []byte) error {
 	return err
 }
 
-func (d *Destination) unconditionalSend(payload []byte) (err error) {
-	ctx := d.destinationsContext.Context()
+func (d *Destination) IsAsync() bool { _, ok := d.client.(*AsyncProducerWrapper); return ok }
 
+func (d *Destination) Submit(sequence uint64, payload []byte) <-chan error {
+	msg, err := d.prepare(payload)
+	if err != nil {
+		done := make(chan error, 1)
+		done <- err
+		return done
+	}
+	return d.client.(*AsyncProducerWrapper).enqueue(d.destinationsContext.Context(), sequence, msg)
+}
+
+func (d *Destination) prepare(payload []byte) (*sarama.ProducerMessage, error) {
 	encodedPayload, err := d.contentEncoding.encode(payload)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	topic := d.topic
 	data := &Data{}
 	err = json.Unmarshal(payload, data)
 	if err != nil {
-		logx.Errorf("get topic from payload, %v", err)
+		return nil, err
 	}
 	if data.Topic != "" {
 		topic = data.Topic
@@ -245,9 +255,26 @@ func (d *Destination) unconditionalSend(payload []byte) (err error) {
 	if data.MsgKey != "" {
 		msgKey = data.MsgKey
 	}
-	err = NewBuilder().WithMessage(msgKey, encodedPayload).WithTopic(topic).Send(d.client)
+	return NewBuilder().WithMessage(msgKey, encodedPayload).WithTopic(topic).build()
+}
+func (d *Destination) unconditionalSend(payload []byte) (err error) {
+	ctx := d.destinationsContext.Context()
+
+	msg, err := d.prepare(payload)
 	if err != nil {
-		logx.Warnf("send message to kafka error %s, topic:%s", err, topic)
+		return err
+	}
+	if p, ok := d.client.(*AsyncProducerWrapper); ok {
+		select {
+		case err = <-p.enqueue(ctx, 0, msg):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	} else {
+		err = d.client.Send(msg)
+	}
+	if err != nil {
+		logx.Warn("kafka delivery failed, retrying")
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return ctx.Err()
 		}
