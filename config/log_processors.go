@@ -49,11 +49,12 @@ func (c *ConfigType) InspectConfigKeys(decode func(any) error) error {
 		}
 		for key, v := range keys {
 			k := strings.ToLower(key)
-			if k == "pipeline" && strings.TrimSpace(item.Pipeline) == "" || (k == "processors" || k == "sensitive" || k == "export") && v == nil {
-				item.InvalidProcessorKey = key
-			}
-			if key != k && (k == "pipeline" || k == "sensitive" || k == "processors" || k == "export") {
-				item.InvalidProcessorKey = key
+			switch k {
+			case "pipeline", "pipelines", "processors", "sensitive", "export":
+				if key != k || v == nil || k == "pipeline" && strings.TrimSpace(item.Pipeline) == "" ||
+					k == "pipelines" && len(item.Pipelines) == 0 {
+					item.InvalidProcessorKey = key
+				}
 			}
 			if known[k] {
 				continue
@@ -69,7 +70,7 @@ func (c *ConfigType) InspectConfigKeys(decode func(any) error) error {
 // Catch a single insertion, deletion, replacement or transposition even when
 // the misspelled option is the only processor key on a legacy source.
 func resemblesProcessorKey(key string) bool {
-	for _, option := range []string{"pipeline", "processors", "sensitive", "max_depth", "max_fields", "max_output_bytes", "export"} {
+	for _, option := range []string{"pipeline", "pipelines", "fragments", "allowed_topics", "dead_letter", "processors", "sensitive", "max_depth", "max_fields", "max_output_bytes", "export"} {
 		a, b := key, option
 		if len(a) > len(b) {
 			a, b = b, a

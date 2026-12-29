@@ -76,3 +76,57 @@ sensitive="bad"`), 0600); err != nil {
 		t.Fatal("sensitive type ignored")
 	}
 }
+
+func TestCompositionConfig(t *testing.T) {
+	for ext, data := range map[string]string{
+		"toml": `[logs]
+send_type="http"
+[logs.fragments.base]
+processors=[{type="logfmt"}]
+[[logs.items]]
+type="file"
+path="one"
+pipelines=["base"]
+[[logs.items]]
+type="file"
+path="two"
+pipelines=[]
+[[logs.items]]
+type="file"
+path="three"
+pipelins=["base"]`,
+		"yaml": `logs:
+  send_type: http
+  fragments:
+    base:
+      processors:
+        - type: logfmt
+  items:
+    - {type: file, path: one, pipelines: [base]}
+    - {type: file, path: two, pipelines: []}
+    - {type: file, path: three, pipelins: [base]}`,
+		"json": `{"logs":{"send_type":"http","fragments":{"base":{"processors":[{"type":"logfmt"}]}},"items":[{"type":"file","path":"one","pipelines":["base"]},{"type":"file","path":"two","pipelines":[]},{"type":"file","path":"three","pipelins":["base"]}]}}`,
+	} {
+		t.Run(ext, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "config."+ext), []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var c ConfigType
+			if err := cfg.LoadMain(dir, &c, false); err != nil {
+				t.Fatal(err)
+			}
+			l := c.Logs
+			r := logsconfig.NewPipelinesWithFragments(l.Pipelines, l.Fragments, l.SendType, false, 0)
+			if len(l.Items) != 3 {
+				t.Fatal(len(l.Items))
+			}
+			for i, item := range l.Items {
+				p, err := r.Bind(item)
+				if !item.HasProcessors() || (i == 0 && (err != nil || p == nil)) || i != 0 && err == nil {
+					t.Fatal(i, err)
+				}
+			}
+		})
+	}
+}

@@ -174,3 +174,42 @@ func TestFormatExamples(t *testing.T) {
 		})
 	}
 }
+
+func TestFragmentExamples(t *testing.T) {
+	data, err := os.ReadFile("../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := regexp.MustCompile("(?s)```toml\\s+(\\[logs\\.fragments\\.app_fields\\].*?)```").FindSubmatch(data)
+	if block == nil {
+		t.Fatal("missing fragment examples")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "logs.toml"), append([]byte("[logs]\nsend_type='http'\n"), block[1]...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	input := "lvl=INFO request=42 method=GET msg=ok token=SECRET\nlvl=INFO request=1 method=GET msg=discard token=SECRET\nlvl=ERROR request=1 method=POST msg=fail token=SECRET\n"
+	for _, selector := range [][]string{{"--pipeline", "app_requests"}, {"--item", "0"}, {"--pipeline", "app_fields"}} {
+		var out, diag bytes.Buffer
+		code := Run(append([]string{"test", "--configs", dir, "--verbose"}, selector...), strings.NewReader(input), &out, &diag)
+		if strings.Contains(out.String()+diag.String(), "SECRET") {
+			t.Fatal("leaked sensitive data")
+		}
+		if selector[1] == "app_fields" {
+			if code == 0 || out.Len() != 0 || !strings.Contains(diag.String(), "fragment.app_fields") {
+				t.Fatal(code, diag.String())
+			}
+			continue
+		}
+		if code != 0 || !strings.Contains(diag.String(), "use(app_fields)/step[0](id=parse)") || !strings.Contains(diag.String(), "result=sampled dropped=true") || strings.Count(out.String(), "\n") != 2 {
+			t.Fatal(code, out.String(), diag.String())
+		}
+		d := json.NewDecoder(&out)
+		for _, want := range [][2]string{{"ok", "read"}, {"fail", "write"}} {
+			var event map[string]any
+			if err := d.Decode(&event); err != nil || event["message"] != want[0] || event["action"] != want[1] {
+				t.Fatal(event, err)
+			}
+		}
+	}
+}

@@ -4,13 +4,16 @@ package processor
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"flashcat.cloud/categraf/config"
 	logsconfig "flashcat.cloud/categraf/config/logs"
 	"flashcat.cloud/categraf/logs/message"
 	"flashcat.cloud/categraf/logs/processor/pipeline"
+	"flashcat.cloud/categraf/logs/sender"
 )
 
 type gateEncoder struct{ start, release chan struct{} }
@@ -67,5 +70,46 @@ func TestSensitiveDiagnostic(t *testing.T) {
 	}
 	if strings.Join(d.values, ",") != "safe,safe" {
 		t.Fatal("diagnostic leak")
+	}
+}
+
+func TestSampledOffsetWaitsForDelivery(t *testing.T) {
+	setupLogHostname(t)
+	chain, err := pipeline.Compile(pipeline.Spec{"processors": []pipeline.Spec{
+		{"type": "logfmt"}, {"type": "sample", "mode": "hash", "key_field": "id", "rate": 0.5},
+	}}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := logsconfig.NewLogSource("file", &logsconfig.LogsConfig{})
+	src.Pipeline = chain
+	p := New(nil, nil, nil, NewJSONEncoder(config.Logs{}), noopDiag{})
+	for _, failure := range []error{nil, errors.New("delivery failed")} {
+		in, out := make(chan *message.Message, 2), make(chan *message.Message, 2)
+		for i, line := range []string{"id=42", "id=1"} {
+			m := message.NewMessageWithSource([]byte(line), "", src, 0)
+			m.Origin.Identifier = "file:sample"
+			m.Origin.Offset = []string{"10", "20"}[i]
+			if result := p.Process(m, nil); result != []string{"kept", "sampled"}[i] {
+				t.Fatal(i, result)
+			}
+			in <- m
+		}
+		close(in)
+		var sent []string
+		sender.NewBatchStrategy(sender.ArraySerializer, time.Hour, 1, 1, 4096, "sample").Send(in, out, func(b []byte) error {
+			sent = append(sent, string(b))
+			return failure
+		})
+		if len(sent) != 1 || !strings.Contains(sent[0], "id=42") {
+			t.Fatal(sent)
+		}
+		if failure != nil {
+			if len(out) != 0 {
+				t.Fatal("advanced past failed delivery")
+			}
+		} else if len(out) != 2 || (<-out).Origin.Offset != "10" || (<-out).Origin.Offset != "20" {
+			t.Fatal("missing ordered offsets")
+		}
 	}
 }

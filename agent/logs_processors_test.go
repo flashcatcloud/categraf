@@ -219,3 +219,57 @@ message="msg"
 	f.expect("paused", "")
 	f.expect("after", "")
 }
+
+func TestLogsFragmentReloadAndSampledEOF(t *testing.T) {
+	f := newLogFixture(t)
+	path := filepath.Join(f.dir, "input.log")
+	good := fmt.Sprintf(`[[logs.items]]
+type="file"
+name="app"
+start_position="beginning"
+path=%q
+pipelines=["app"]
+sensitive=true
+[logs.fragments.app]
+processors=[
+  {type="use",fragment="parse"},
+  {type="sample",mode="hash",key_field="id",rate=0.5},
+  {type="standard",message="msg"},
+]
+[logs.fragments.parse]
+sensitive=true
+processors=[{type="logfmt"}]
+`, path)
+	const input = "id=42 msg=first token=SECRET\nid=1 msg=SECRET\n"
+	f.append(input)
+	a := f.start(good)
+	f.expect("first", "SECRET")
+	current := func() *LogsAgent { return a.agents[logsModule].(*LogsAgent) }
+	deadline := time.Now().Add(4 * time.Second)
+	for current().auditor.GetOffset("file:"+path) != strconv.Itoa(len(input)) {
+		if time.Now().After(deadline) {
+			t.Fatal("sampled EOF did not reach the auditor")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	reload := func(text string) {
+		t.Helper()
+		f.configure("send_type='http'", text)
+		if err := a.Reload(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := current().active["app"].Pipeline
+	reload(strings.Replace(good, `type="logfmt"`, `type="bad"`, 1))
+	if len(status.Get().Errors) == 0 || current().active["app"] == nil || current().active["app"].Pipeline != old {
+		t.Fatal("invalid nested fragment lost the last valid snapshot")
+	}
+	f.append("id=42 msg=continued token=SECRET\n")
+	f.expect("continued", "SECRET")
+	reload(strings.Replace(good, `type="logfmt"`, `type="json"`, 1))
+	if len(status.Get().Errors) != 0 || current().active["app"] == nil || current().active["app"].Pipeline == old {
+		t.Fatal("repaired fragment did not replace snapshot")
+	}
+	f.append("{\"id\":42,\"msg\":\"repaired\",\"token\":\"SECRET\"}\n")
+	f.expect("repaired", "SECRET")
+}

@@ -24,6 +24,7 @@ const (
 
 type (
 	Logs struct {
+		Fragments             map[string]pipeline.Spec     `toml:"fragments" yaml:"fragments" json:"fragments,omitempty"`
 		Pipelines             map[string]pipeline.Spec     `toml:"pipelines" yaml:"pipelines" json:"pipelines,omitempty"`
 		APIKey                string                       `json:"api_key" toml:"api_key" yaml:"api_key"`
 		Enable                bool                         `json:"enable" toml:"enable" yaml:"enable"`

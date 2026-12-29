@@ -37,6 +37,7 @@ type LogSource struct {
 	BytesRead expvar.Int
 
 	Pipeline *pipeline.Pipeline
+	Samples  pipeline.SampleState
 	Name     string
 	Config   *LogsConfig
 	Status   *LogStatus

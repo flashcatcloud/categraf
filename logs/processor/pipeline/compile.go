@@ -83,6 +83,13 @@ type definition struct {
 	}
 }
 type stepConfig struct {
+	Fragment                            string
+	Dictionary                          map[string]*string
+	Fallback                            *string
+	Rate                                float64
+	Mode                                string
+	KeyField                            string `json:"key_field"`
+	OnMissingKey                        string `json:"on_missing_key"`
 	Name                                string
 	Patterns                            map[string]string
 	FieldSplit                          *string `json:"field_split"`
@@ -112,10 +119,10 @@ type stepConfig struct {
 	Empty                               *bool `json:"allow_empty_message"`
 }
 type step struct {
-	id, kind  string
-	match     predicate
-	apply     func(*event) string
-	dropError bool
+	id, kind, path string
+	match          predicate
+	apply          func(*event) string
+	dropError      bool
 }
 type Pipeline struct {
 	Sensitive                bool
@@ -138,6 +145,11 @@ func strict(b []byte, dst any) error {
 }
 
 func Compile(spec Spec, batchLimit int) (*Pipeline, error) {
+	return CompileWithFragments(spec, nil, batchLimit)
+}
+
+// CompileWithFragments applies the entry's policy to every expanded step.
+func CompileWithFragments(spec Spec, fragments map[string]Spec, batchLimit int) (*Pipeline, error) {
 	b, err := json.Marshal(spec)
 	if err != nil {
 		return nil, err
@@ -184,22 +196,11 @@ func Compile(spec Spec, batchLimit int) (*Pipeline, error) {
 		}
 		p.export[key] = field
 	}
-	body := false
-	for i, b := range c.Processors {
-		var cfg stepConfig
-		if err := strict(b, &cfg); err != nil {
-			return nil, fmt.Errorf("step[%d](id=%s): %w", i, cfg.ID, err)
-		}
-		s, err := p.compileStep(b, cfg)
-		if err != nil {
-			return nil, fmt.Errorf("step[%d](id=%s): %w", i, cfg.ID, err)
-		}
-		if cfg.Type == "standard" && (cfg.Message != "" || cfg.Empty != nil && *cfg.Empty) {
-			body = true
-		}
-		p.steps = append(p.steps, s)
+	builder := chainBuilder{pipeline: p, fragments: fragments}
+	if err := builder.add(c.Processors, nil, ""); err != nil {
+		return nil, err
 	}
-	if p.Sensitive && !body {
+	if p.Sensitive && !builder.body {
 		return nil, errors.New("sensitive requires standard.message or allow_empty_message")
 	}
 	return p, nil
@@ -209,17 +210,19 @@ const parserOptions = "source target overwrite"
 const matchOptions = parserOptions + " on_unmatched"
 
 var options = map[string]string{
-	"logfmt":   parserOptions,
-	"kv":       matchOptions + " field_split value_split quote trim_key trim_value",
-	"csv":      parserOptions + " columns separator trim_space on_column_mismatch",
-	"dissect":  matchOptions + " pattern",
-	"preset":   matchOptions + " name",
-	"json":     parserOptions,
-	"regex":    matchOptions + " pattern",
-	"grok":     matchOptions + " pattern patterns",
-	"mutate":   "set copy rename convert mask remove keep ignore_missing overwrite",
-	"standard": "message allow_empty_message level timestamp timestamp_format timezone on_timestamp_error trace_id span_id consume",
-	"drop":     "",
+	"translate": "source target dictionary fallback ignore_missing overwrite",
+	"sample":    "mode rate key_field on_missing_key",
+	"logfmt":    parserOptions,
+	"kv":        matchOptions + " field_split value_split quote trim_key trim_value",
+	"csv":       parserOptions + " columns separator trim_space on_column_mismatch",
+	"dissect":   matchOptions + " pattern",
+	"preset":    matchOptions + " name",
+	"json":      parserOptions,
+	"regex":     matchOptions + " pattern",
+	"grok":      matchOptions + " pattern patterns",
+	"mutate":    "set copy rename convert mask remove keep ignore_missing overwrite",
+	"standard":  "message allow_empty_message level timestamp timestamp_format timezone on_timestamp_error trace_id span_id consume",
+	"drop":      "",
 }
 
 func (p *Pipeline) compileStep(b []byte, c stepConfig) (step, error) {
@@ -232,7 +235,10 @@ func (p *Pipeline) compileStep(b []byte, c stepConfig) (step, error) {
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return s, err
 	}
-	allowed := strings.Fields("type id when on_error " + keys)
+	allowed := strings.Fields("type id when " + keys)
+	if c.Type != "sample" {
+		allowed = append(allowed, "on_error")
+	}
 	for k, v := range raw {
 		if !slices.Contains(allowed, k) || string(v) == "null" {
 			return s, fmt.Errorf("invalid option %q for %s", k, c.Type)
@@ -249,6 +255,15 @@ func (p *Pipeline) compileStep(b []byte, c stepConfig) (step, error) {
 		}
 	}
 	switch c.Type {
+	case "translate":
+		s.apply, err = p.translate(c)
+	case "sample":
+		_, hasKey := raw["key_field"]
+		_, hasPolicy := raw["on_missing_key"]
+		if c.Mode != "hash" && (hasKey || hasPolicy) {
+			return s, errors.New("key_field and on_missing_key require hash sampling")
+		}
+		s.apply, err = p.sample(c)
 	case "drop":
 		if s.match == nil {
 			return s, errors.New("drop requires when")

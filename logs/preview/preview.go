@@ -81,7 +81,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	if err := item.Validate(); err != nil {
 		return fail(fmt.Errorf("%s: %w", label, err))
 	}
-	chains := logsconfig.NewPipelines(l.Pipelines, l.SendType, false, l.BatchMaxContentSize)
+	chains := logsconfig.NewPipelinesWithFragments(l.Pipelines, l.Fragments, l.SendType, false, l.BatchMaxContentSize)
 	chain, err := chains.Bind(item)
 	if err != nil {
 		return fail(fmt.Errorf("%s: %w", label, err))
@@ -119,9 +119,9 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	var trace pipeline.Trace
 	var traceErr error
 	if *verbose {
-		trace = func(i int, id, kind, result string, fields int) {
+		trace = func(i int, _, kind, result string, fields int) {
 			if traceErr == nil {
-				_, traceErr = fmt.Fprintf(stderr, "line %d step[%d](id=%s) %s %s fields=%d\n", line, i, id, kind, result, fields)
+				_, traceErr = fmt.Fprintf(stderr, "line %d %s %s %s fields=%d\n", line, chain.StepPath(i), kind, result, fields)
 			}
 		}
 	}

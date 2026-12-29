@@ -53,6 +53,7 @@ const (
 type (
 	LogsConfig struct {
 		InvalidProcessorKey string          `toml:"-" yaml:"-" json:"-"`
+		Pipelines           []string        `json:"pipelines,omitempty" toml:"pipelines" yaml:"pipelines"`
 		Pipeline            string          `json:"pipeline,omitempty" toml:"pipeline" yaml:"pipeline"`
 		Processors          []pipeline.Spec `json:"processors,omitempty" toml:"processors" yaml:"processors"`
 		Sensitive           *bool           `json:"sensitive,omitempty" toml:"sensitive" yaml:"sensitive"`
