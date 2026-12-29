@@ -18,7 +18,7 @@ type Result struct {
 	Drop, Error string
 	Unmatched   bool
 }
-type Trace func(index int, id, kind, result string)
+type Trace func(index int, id, kind, result string, fields int)
 
 func reserved(k string) bool {
 	switch k {
@@ -166,6 +166,11 @@ func fits(v any, depth int, left *int) bool {
 	return true
 }
 
+func (p *Pipeline) withinLimits(e *event) bool {
+	left := p.maxFields
+	return fits(e.fields, p.maxDepth, &left) && fits(e.tmp, p.maxDepth, &left)
+}
+
 func (p *Pipeline) failure(kind string) Result {
 	if p.Sensitive {
 		return Result{Drop: "sensitive_guard", Error: kind}
@@ -181,8 +186,7 @@ func (p *Pipeline) Run(raw []byte, status string, ts time.Time, trace Trace) Res
 		outcome := "unmatched"
 		if s.match == nil || s.match(e) {
 			outcome = s.apply(e)
-			left := p.maxFields
-			if !fits(e.fields, p.maxDepth, &left) || !fits(e.tmp, p.maxDepth, &left) {
+			if !p.withinLimits(e) {
 				outcome = "limit_exceeded"
 			}
 		}
@@ -191,7 +195,7 @@ func (p *Pipeline) Run(raw []byte, status string, ts time.Time, trace Trace) Res
 			if label == "" {
 				label = "ok"
 			}
-			trace(i, s.id, s.kind, label)
+			trace(i, s.id, s.kind, label, len(e.fields))
 		}
 		switch outcome {
 		case "":

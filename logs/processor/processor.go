@@ -38,7 +38,8 @@ type Processor struct {
 // New returns an initialized Processor.
 func New(inputChan, outputChan chan *message.Message, processingRules []*logsconfig.ProcessingRule, encoder Encoder, diagnosticMessageReceiver diagnostic.MessageReceiver) *Processor {
 	return &Processor{
-		flush: make(chan chan struct{}), inputChan: inputChan,
+		flush:                     make(chan chan struct{}),
+		inputChan:                 inputChan,
 		outputChan:                outputChan,
 		processingRules:           processingRules,
 		encoder:                   encoder,
@@ -185,19 +186,20 @@ func (p *Processor) Process(msg *message.Message, trace pipeline.Trace) string {
 // and a copy of the message with some fields redacted, depending on logsconfig
 func (p *Processor) applyRedactingRules(msg *message.Message) (bool, []byte) {
 	content := msg.Content
-	rules := append(p.processingRules, msg.Origin.LogSource.Config.ProcessingRules...)
-	for _, rule := range rules {
-		switch rule.Type {
-		case logsconfig.ExcludeAtMatch:
-			if rule.Regex.Match(content) {
-				return false, nil
+	for _, rules := range [][]*logsconfig.ProcessingRule{p.processingRules, msg.Origin.LogSource.Config.ProcessingRules} {
+		for _, rule := range rules {
+			switch rule.Type {
+			case logsconfig.ExcludeAtMatch:
+				if rule.Regex.Match(content) {
+					return false, nil
+				}
+			case logsconfig.IncludeAtMatch:
+				if !rule.Regex.Match(content) {
+					return false, nil
+				}
+			case logsconfig.MaskSequences:
+				content = rule.Regex.ReplaceAll(content, rule.Placeholder)
 			}
-		case logsconfig.IncludeAtMatch:
-			if !rule.Regex.Match(content) {
-				return false, nil
-			}
-		case logsconfig.MaskSequences:
-			content = rule.Regex.ReplaceAll(content, rule.Placeholder)
 		}
 	}
 	return true, content

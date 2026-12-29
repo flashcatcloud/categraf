@@ -48,6 +48,9 @@ var (
 )
 
 func init() {
+	if len(os.Args) > 1 && os.Args[1] == "logs" {
+		return
+	}
 	// change to current dir
 	var err error
 	if appPath, err = winsvc.GetAppPath(); err != nil {
@@ -59,6 +62,9 @@ func init() {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "logs" {
+		os.Exit(runLogs(os.Args[2:]))
+	}
 	flag.Parse()
 
 	if *showVersion {

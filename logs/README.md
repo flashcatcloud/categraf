@@ -197,3 +197,47 @@ path = "/var/log/app/*.log"
 此宽限用于解除 channel 背压，不能强制打断任意卡在内核中的文件系统 I/O。Agent 外层关闭仍采用原有 30 秒等待及额外 5 秒等待策略，不能据此承诺进程退出前必然等待完整的文件宽限、投递全部日志或完成最终 checkpoint 刷盘。
 
 实现与验证范围见 [FD 释放修复说明](../docs/issue-1531-log-file-fd-release-plan.md)。
+
+## 文件和 Kubernetes 日志处理链
+
+HTTP 和 Kafka 的 JSON 输出支持命名处理链和文件项内联处理链。整行过滤与 `mask_sequences` 先执行，然后依次运行 `json`、`regex`、`mutate`、`standard`、`drop` 中配置的步骤。每个文件项只能选择 `log_format`、`pipeline`、内联 `processors` 其中一种。未配置时沿用原有行为。
+
+在已有的 `[logs]` 中设置 `send_type = "http"` 或 `"kafka"`，随后增加以下配置。
+
+```toml
+[logs.pipelines.safe_json]
+sensitive = true
+
+[[logs.pipelines.safe_json.processors]]
+type = "json"
+
+[[logs.pipelines.safe_json.processors]]
+type = "mutate"
+mask = { phone = "***" }
+remove = ["token"]
+
+[[logs.pipelines.safe_json.processors]]
+type = "standard"
+message = "msg"
+level = "level"
+
+[logs.pipelines.safe_json.export]
+fields = { phone = "phone" }
+
+[[logs.items]]
+name = "app"
+type = "file"
+path = "/var/log/app/*.log"
+pipeline = "safe_json"
+```
+
+发布前可以从标准输入或样本文件验证配置。`--item` 从 0 开始，包含全局与采集项的整行处理规则。样本一行代表一条已解码事件。标准输出只写保留事件的 JSON，`--verbose` 将步骤结果写入标准错误。配置无效时返回非零退出码。预览不会启动采集、连接下游或读写位点文件。
+
+```sh
+echo '{"msg":"ok","level":"INFO","token":"private","phone":"123"}' | categraf logs test --configs conf --pipeline safe_json --sample - --verbose
+categraf logs test --configs conf --item 0 --sample sample.log --format json
+```
+
+Pod 可使用 `categraf/logs.stdout.pipeline: "safe_json"`，容器级 `categraf/logs.stdout.<容器名>.pipeline` 优先。引用无效会暂停对应容器。修复注解后按现有位点规则恢复。先升级所有目标节点的 Agent，再启用处理链。旧版本会忽略新字段。降级前确认相关 tailer 已停采，或已有等价的整行遮盖规则。
+
+敏感链使用显式导出，解析异常、超限或缺失安全正文会丢弃。`mask` 仅替换指定字段，`msg` 内的自由文本要另配 `mask_sequences`。发送层按顺序确认位点，HTTP 不可重试错误会阻塞后续确认。首次确认前使用默认 `end` 的文件冷重启可能跳过未确认内容。详见[处理链设计、样例和重启边界](../docs/issue-1562-log-processors-plan.md)。

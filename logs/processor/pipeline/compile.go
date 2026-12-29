@@ -236,7 +236,7 @@ func (p *Pipeline) compileStep(b []byte, c stepConfig) (step, error) {
 		if p.Sensitive && s.match != nil && len(c.Mask)+len(c.Remove) > 0 {
 			return s, errors.New("sensitive mask/remove cannot be conditional")
 		}
-		s.apply, err = mutation(c, p.Sensitive)
+		s.apply, err = p.mutation(c)
 	default:
 		if c.Source == "" {
 			c.Source = "@raw"

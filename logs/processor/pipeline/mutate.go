@@ -16,7 +16,7 @@ type action struct {
 	value    any
 }
 
-func mutation(c stepConfig, sensitive bool) (func(*event) string, error) {
+func (p *Pipeline) mutation(c stepConfig) (func(*event) string, error) {
 	var ops []action
 	for _, key := range slices.Sorted(maps.Keys(c.Set)) {
 		k, err := parsePath(key)
@@ -36,7 +36,7 @@ func mutation(c stepConfig, sensitive bool) (func(*event) string, error) {
 				src, dst = dst, src
 			}
 			k, err := parsePath(src)
-			if err != nil || k.root == "@raw" && (sensitive || group.kind != "copy") {
+			if err != nil || k.root == "@raw" && (p.Sensitive || group.kind != "copy") {
 				return nil, errPath
 			}
 			op := action{kind: group.kind, src: k, value: dst}
@@ -98,6 +98,13 @@ func mutation(c stepConfig, sensitive bool) (func(*event) string, error) {
 				}
 				if op.kind == "rename" {
 					e.del(op.src)
+				}
+				// Bound expansion within a single mutate step as well as between steps.
+				switch v.(type) {
+				case map[string]any, []any:
+					if !p.withinLimits(e) {
+						return "limit_exceeded"
+					}
 				}
 			case "convert":
 				x, ok := convert(v, op.value.(string))
