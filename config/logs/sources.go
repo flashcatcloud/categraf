@@ -58,6 +58,8 @@ func (s *LogSources) RemoveSource(source *LogSource) {
 	s.mu.Unlock()
 
 	if sourceFound && streamExists {
+		// Stop using the old pod rules even if the scanner is busy.
+		source.RetirePod()
 		stream <- source
 	}
 }

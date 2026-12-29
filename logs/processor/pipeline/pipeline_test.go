@@ -160,3 +160,36 @@ func TestDuplicateJSONKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestStandardStatusBeforeConditions(t *testing.T) {
+	p := build(t, `{"processors":[{"type":"json"},{"type":"standard","level":"lvl"},{"type":"drop","when":{"field":"@status","in":["error","critical"]}}],"export":{"fields":{"severity":"@status"}}}`)
+	for _, tc := range []struct{ level, want, drop string }{
+		{"ERROR", "", "filtered"},
+		{" fatal ", "", "filtered"},
+		{"WARNING", "warn", ""},
+		{"Trace", "debug", ""},
+		{"unknown", "info", ""},
+	} {
+		r := p.Run([]byte(`{"lvl":"`+tc.level+`"}`), "info", time.Time{}, nil)
+		if r.Drop != tc.drop || tc.drop == "" && (r.Status != tc.want || r.Fields["severity"] != tc.want) {
+			t.Errorf("%s: %+v", tc.level, r)
+		}
+	}
+}
+
+func TestStandardEmptyPermissionIsPerEvent(t *testing.T) {
+	p := build(t, `{"sensitive":true,"processors":[{"type":"json"},{"type":"standard","allow_empty_message":true,"when":{"field":"safe","eq":true}},{"type":"standard","level":"lvl"}]}`)
+	r := p.Run([]byte(`{"lvl":"ERROR","safe":true}`), "info", time.Time{}, nil)
+	if r.Drop != "" || len(r.Body) != 0 || r.Status != "error" {
+		t.Fatal(r)
+	}
+	if r := p.Run([]byte(`{"lvl":"ERROR"}`), "info", time.Time{}, nil); r.Drop != "sensitive_guard" {
+		t.Fatal(r)
+	}
+	for _, policy := range []string{`"allow_empty_message":false`, `"message":"missing"`} {
+		strict := build(t, `{"sensitive":true,"processors":[{"type":"json"},{"type":"standard","allow_empty_message":true},{"type":"standard","level":"lvl",`+policy+`}]}`)
+		if r := strict.Run([]byte(`{"lvl":"ERROR"}`), "info", time.Time{}, nil); r.Drop != "sensitive_guard" {
+			t.Errorf("%s: %+v", policy, r)
+		}
+	}
+}

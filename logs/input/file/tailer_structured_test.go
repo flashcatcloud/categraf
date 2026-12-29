@@ -152,6 +152,13 @@ func TestPodSourceChangeWithoutFormatChange(t *testing.T) {
 		source.SetcontainerdFlg("Y")
 		if previous != nil {
 			scanner.removeSource(previous.Origin.LogSource)
+			// Force the read loop to observe the gap before the replacement.
+			tailer := scanner.tailers[NewFile(path, source, true).GetScanKey()]
+			waitUntil(t, time.Second, "pod reader paused", func() bool {
+				tailer.mu.Lock()
+				defer tailer.mu.Unlock()
+				return tailer.podChanged != nil
+			})
 		}
 		scanner.addSource(source)
 		line := fmt.Sprintf("entry-%d", i)
@@ -261,13 +268,21 @@ func TestPodSourcePausedWhileRefusedKeepsMasking(t *testing.T) {
 	}
 
 	initial := newMaskedSource()
+	initial.Config.ProcessingRules = nil
 	scanner.addSource(initial)
 	writeLine("sample-0")
-	receive("REDACTED-0", initial)
+	receive("sample-0", initial)
 
 	// The annotation turns invalid: the old source is removed and the launcher
 	// adds nothing in its place.
 	scanner.removeSource(initial)
+	// A refused annotation must take effect before the next periodic scan.
+	writeLine("sample-1")
+	select {
+	case msg := <-encoded:
+		t.Fatalf("sent %q after removal, before scan", msg.Content)
+	case <-time.After(100 * time.Millisecond):
+	}
 	scanner.scan()
 	select {
 	case tailer := <-scanner.tailerDoneCh:
@@ -275,7 +290,7 @@ func TestPodSourcePausedWhileRefusedKeepsMasking(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("tailer kept running without an active source")
 	}
-	writeLine("sample-1")
+	writeLine("sample-2")
 	scanner.scan()
 	select {
 	case msg := <-encoded:
@@ -287,6 +302,7 @@ func TestPodSourcePausedWhileRefusedKeepsMasking(t *testing.T) {
 	fixed := newMaskedSource()
 	scanner.addSource(fixed)
 	receive("REDACTED-1", fixed)
+	receive("REDACTED-2", fixed)
 }
 
 // While a pod source is paused (or removed) the file can be rotated. The

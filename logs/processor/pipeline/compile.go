@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"flashcat.cloud/categraf/logs/level"
 )
 
 // Spec keeps the original keys until validation, including misspelled options.
@@ -97,7 +99,7 @@ type stepConfig struct {
 	Formats                             json.RawMessage `json:"timestamp_format"`
 	TimestampError                      string          `json:"on_timestamp_error"`
 	Consume                             bool
-	Empty                               bool `json:"allow_empty_message"`
+	Empty                               *bool `json:"allow_empty_message"`
 }
 type step struct {
 	id, kind  string
@@ -182,7 +184,7 @@ func Compile(spec Spec, batchLimit int) (*Pipeline, error) {
 		if err != nil {
 			return nil, fmt.Errorf("step[%d](id=%s): %w", i, cfg.ID, err)
 		}
-		if cfg.Type == "standard" && (cfg.Message != "" || cfg.Empty) {
+		if cfg.Type == "standard" && (cfg.Message != "" || cfg.Empty != nil && *cfg.Empty) {
 			body = true
 		}
 		p.steps = append(p.steps, s)
@@ -309,11 +311,15 @@ func standard(c stepConfig, sensitive bool) (func(*event) string, error) {
 		}
 		fields = append(fields, mapping{k, pair[1]})
 	}
-	if len(fields) == 0 && !c.Empty {
+	allowEmpty := c.Empty != nil && *c.Empty
+	if len(fields) == 0 && !allowEmpty {
 		return nil, errors.New("empty standard")
 	}
 	return func(e *event) string {
-		e.emptyOK = c.Empty
+		// Only an executed body policy may change permission for this event.
+		if c.Message != "" || c.Empty != nil {
+			e.emptyOK = allowEmpty
+		}
 		result := ""
 		for _, f := range fields {
 			v, ok := e.get(f.src)
@@ -324,7 +330,8 @@ func standard(c stepConfig, sensitive bool) (func(*event) string, error) {
 			if !ok {
 				return "convert_error"
 			}
-			if f.dest == "@timestamp" {
+			switch f.dest {
+			case "@timestamp":
 				ts, ok := parseTime(str, formats, zone)
 				if !ok {
 					result = "convert_error"
@@ -338,7 +345,11 @@ func standard(c stepConfig, sensitive bool) (func(*event) string, error) {
 					}
 				}
 				e.slots[f.dest] = ts
-			} else {
+			case "@status":
+				if normalized := level.Normalize(str); normalized != "" {
+					e.slots[f.dest] = normalized
+				}
+			default:
 				e.slots[f.dest] = str
 			}
 		}

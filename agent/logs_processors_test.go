@@ -141,3 +141,81 @@ pattern="^health$"
 		f.expect("later", "health")
 	}
 }
+
+func TestLogsResumePausedSourceBeforeFirstACK(t *testing.T) {
+	f := newLogFixture(t)
+	healthy := f.sink
+	reject := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		select {
+		case reject <- struct{}{}:
+		default:
+		}
+	}))
+	t.Cleanup(srv.Close)
+	f.sink = strings.TrimPrefix(srv.URL, "http://")
+	path := filepath.Join(f.dir, "input.log")
+	// Batch size is bounded below by chan_size. Observe one request per line.
+	good := fmt.Sprintf(`chan_size=1
+batch_max_size=1
+batch_max_concurrence=1
+[[logs.items]]
+name="app"
+type="file"
+path=%q
+pipeline="secure"
+[logs.pipelines.secure]
+sensitive=true
+[[logs.pipelines.secure.processors]]
+type="json"
+[[logs.pipelines.secure.processors]]
+type="standard"
+message="msg"
+`, path)
+	f.append("{\"msg\":\"preexisting\"}\n")
+	a := f.start(good)
+	current := func() *LogsAgent { return a.agents[logsModule].(*LogsAgent) }
+	ready := func() {
+		t.Helper()
+		sources := current().sources.GetSources()
+		if len(sources) != 1 {
+			t.Fatalf("expected one active source, got %d", len(sources))
+		}
+		src := sources[0]
+		deadline := time.Now().Add(3 * time.Second)
+		for len(src.GetInputs()) == 0 {
+			if time.Now().After(deadline) {
+				t.Fatal("not open")
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	ready()
+	f.append("{\"msg\":\"unconfirmed\"}\n")
+	select {
+	case <-reject:
+	case <-time.After(4 * time.Second):
+		t.Fatal("no HTTP 403")
+	}
+	reload := func(items string) {
+		t.Helper()
+		f.configure("send_type='http'", items)
+		if err := a.Reload(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := current()
+	f.sink = healthy
+	reload(strings.Replace(good, `pipeline="secure"`, `pipeline="missing"`, 1))
+	if len(current().sources.GetSources()) > 0 || old.auditor.GetOffset("file:"+path) != "" {
+		t.Fatal("not paused or unexpectedly acked")
+	}
+	f.append("{\"msg\":\"paused\"}\n")
+	reload(good)
+	ready()
+	f.append("{\"msg\":\"after\"}\n")
+	f.expect("unconfirmed", "preexisting")
+	f.expect("paused", "")
+	f.expect("after", "")
+}

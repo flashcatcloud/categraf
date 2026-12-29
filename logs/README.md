@@ -238,10 +238,12 @@ echo '{"msg":"ok","level":"INFO","token":"private","phone":"123"}' | categraf lo
 categraf logs test --configs conf --item 0 --sample sample.log --format json
 ```
 
-Pod 可使用 `categraf/logs.stdout.pipeline: "safe_json"`，容器级 `categraf/logs.stdout.<容器名>.pipeline` 优先。引用无效会暂停对应容器。修复注解后按现有位点规则恢复。先升级所有目标节点的 Agent，再启用处理链。旧版本会忽略新字段。降级前确认相关 tailer 已停采，或已有等价的整行遮盖规则。
+Pod 可使用 `categraf/logs.stdout.pipeline: "safe_json"`，容器级 `categraf/logs.stdout.<容器名>.pipeline` 优先。发现注解变更并移除旧来源后，采集器立即暂停使用旧规则读取和转发新日志。已交给处理链的消息继续使用原配置。引用无效时保持暂停，修复注解后按现有位点规则恢复。先升级所有目标节点的 Agent，再启用处理链。旧版本会忽略新字段。降级前确认相关 tailer 已停采，或已有等价的整行遮盖规则。
+
+`standard.level` 写入的 `@status` 已归一化，例如 `ERROR` 对应 `error`，`WARNING` 对应 `warn`。后续 `when` 条件和字段导出都使用该值。无法识别的级别保留原状态。敏感链中，已执行的 `allow_empty_message = true` 只对当前事件生效。后续只映射级别或时间的 `standard` 步骤会保留该设置，重新指定 `message` 或显式设置 `allow_empty_message` 时按新步骤的策略处理。
 
 `json` 算子拒绝同一对象内的重复键，包括嵌套对象，避免不同解析器对同一字段取值不一致。普通链按 `on_error` 处理 `parse_error`，敏感链丢弃该事件。`overwrite = false` 时，已存在的目标会保留，`rename` 也会保留源字段。父路径为标量时仍会报转换错误。
 
 `categraf_logs_processor_events_total` 和 `categraf_logs_processor_dropped_total` 只统计绑定了处理链的采集项，包含进入链之前被整行规则过滤的事件。计算丢弃率时，分母应包含 `kept`、`unmatched` 和 `dropped`。
 
-敏感链使用显式导出，解析异常、超限或缺失安全正文会丢弃。`mask` 仅替换指定字段，`msg` 内的自由文本要另配 `mask_sequences`。发送层按顺序确认位点，HTTP 不可重试错误会阻塞后续确认。首次确认前使用默认 `end` 的文件冷重启可能跳过未确认内容。详见[处理链设计、样例和重启边界](../docs/issue-1562-log-processors-plan.md)。
+敏感链使用显式导出，解析异常、超限或缺失安全正文会丢弃。`mask` 仅替换指定字段，`msg` 内的自由文本要另配 `mask_sequences`。发送层按顺序确认位点，HTTP 不可重试错误会阻塞后续确认。首次确认前，若文件项因处理链配置错误暂停，在同一进程内修复并重载时会保留原起读位置，前提是采集项 ID、路径、起读模式和文件身份不变。移除采集项会清理该内存记录。默认 `end` 模式下，冷重启仍可能跳过首次确认前的内容。详见[处理链设计、样例和重启边界](../docs/issue-1562-log-processors-plan.md)。

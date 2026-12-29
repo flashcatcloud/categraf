@@ -16,7 +16,7 @@ import (
 	"time"
 
 	logsconfig "flashcat.cloud/categraf/config/logs"
-	"flashcat.cloud/categraf/logs/message"
+	"flashcat.cloud/categraf/logs/level"
 )
 
 // StructuredLog is the result of parsing one structured log line.
@@ -191,22 +191,7 @@ func parseSpringBootText(line []byte) *StructuredLog {
 func statusFromLevel(level string) string { return StatusFromLevel(level) }
 
 // StatusFromLevel normalizes application levels for both parsing modes.
-func StatusFromLevel(level string) string {
-	switch strings.ToUpper(strings.TrimSpace(level)) {
-	case "TRACE", "DEBUG":
-		return message.StatusDebug
-	case "INFO":
-		return message.StatusInfo
-	case "WARN", "WARNING":
-		return message.StatusWarning
-	case "ERROR":
-		return message.StatusError
-	case "FATAL", "CRITICAL":
-		return message.StatusCritical
-	default:
-		return ""
-	}
-}
+func StatusFromLevel(value string) string { return level.Normalize(value) }
 
 func rawString(raw map[string]json.RawMessage, key string) string {
 	value, ok := raw[key]

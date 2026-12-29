@@ -82,6 +82,7 @@ type Tailer struct {
 	decodedOffsetMu sync.Mutex
 
 	mu                 sync.Mutex
+	podChanged         chan struct{}
 	starting           bool
 	started            bool
 	completed          bool
@@ -240,6 +241,39 @@ func (t *Tailer) refreshPodSource(next *logsconfig.LogSource) {
 	next.Status.Success()
 	next.AddInput(t.file.Path)
 	t.source.Store(next)
+	if t.podChanged != nil {
+		close(t.podChanged)
+		t.podChanged = nil
+	}
+}
+
+// A metadata update removes the old source before resolving its replacement.
+// Wait across that gap for a valid source. If none arrives, the next scan
+// stops the tailer and unconfirmed data remains eligible for replay.
+func (t *Tailer) awaitSource() *logsconfig.LogSource {
+	for {
+		src := t.source.Load()
+		if !src.PodRetired() {
+			return src
+		}
+		t.mu.Lock()
+		if t.source.Load() != src {
+			t.mu.Unlock()
+			continue
+		}
+		if t.podChanged == nil {
+			t.podChanged = make(chan struct{})
+		}
+		changed := t.podChanged
+		t.mu.Unlock()
+		select {
+		case <-changed:
+		case <-t.stopReadCh:
+			return nil
+		case <-t.forceStopCtx.Done():
+			return nil
+		}
+	}
 }
 
 // resumeOffset returns 0 instead of a recorded offset that belongs to another
@@ -545,7 +579,7 @@ func (t *Tailer) shouldStopReading() bool {
 		return true
 	default:
 	}
-	return t.forceStopCtx.Err() != nil
+	return t.forceStopCtx.Err() != nil || t.awaitSource() == nil
 }
 
 func (t *Tailer) onCloseTimeout() {
@@ -710,7 +744,11 @@ func (t *Tailer) forwardMessages() {
 	}()
 	for output := range t.decoder.OutputChan {
 		decoderOutputBytes += int64(output.RawDataLen)
-		if !discarding && t.forceStopCtx.Err() != nil {
+		var source *logsconfig.LogSource
+		if !discarding && t.forceStopCtx.Err() == nil {
+			source = t.awaitSource()
+		}
+		if source == nil {
 			discarding = true
 		}
 		if discarding {
@@ -736,7 +774,7 @@ func (t *Tailer) forwardMessages() {
 			continue
 		}
 
-		origin := message.NewOrigin(t.source.Load())
+		origin := message.NewOrigin(source)
 		origin.Identifier = identifier
 		origin.Offset = strconv.FormatInt(offset, 10)
 		origin.FileID = t.fileID

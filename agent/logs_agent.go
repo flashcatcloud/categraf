@@ -206,11 +206,13 @@ func (la *LogsAgent) Start() error {
 		source := coreconfig.NewLogSourceWithGlobalTags(c.Name, &c)
 		id := c.StableID()
 		if counts[id] > 1 && processed[id] {
+			la.files.PauseSource(&c)
 			reportPipelineError("item."+id, fmt.Errorf("duplicate source ID"))
 			continue
 		}
 		if err := c.Validate(); err != nil {
 			if c.HasProcessors() {
+				la.files.PauseSource(&c)
 				reportPipelineError("item."+id, err)
 			} else {
 				logx.Warnf("Invalid logs configuration: %v", err)
@@ -223,6 +225,7 @@ func (la *LogsAgent) Start() error {
 			if err != nil {
 				source = la.chains.Fallback(&c, la.previous[id])
 				if source == nil {
+					la.files.PauseSource(&c)
 					reportPipelineError("item."+id, fmt.Errorf("%w (paused)", err))
 					continue
 				}

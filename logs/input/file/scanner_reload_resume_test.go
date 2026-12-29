@@ -203,3 +203,45 @@ func expectLines(t *testing.T, output chan *message.Message, ack func(*message.M
 		}
 	}
 }
+
+// A paused item may span multiple reloads. Only the same configured source
+// without an acknowledged offset should retain its original start.
+func TestPausedStartOwnership(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.log")
+	cfg := logsconfig.LogsConfig{Type: logsconfig.FileType, Name: "app", Path: path}
+	id := "file:" + path
+	first := &Scanner{starts: map[string]fileStart{path: {id: id, source: sourceIdentity(&cfg), offset: 42}}}
+	for _, tc := range []struct {
+		name string
+		edit func(*logsconfig.LogsConfig)
+		ack  string
+		keep bool
+	}{
+		{"same", func(c *logsconfig.LogsConfig) { c.TailingMode = "end" }, "", true},
+		{"renamed", func(c *logsconfig.LogsConfig) { c.Name = "other" }, "", false},
+		{"repointed", func(c *logsconfig.LogsConfig) { c.Path += ".new" }, "", false},
+		{"mode changed", func(c *logsconfig.LogsConfig) { c.TailingMode = "beginning" }, "", false},
+		{"deleted", nil, "", false},
+		{"confirmed", func(c *logsconfig.LogsConfig) {}, "64", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			previous := first
+			for range 2 {
+				paused := NewScanner(logsconfig.NewLogSources(), 1, 1000, 5, newTestPipelineProvider(), newTestRegistry(), time.Millisecond, false, time.Second, time.Second)
+				paused.Resume(previous, nil)
+				if tc.edit != nil {
+					item := cfg
+					tc.edit(&item)
+					paused.PauseSource(&item)
+				}
+				paused.Stop()
+				previous = paused
+			}
+			next := &Scanner{}
+			next.Resume(previous, map[string]auditor.RegistryEntry{id: {Offset: tc.ack}})
+			if start, ok := next.resume[path]; ok != tc.keep || ok && start.offset != 42 {
+				t.Fatalf("unexpected resume: %+v", next.resume)
+			}
+		})
+	}
+}
