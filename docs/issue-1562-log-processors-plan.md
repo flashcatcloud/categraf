@@ -440,7 +440,7 @@ categraf logs test --configs conf --item 0 --sample sample.log --format json
 
 ### 6.2 P2 · 多目的地、持久化缓冲与高级计算（需独立 RFC 评估）
 
-1. **多目的地复制与分流**：
+1. **多目的地复制与分流**（[P2 独立提案与 ACK 验证](issue-1562-log-processors-p2-plan.md)）：
    - 引入命名 `outputs` 注册表，支持单条处理链向多个 sink 复制或按条件分流；
    - 必须同步设计**多 sink ACK 协调机制**（例如基于引用计数/最小水位线通知 `auditor`），明确“全部成功才推进”还是“仅主目的地推进”。
 2. **磁盘缓冲与失败重放**：

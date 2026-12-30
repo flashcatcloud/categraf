@@ -32,6 +32,7 @@ type batchStrategy struct {
 	wait               time.Duration
 	limit, size, bytes int
 	submit             submission
+	multi              *multiOutput
 	*deliveryState
 	flush   chan chan struct{}
 	stopped chan struct{}
@@ -78,6 +79,7 @@ func (s *batchStrategy) Flush(ctx context.Context) {
 type pendingBatch struct {
 	entries []*message.Message
 	receipt <-chan error
+	copies  []outputReceipt
 }
 
 // One owner handles input, timers, flushes and commits. A completed batch still
@@ -88,25 +90,40 @@ func (s *batchStrategy) Send(in, out chan *message.Message, send func([]byte) er
 	defer sends.Wait()
 	var tick <-chan time.Time
 	var buffer *MessageBuffer
-	if s.submit == nil {
+	async := s.submit != nil || s.multi != nil
+	if !async {
 		timer := time.NewTicker(s.wait)
 		defer timer.Stop()
 		tick = timer.C
 		buffer = NewMessageBuffer(s.size, s.bytes)
 	}
 	var pending []pendingBatch
+	var first int
+	queued := func() int { return len(pending) - first }
 	var entries []*message.Message
 	var sequence uint64
 	var failed bool
-	commit := func(err error) {
+	commit := func(err error, ok bool) {
 		select {
 		case <-s.abort:
 			failed = true
 			return
 		default:
 		}
-		head := pending[0]
-		if s.submit != nil && err != nil && client.IsRetryable(err) {
+		head := &pending[first]
+		if len(head.copies) > 0 {
+			if !ok {
+				err = errMissingReceipt
+			}
+			err = head.copies[0].retry(err, head.entries[0].Content, s.abort)
+			if err == nil && len(head.copies) > 1 {
+				// Keep this slot at the head while accepting further input
+				// up to the window limit.
+				head.copies = head.copies[1:]
+				head.receipt = head.copies[0].done
+				return
+			}
+		} else if s.submit != nil && err != nil && client.IsRetryable(err) {
 			// Retry via the main destination's normal backoff path, waiting for
 			// the real success callback before releasing this slot.
 			err = send(head.entries[0].Content)
@@ -124,15 +141,22 @@ func (s *batchStrategy) Send(in, out chan *message.Message, send func([]byte) er
 			case out <- m:
 			}
 		}
-		pending[0] = pendingBatch{}
-		pending = pending[1:]
+		pending[first] = pendingBatch{}
+		first++
+		// Reuse the queue storage. Move at most one live slot per freed
+		// slot on average, even if the window never drains completely.
+		if first >= queued() {
+			n := copy(pending, pending[first:])
+			clear(pending[n:])
+			pending, first = pending[:n], 0
+		}
 	}
 	waitHead := func() {
 		select {
 		case <-s.abort:
 			failed = true
-		case err := <-pending[0].receipt:
-			commit(err)
+		case err, ok := <-pending[first].receipt:
+			commit(err, ok)
 		}
 	}
 	// A closed receipt represents a local completion, never an empty request.
@@ -142,7 +166,7 @@ func (s *batchStrategy) Send(in, out chan *message.Message, send func([]byte) er
 		if len(entries) == 0 || failed {
 			return
 		}
-		if len(pending) >= s.limit {
+		for queued() >= s.limit {
 			waitHead()
 			if failed {
 				return
@@ -150,10 +174,15 @@ func (s *batchStrategy) Send(in, out chan *message.Message, send func([]byte) er
 		}
 		b := pendingBatch{entries: entries, receipt: local}
 		entries = nil
-		if s.submit != nil {
+		if async {
 			sequence++
 			if m := b.entries[0]; !m.Dropped {
-				b.receipt = s.submit(sequence, m.Content)
+				if s.multi != nil {
+					b.copies = s.multi.submit(sequence, m)
+					b.receipt = firstReceipt(b.copies)
+				} else {
+					b.receipt = s.submit(sequence, m.Content)
+				}
 			}
 		} else if !buffer.IsEmpty() {
 			payload := s.serializer.Serialize(buffer.GetMessages())
@@ -164,8 +193,8 @@ func (s *batchStrategy) Send(in, out chan *message.Message, send func([]byte) er
 			go func() { defer sends.Done(); done <- send(payload) }()
 		}
 		pending = append(pending, b)
-		if b.receipt == local && len(pending) == 1 {
-			commit(nil)
+		if b.receipt == local && queued() == 1 {
+			commit(nil, true)
 		}
 	}
 	add := func(m *message.Message) {
@@ -173,7 +202,7 @@ func (s *batchStrategy) Send(in, out chan *message.Message, send func([]byte) er
 			m.Origin.LogSource.LatencyStats.Add(m.GetLatency())
 		}
 		checkSize(m, s.bytes)
-		if s.submit != nil {
+		if async {
 			entries = []*message.Message{m}
 			dispatch()
 			return
@@ -189,24 +218,24 @@ func (s *batchStrategy) Send(in, out chan *message.Message, send func([]byte) er
 	}
 	drain := func() {
 		dispatch()
-		for len(pending) > 0 && !failed {
+		for queued() > 0 && !failed {
 			waitHead()
 		}
 	}
 	for !failed {
-		if len(pending) >= s.limit {
+		if queued() >= s.limit {
 			waitHead()
 			continue
 		}
 		var head <-chan error
-		if len(pending) > 0 {
-			head = pending[0].receipt
+		if queued() > 0 {
+			head = pending[first].receipt
 		}
 		select {
 		case <-s.abort:
 			failed = true
-		case err := <-head:
-			commit(err)
+		case err, ok := <-head:
+			commit(err, ok)
 		case m, ok := <-in:
 			if !ok {
 				drain()
