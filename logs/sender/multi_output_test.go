@@ -9,6 +9,8 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	"flashcat.cloud/categraf/logs/client"
 	"flashcat.cloud/categraf/logs/message"
 )
@@ -35,6 +37,7 @@ func TestMultiOutputConfig(t *testing.T) {
 }
 
 func TestMultiOutputOrder(t *testing.T) {
+	initial, commits := testutil.ToFloat64(inFlight), testutil.ToFloat64(delivered)
 	synctest.Test(t, func(t *testing.T) {
 		abort := make(chan struct{})
 		defer close(abort)
@@ -81,11 +84,17 @@ func TestMultiOutputOrder(t *testing.T) {
 		c <- nil
 		a <- nil
 		synctest.Wait()
+		if testutil.ToFloat64(inFlight) != initial+4 || testutil.ToFloat64(delivered) != commits {
+			t.Fatal("incorrect in-flight or committed metrics")
+		}
 		if len(out) != 0 || len(in) != 1 || len(c) != 1 || len(a) != 0 {
 			t.Fatal("partial ACK advanced the window")
 		}
 		b <- nil
 		synctest.Wait()
+		if testutil.ToFloat64(inFlight) != initial || testutil.ToFloat64(delivered) != commits+2 {
+			t.Fatal("markers or copies counted as logical commits")
+		}
 		for i, offset := range []string{"10", "20", "30", "40", "50"} {
 			m := <-out
 			if m.Origin.Offset != offset || m.Dropped != (i == 1 || i == 2 || i == 4) {
@@ -145,6 +154,7 @@ func TestMultiOutputFlush(t *testing.T) {
 func TestMultiOutputFailure(t *testing.T) {
 	for _, mode := range []string{"empty", "unknown", "nil", "closed", "permanent", "canceled", "retry", "abort"} {
 		t.Run(mode, func(t *testing.T) {
+			initial, pauses, retries := testutil.ToFloat64(inFlight), testutil.ToFloat64(paused), testutil.ToFloat64(retried)
 			synctest.Test(t, func(t *testing.T) {
 				abort := make(chan struct{})
 				defer func() {
@@ -211,6 +221,12 @@ func TestMultiOutputFailure(t *testing.T) {
 				<-done
 				if mode == "abort" {
 					receipt <- nil // late callback after forced shutdown
+				}
+				if mode != "abort" {
+					pauses++
+				}
+				if testutil.ToFloat64(inFlight) != initial || testutil.ToFloat64(paused) != pauses || testutil.ToFloat64(retried) != retries+float64(attempts) {
+					t.Fatal("incorrect shutdown, pause or retry metrics")
 				}
 				if len(out) != 0 || (mode == "retry" && attempts != 2) || (mode != "retry" && attempts != 0) {
 					t.Fatal("unexpected commits or retries", len(out), attempts)

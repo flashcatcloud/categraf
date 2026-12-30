@@ -1,12 +1,12 @@
 # Issue 1562 P1 设计方案：格式覆盖、链复用、采样与受控路由
 
 - 日期：2026-12-29
-- 状态：P1 设计方案评审中（仅文档，不含代码实现）
+- 进度：[方案 #1567](https://github.com/flashcatcloud/categraf/pull/1567)、[M1 #1568](https://github.com/flashcatcloud/categraf/pull/1568)、[M2 #1569](https://github.com/flashcatcloud/categraf/pull/1569)、[M3 #1570](https://github.com/flashcatcloud/categraf/pull/1570) 均已合入。多目的地交付见 [P2 方案](issue-1562-log-processors-p2-plan.md)。
 - 代码基线：`a10bc3e4`（已合入 P0 [PR #1566](https://github.com/flashcatcloud/categraf/pull/1566)）
 - 关联需求：[Issue #1562：【Feature】为日志采集增加可配置的解析、字段处理和条件过滤](https://github.com/flashcatcloud/categraf/issues/1562)
 - 前置方案：[P0 设计与演进方案](issue-1562-log-processors-plan.md)
 
-本文基于已合入的 P0 实现（`a10bc3e4`），给出 P1 阶段的施工级设计草案，覆盖**更多解析格式、处理链组合复用、静态字典与条件采样、白名单受控 Topic 路由（支持 Kafka 与 HTTP）、失败事件元数据隔离输出（DLQ）**。本文仅包含设计文档，不代表代码已实现。
+本文基于已合入的 P0 实现（`a10bc3e4`），给出 P1 阶段的施工级设计草案，覆盖**更多解析格式、处理链组合复用、静态字典与条件采样、白名单受控 Topic 路由（支持 Kafka 与 HTTP）、失败事件元数据隔离输出（DLQ）**。下文保留设计时的范围划分，当前使用方式见[日志采集说明](../logs/README.md)。
 
 ---
 

@@ -331,6 +331,9 @@ func (l *Launcher) getSource(pod *kubernetes.Pod, container kubernetes.Container
 	if err != nil {
 		return nil, err
 	}
+	if chain.HasDelivery() {
+		return nil, fmt.Errorf("delivery is restricted to administrator-configured files")
+	}
 	source := coreconfig.NewLogSourceWithGlobalTags(l.getSourceName(pod, container), cfg)
 	source.Pipeline = chain
 	return source, nil

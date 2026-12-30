@@ -128,6 +128,8 @@ type step struct {
 	dropError, bodyPolicy bool
 }
 type Pipeline struct {
+	delivery                 map[string]uint8
+	defaultTopic             string
 	allowed                  TopicSet
 	routeTopics              []string
 	dlqTopic                 string

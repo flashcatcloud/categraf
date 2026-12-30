@@ -93,6 +93,7 @@ func (r outputReceipt) retry(err error, payload []byte, abort <-chan struct{}) e
 		case <-abort:
 			return context.Canceled
 		default:
+			retried.Inc()
 			err = r.output.Send(payload)
 		}
 	}

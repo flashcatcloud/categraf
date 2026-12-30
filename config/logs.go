@@ -24,6 +24,7 @@ const (
 
 type (
 	Logs struct {
+		Outputs               map[string]pipeline.Spec     `toml:"outputs" yaml:"outputs" json:"outputs,omitempty"`
 		Fragments             map[string]pipeline.Spec     `toml:"fragments" yaml:"fragments" json:"fragments,omitempty"`
 		Pipelines             map[string]pipeline.Spec     `toml:"pipelines" yaml:"pipelines" json:"pipelines,omitempty"`
 		APIKey                string                       `json:"api_key" toml:"api_key" yaml:"api_key"`
@@ -141,6 +142,27 @@ func FileScanPeriod() int {
 		return 10
 	}
 	return c.Logs.ScanPeriod
+}
+
+// CompilePipelines is shared by live ingestion and the offline preview.
+// Invalid outputs only disable the named entries that depend on delivery.
+func (l Logs) CompilePipelines(proto bool) *logsconfig.Pipelines {
+	needed := l.Outputs != nil
+	for _, spec := range l.Pipelines {
+		if _, ok := spec["delivery"]; ok {
+			needed = true
+		}
+	}
+	var outputs *logsconfig.OutputRegistry
+	var err error
+	if needed {
+		if l.SendType != "kafka" || proto || l.BatchConcurrence <= 0 || l.BatchMaxContentSize < 0 || l.BatchMaxContentSize > logsconfig.DeliveryBudget {
+			err = fmt.Errorf("delivery requires async Kafka JSON and a record limit of at most 64 MiB")
+		} else {
+			outputs, err = logsconfig.NewOutputRegistry(l.Outputs, l.SendTo, l.Topic)
+		}
+	}
+	return logsconfig.NewDeliveryPipelines(l.Pipelines, l.Fragments, l.SendType, proto, l.BatchMaxContentSize, outputs, err)
 }
 
 // Validate checks top-level logs configuration values when logs collection is enabled.
