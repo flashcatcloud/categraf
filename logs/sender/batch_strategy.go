@@ -4,12 +4,12 @@ package sender
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"flashcat.cloud/categraf/logs/client"
 	"flashcat.cloud/categraf/logs/message"
 	"flashcat.cloud/categraf/logs/util"
 	"flashcat.cloud/categraf/pkg/logx"
@@ -51,8 +51,8 @@ func NewBatchStrategy(serializer Serializer, wait time.Duration, concurrent, siz
 }
 
 // NewAsyncStrategy assigns an ordered slot before waiting for a broker receipt.
-func NewAsyncStrategy(limit int, submit submission, abort <-chan struct{}) Strategy {
-	return &batchStrategy{limit: max(1, limit), submit: submit, deliveryState: newDeliveryState(abort), flush: make(chan chan struct{}), stopped: make(chan struct{})}
+func NewAsyncStrategy(limit, maxBytes int, submit submission, abort <-chan struct{}) Strategy {
+	return &batchStrategy{limit: max(1, limit), bytes: maxBytes, submit: submit, deliveryState: newDeliveryState(abort), flush: make(chan chan struct{}), stopped: make(chan struct{})}
 }
 
 func (s *batchStrategy) Flush(ctx context.Context) {
@@ -106,7 +106,7 @@ func (s *batchStrategy) Send(in, out chan *message.Message, send func([]byte) er
 		default:
 		}
 		head := pending[0]
-		if err != nil && s.submit != nil && !errors.Is(err, context.Canceled) {
+		if s.submit != nil && err != nil && client.IsRetryable(err) {
 			// Retry via the main destination's normal backoff path, waiting for
 			// the real success callback before releasing this slot.
 			err = send(head.entries[0].Content)
@@ -172,15 +172,11 @@ func (s *batchStrategy) Send(in, out chan *message.Message, send func([]byte) er
 		if m.Origin != nil && m.Origin.LogSource != nil {
 			m.Origin.LogSource.LatencyStats.Add(m.GetLatency())
 		}
+		checkSize(m, s.bytes)
 		if s.submit != nil {
 			entries = []*message.Message{m}
 			dispatch()
 			return
-		}
-		if len(m.Content) > s.bytes {
-			oversized.WithLabelValues("too_large").Inc()
-			logx.Errorf("log exceeds batch limit (%d > %d), dropping", len(m.Content), s.bytes)
-			m.Content, m.ExtraFields, m.Exported, m.Dropped = nil, nil, nil, true
 		}
 		if !m.Dropped && !buffer.AddMessage(m) {
 			dispatch()
@@ -232,6 +228,17 @@ func (s *batchStrategy) Send(in, out chan *message.Message, send func([]byte) er
 	}
 	// Forced shutdown must unblock a processor stuck on its output channel.
 	for range in {
+	}
+}
+
+// Check the final encoded record before either a Kafka submit or HTTP
+// batching. Keep the origin in the queue as an ordered local completion.
+func checkSize(m *message.Message, limit int) {
+	if limit > 0 && len(m.Content) > limit {
+		oversized.WithLabelValues("too_large").Inc()
+		logx.Errorf("log exceeds batch limit (%d > %d), dropping", len(m.Content), limit)
+		m.Content, m.ExtraFields, m.Exported, m.Dropped = nil, nil, nil, true
+		m.TargetTopic, m.DLQ = "", nil
 	}
 }
 

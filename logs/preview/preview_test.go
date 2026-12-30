@@ -213,3 +213,55 @@ func TestFragmentExamples(t *testing.T) {
 		}
 	}
 }
+
+func TestRouteAndDeadLetterPreview(t *testing.T) {
+	var configText strings.Builder
+	for _, doc := range []struct{ file, entry string }{
+		{"../README.md", "logs.pipelines.app_routing"},
+		{"../../docs/issue-1562-log-processors-p1-plan.md", "logs.pipelines.nginx_dissect"},
+		{"../../docs/issue-1562-log-processors-p1-plan.md", "logs.fragments.base_logfmt"},
+	} {
+		data, err := os.ReadFile(doc.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		block := regexp.MustCompile("(?s)```toml\\s+(\\[" + regexp.QuoteMeta(doc.entry) + "\\].*?)```").FindSubmatch(data)
+		if block == nil {
+			t.Fatal(doc.entry)
+		}
+		configText.Write(block[1])
+		configText.WriteByte('\n')
+	}
+	for _, mode := range []string{"http", "kafka"} {
+		dir := t.TempDir()
+		conf := "[logs]\nsend_type='" + mode + "'\ntopic='cluster'\napi_key='SECRET'\n" + configText.String()
+		if err := os.WriteFile(filepath.Join(dir, "logs.toml"), []byte(conf), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct{ selector, line, topic, kind string }{
+			{"--item 0", `{"msg":"ok","token":"SECRET"}`, "app", ""},
+			{"--pipeline app_routing", `{"msg":"ok","token":"SECRET"}`, "cluster", ""},
+			{"--pipeline app_routing", `{"msg":"failed","lvl":"ERROR","token":"SECRET"}`, "app-alerts", ""},
+			{"--pipeline app_routing", "SECRET", "app-dlq", "parse_error"},
+			{"--pipeline payment_logfmt", "msg=one msg=two token=SECRET", "payment-dlq", "parse_error"},
+			{"--pipeline nginx_dissect", `127.0.0.1 - - [24/Dec/2026:09:00:00 +0800] "GET /api HTTP/1.1" 503 12 123.5`, "nginx-error", ""},
+		} {
+			var out, diag bytes.Buffer
+			args := append([]string{"test", "--configs", dir, "--verbose"}, strings.Fields(tc.selector)...)
+			code := Run(args, strings.NewReader(tc.line), &out, &diag)
+			if code != 0 || strings.Contains(out.String()+diag.String(), "SECRET") {
+				t.Fatalf("%s %s code=%d trace=%q", mode, tc.selector, code, diag.String())
+			}
+			var record map[string]any
+			if err := json.Unmarshal(out.Bytes(), &record); err != nil || record["topic"] != tc.topic || (record["msg_key"] != nil) != (mode == "kafka") {
+				t.Fatal(err, record)
+			}
+			if tc.kind != "" && (record["dlq_error_kind"] != tc.kind || record["message"] != "" || !strings.Contains(diag.String(), "dlq=true")) {
+				t.Fatal(record, diag.String())
+			}
+			if tc.topic == "payment-dlq" && !strings.Contains(fmt.Sprint(record["dlq_step_path"]), "use(base_logfmt)/step[0](id=parse)") {
+				t.Fatal(record)
+			}
+		}
+	}
+}

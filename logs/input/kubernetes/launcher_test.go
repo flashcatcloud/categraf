@@ -133,7 +133,7 @@ func TestGetSourceProcessingRulesAnnotation(t *testing.T) {
 
 func TestProcessorAnnotations(t *testing.T) {
 	fragments := map[string]pipeline.Spec{"base": {"processors": []pipeline.Spec{{"type": "json"}}}}
-	chains := logsconfig.NewPipelinesWithFragments(map[string]pipeline.Spec{"ok": {"processors": []pipeline.Spec{{"type": "use", "fragment": "base"}}}}, fragments, "http", false, 0)
+	chains := logsconfig.NewPipelinesWithFragments(map[string]pipeline.Spec{"ok": {"allowed_topics": []string{"allowed"}, "processors": []pipeline.Spec{{"type": "use", "fragment": "base"}}}}, fragments, "http", false, 0)
 	ctr := kubernetes.ContainerStatus{Name: "app", ID: "containerd://abc123"}
 	for _, all := range []bool{true, false} {
 		l := &Launcher{collectAll: all, serviceNameFunc: ServiceNameFromTags, kubeutil: fakeKubeUtil{}, chains: chains}
@@ -152,6 +152,11 @@ func TestProcessorAnnotations(t *testing.T) {
 		const key = "categraf/logs.stdout.app.pipeline"
 		a[key] = "ok"
 		check(true)
+		a[AnnotationTopicKey] = "bad"
+		check(false)
+		a[AnnotationTopicKey] = "allowed"
+		check(true)
+		delete(a, AnnotationTopicKey)
 		a[AnnotationLogFormatKey] = "logstash"
 		check(false)
 		delete(a, AnnotationLogFormatKey)

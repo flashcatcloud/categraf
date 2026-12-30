@@ -133,7 +133,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 			if traceErr != nil {
 				return 1
 			}
-			if _, err := fmt.Fprintf(stderr, "line %d result=%s dropped=%t\n", line, result, m.Dropped); err != nil {
+			if _, err := fmt.Fprintf(stderr, "line %d result=%s dropped=%t dlq=%t\n", line, result, m.Dropped, m.DLQ != nil); err != nil {
 				return 1
 			}
 		}

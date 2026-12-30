@@ -18,7 +18,7 @@ func (c *LogsConfig) StableID() string {
 }
 
 func (c *LogsConfig) inline() bool {
-	return c.Pipelines != nil || c.Processors != nil || c.Sensitive != nil || c.Export != nil || c.MaxDepth != 0 || c.MaxFields != 0 || c.MaxOutputBytes != 0
+	return c.AllowedTopics != nil || c.DeadLetter != nil || c.Pipelines != nil || c.Processors != nil || c.Sensitive != nil || c.Export != nil || c.MaxDepth != 0 || c.MaxFields != 0 || c.MaxOutputBytes != 0
 }
 
 func (c *LogsConfig) HasProcessors() bool {
@@ -30,6 +30,7 @@ type Pipelines struct {
 	limit     int
 	chains    map[string]*pipeline.Pipeline
 	fragments map[string]pipeline.Spec
+	specs     map[string]pipeline.Spec
 	Errors    map[string]error
 }
 
@@ -41,7 +42,7 @@ func NewPipelinesWithFragments(specs, fragments map[string]pipeline.Spec, transp
 	if proto {
 		transport = "proto"
 	}
-	r := &Pipelines{fragments: fragments, transport: transport, limit: limit, chains: make(map[string]*pipeline.Pipeline), Errors: make(map[string]error)}
+	r := &Pipelines{specs: specs, fragments: fragments, transport: transport, limit: limit, chains: make(map[string]*pipeline.Pipeline), Errors: make(map[string]error)}
 	for name, s := range specs {
 		p, err := pipeline.CompileWithFragments(s, fragments, limit)
 		if _, exists := fragments[name]; exists {
@@ -60,6 +61,14 @@ func NewPipelinesWithFragments(specs, fragments map[string]pipeline.Spec, transp
 }
 
 func (r *Pipelines) Bind(c *LogsConfig) (*pipeline.Pipeline, error) {
+	p, err := r.bind(c)
+	if err == nil && p != nil && !p.AllowsTopic(c.Topic) {
+		return nil, fmt.Errorf("item.topic is not in allowed_topics")
+	}
+	return p, err
+}
+
+func (r *Pipelines) bind(c *LogsConfig) (*pipeline.Pipeline, error) {
 	if !c.HasProcessors() {
 		return nil, nil
 	}
@@ -99,6 +108,12 @@ func (r *Pipelines) Bind(c *LogsConfig) (*pipeline.Pipeline, error) {
 		}
 		s["processors"] = steps
 	}
+	if c.AllowedTopics != nil {
+		s["allowed_topics"] = c.AllowedTopics
+	}
+	if c.DeadLetter != nil {
+		s["dead_letter"] = c.DeadLetter
+	}
 	if c.Sensitive != nil {
 		s["sensitive"] = *c.Sensitive
 	}
@@ -120,6 +135,23 @@ func (r *Pipelines) Fallback(c *LogsConfig, old *LogSource) *LogSource {
 	if c.Pipeline != "" && r.chains[c.Pipeline] == nil && r.Errors[c.Pipeline] == nil {
 		return nil
 	}
+	// Parse the new entry policy even if a referenced fragment failed.
+	if r.transport != "http" && r.transport != "kafka" || c.InvalidProcessorKey != "" {
+		return nil
+	}
+	spec := pipeline.Spec{}
+	if c.Pipeline != "" {
+		if c.inline() {
+			return nil
+		}
+		spec = r.specs[c.Pipeline]
+	} else if c.AllowedTopics != nil {
+		spec["allowed_topics"] = c.AllowedTopics
+	}
+	next, err := pipeline.ParseTopics(spec)
+	if err != nil || !old.Pipeline.CanReuse(next, old.Config.Topic) {
+		return nil
+	}
 	// A failed composition may hide a newly sensitive dependency. Never
 	// resume plaintext when the expanded policy could not be verified.
 	if !old.Pipeline.Sensitive {
@@ -132,7 +164,7 @@ func (r *Pipelines) Fallback(c *LogsConfig, old *LogSource) *LogSource {
 			}
 		}
 	}
-	if !old.Pipeline.Sensitive && (c.InvalidProcessorKey != "" || c.Sensitive != nil && *c.Sensitive || c.Pipeline != "" && (r.Errors[c.Pipeline] != nil || r.chains[c.Pipeline].Sensitive)) {
+	if !old.Pipeline.Sensitive && (c.Sensitive != nil && *c.Sensitive || c.Pipeline != "" && (r.Errors[c.Pipeline] != nil || r.chains[c.Pipeline].Sensitive)) {
 		return nil
 	}
 	snapshot := NewLogSource(old.Name, old.Config)

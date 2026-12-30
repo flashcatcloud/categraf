@@ -7,6 +7,8 @@
 
 package client
 
+import "errors"
+
 // RetryableError represents an error that can occur when sending a payload.
 type RetryableError struct {
 	err error
@@ -17,6 +19,13 @@ func NewRetryableError(err error) *RetryableError {
 	return &RetryableError{
 		err: err,
 	}
+}
+
+func (e *RetryableError) Unwrap() error { return e.err }
+
+func IsRetryable(err error) bool {
+	var retry *RetryableError
+	return errors.As(err, &retry)
 }
 
 // RetryableError returns the message of the error.

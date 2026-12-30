@@ -125,7 +125,7 @@ func (s *Sender) send(payload []byte) error {
 	for {
 		err := s.destinations.Main.Send(payload)
 		if err != nil {
-			if _, ok := err.(*client.RetryableError); ok {
+			if client.IsRetryable(err) {
 				// could not send the payload because of a client issue,
 				// let's retry
 				continue

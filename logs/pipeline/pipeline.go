@@ -63,9 +63,9 @@ func NewPipeline(outputChan chan *message.Message, processingRules []*logsconfig
 			additionals = append(additionals, d)
 		}
 		destinations = client.NewDestinations(main, additionals)
-		strategy = sender.NewStreamStrategy(destinationsContext.Context().Done())
+		strategy = sender.NewStreamStrategy(destinationsContext.Context().Done(), endpoints.BatchMaxContentSize)
 		if main.IsAsync() && len(additionals) == 0 {
-			strategy = sender.NewAsyncStrategy(max(256, endpoints.BatchMaxSize), main.Submit, destinationsContext.Context().Done())
+			strategy = sender.NewAsyncStrategy(max(256, endpoints.BatchMaxSize), endpoints.BatchMaxContentSize, main.Submit, destinationsContext.Context().Done())
 		}
 		encoder = processor.NewJSONEncoder(coreconfig.Config.Load().Logs)
 	case "tcp":
@@ -75,7 +75,7 @@ func NewPipeline(outputChan chan *message.Message, processingRules []*logsconfig
 			additionals = append(additionals, tcp.NewDestination(endpoint, endpoints.UseProto, destinationsContext))
 		}
 		destinations = client.NewDestinations(main, additionals)
-		strategy = sender.NewStreamStrategy(destinationsContext.Context().Done())
+		strategy = sender.NewStreamStrategy(destinationsContext.Context().Done(), 0)
 		encoder = processor.RawEncoder
 	default:
 		return nil, fmt.Errorf("unsupported endpoint type: %s", endpoints.Type)

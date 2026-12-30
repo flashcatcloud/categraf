@@ -40,7 +40,6 @@ type Destination struct {
 	topic   string
 	brokers []string
 
-	apiKey              string
 	contentType         string
 	contentEncoding     ContentEncoding
 	client              Producer
@@ -178,7 +177,6 @@ func newDestination(endpoint logsconfig.Endpoint, contentType string, destinatio
 	d := &Destination{
 		topic:               endpoint.Topic,
 		brokers:             brokers,
-		apiKey:              endpoint.APIKey,
 		contentType:         contentType,
 		contentEncoding:     buildContentEncoding(endpoint),
 		client:              c,
@@ -251,9 +249,11 @@ func (d *Destination) prepare(payload []byte) (*sarama.ProducerMessage, error) {
 	if data.Topic != "" {
 		topic = data.Topic
 	}
-	msgKey := d.apiKey
-	if data.MsgKey != "" {
-		msgKey = data.MsgKey
+	// The JSON encoder supplies a per-source key. Legacy payloads must
+	// never expose transport credentials as Kafka record keys.
+	msgKey := data.MsgKey
+	if msgKey == "" {
+		msgKey = topic
 	}
 	return NewBuilder().WithMessage(msgKey, encodedPayload).WithTopic(topic).build()
 }
@@ -272,17 +272,32 @@ func (d *Destination) unconditionalSend(payload []byte) (err error) {
 			return ctx.Err()
 		}
 	} else {
-		err = d.client.Send(msg)
+		err = deliveryError(d.client.Send(msg))
 	}
-	if err != nil {
-		logx.Warn("kafka delivery failed, retrying")
-		if errors.Is(ctx.Err(), context.Canceled) {
-			return ctx.Err()
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
+}
+
+// Classify both sync returns and asynchronous receipts before the sender
+// decides whether to retry. Permanent refusals block the ordered commit head.
+func deliveryError(err error) error {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return err
+	}
+	var code sarama.KError
+	if errors.As(err, &code) {
+		switch code {
+		case sarama.ErrTopicAuthorizationFailed, sarama.ErrClusterAuthorizationFailed,
+			sarama.ErrSASLAuthenticationFailed, sarama.ErrInvalidTopic,
+			sarama.ErrMessageSizeTooLarge, sarama.ErrMessageSetSizeTooLarge,
+			sarama.ErrInvalidMessageSize, sarama.ErrInvalidRequiredAcks,
+			sarama.ErrInvalidRecord, sarama.ErrUnsupportedForMessageFormat:
+			return err
 		}
-		// most likely a network or a connect error, the callee should retry.
-		return client.NewRetryableError(err)
 	}
-	return nil
+	return client.NewRetryableError(err)
 }
 
 // SendAsync sends a payload in background.

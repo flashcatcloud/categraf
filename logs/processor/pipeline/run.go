@@ -10,6 +10,8 @@ import (
 )
 
 type Result struct {
+	targetTopic string
+	ErrorPath   string
 	Body        []byte
 	Status      string
 	Timestamp   time.Time
@@ -21,7 +23,7 @@ type Trace func(index int, id, kind, result string, fields int)
 
 func reserved(k string) bool {
 	switch k {
-	case "message", "status", "timestamp", "agent_hostname", "fcservice", "fcsource", "fctags", "topic", "msg_key":
+	case "message", "status", "timestamp", "agent_hostname", "fcservice", "fcsource", "fctags", "topic", "msg_key", "dlq_error_kind", "dlq_step_path":
 		return true
 	}
 	return false
@@ -136,11 +138,11 @@ func (p *Pipeline) withinLimits(e *event) bool {
 	return fits(e.fields, p.maxDepth, &left) && fits(e.tmp, p.maxDepth, &left)
 }
 
-func (p *Pipeline) failure(kind string) Result {
+func (p *Pipeline) failure(kind, path string) Result {
 	if p.Sensitive {
-		return Result{Drop: "sensitive_guard", Error: kind}
+		return Result{Drop: "sensitive_guard", Error: kind, ErrorPath: path}
 	}
-	return Result{Drop: kind, Error: kind}
+	return Result{Drop: kind, Error: kind, ErrorPath: path}
 }
 
 // Run owns all mutable data for one event. Trace never receives log values.
@@ -153,9 +155,13 @@ func (p *Pipeline) Run(raw []byte, status string, ts time.Time, trace Trace) Res
 func (p *Pipeline) RunWithState(raw []byte, status string, ts time.Time, trace Trace, samples *SampleState) Result {
 	e := &event{samples: samples, fields: map[string]any{}, tmp: map[string]any{}, slots: map[string]any{"@raw": string(raw), "@status": status, "@timestamp": ts}}
 	var r Result
+	bodyPath := "body"
 	for i, s := range p.steps {
 		outcome := "unmatched"
 		if s.match == nil || s.match(e) {
+			if s.bodyPolicy {
+				bodyPath = s.path
+			}
 			outcome = s.apply(e)
 			if !p.withinLimits(e) {
 				outcome = "limit_exceeded"
@@ -179,10 +185,10 @@ func (p *Pipeline) RunWithState(raw []byte, status string, ts time.Time, trace T
 		case "filtered", "unmatched_drop":
 			return Result{Drop: "filtered"}
 		case "timestamp_drop":
-			return p.failure("convert_error")
+			return p.failure("convert_error", s.path)
 		default:
 			if p.Sensitive || s.dropError || outcome == "limit_exceeded" {
-				return p.failure(outcome)
+				return p.failure(outcome, s.path)
 			}
 			r.Error = outcome
 		}
@@ -192,8 +198,9 @@ func (p *Pipeline) RunWithState(raw []byte, status string, ts time.Time, trace T
 	} else if !p.Sensitive {
 		r.Body = raw
 	} else if !e.emptyOK {
-		return p.failure("sensitive_guard")
+		return p.failure("missing_safe_body", bodyPath)
 	}
+	r.targetTopic = e.targetTopic
 	r.Timestamp, _ = e.slots["@timestamp"].(time.Time)
 	r.Status, _ = e.slots["@status"].(string)
 	r.Fields = make(map[string]any)

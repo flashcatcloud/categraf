@@ -46,6 +46,7 @@ func (b *chainBuilder) add(steps []json.RawMessage, stack []string, prefix strin
 		}
 		if c.Type == "standard" && (c.Message != "" || c.Empty != nil && *c.Empty) {
 			b.body = true
+			s.bodyPolicy = true
 		}
 		s.path = prefix + path
 		b.pipeline.steps = append(b.pipeline.steps, s)
