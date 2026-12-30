@@ -372,3 +372,45 @@ echo 'lvl=INFO request=42 method=GET msg=ok token=private' | categraf logs test 
 - `sample` 的 `rate` 取值为 `(0, 1]`，1 全量保留。默认 `counter` 按命中条件的事件累积比例，每个采集项、每个采样步骤独立计数，重建来源后重新计数。例如 `rate = 0.5` 保留第 2、4、6 条。
 - `mode = "hash"` 使用 `xxhash64` 对 `key_field` 采样。命中相同条件的同键日志在相同采样率下决策一致。上例仅采样 INFO，ERROR 全部保留。键缺失或非标量时 `on_missing_key` 默认 `keep`，也支持 `drop` 和 `fallback_counter`。敏感入口禁止从 `@raw` 读取字典或采样键。
 - 采样丢弃计入 `categraf_logs_processor_dropped_total{reason="sampled"}`，不发送正文，仍按发送顺序确认文件位点。
+
+### Topic 路由与死信队列
+
+HTTP 和 Kafka 的 JSON 处理链可以在入口声明 `allowed_topics`。下面的入口将 ERROR 发送到 `app-alerts`，普通记录沿用文件项的 `topic`，未设置时使用全局 `logs.topic`。解析失败的记录只发送一条元数据到 `app-dlq`。
+
+```toml
+[logs.pipelines.app_routing]
+sensitive = true
+allowed_topics = ["app", "app-alerts", "app-dlq"]
+processors = [
+  { id = "decode", type = "json" },
+  { type = "route", rules = [{ when = { field = "lvl", eq = "ERROR" }, topic = "app-alerts" }] },
+  { type = "standard", level = "lvl", message = "msg" },
+]
+
+[logs.pipelines.app_routing.dead_letter]
+enable = true
+mode = "metadata_only"
+topic = "app-dlq"
+include_errors = ["parse_error", "convert_error", "limit_exceeded"]
+
+[[logs.items]]
+type = "file"
+path = "/var/log/orders.json"
+pipeline = "app_routing"
+topic = "app"
+```
+
+```sh
+printf '%s\n' '{"lvl":"ERROR","msg":"timeout"}' 'invalid' | categraf logs test --configs conf --pipeline app_routing --verbose
+```
+
+离线预览的标准输出为实际编码的 JSON，诊断中 `dlq=true` 表示死信。预览静态文件项的默认 Topic 时请改用 `--item` 和对应索引。预览不发送请求、不写位点。
+
+- 入口可以是命名链、内联处理链或文件项的片段组合。片段可含 `route`，由入口统一提供白名单和死信策略。展开后最多一个 `route`，按配置顺序采用第一条命中规则，支持外层 `when`。目标为静态名称，无法通过 `@topic` 或导出字段覆盖。
+- 使用路由或启用死信必须声明非空白名单。规则和死信目标、非空 `item.topic`（含 Pod 注解）都必须在名单内。全局 `logs.topic` 为可信默认值。HTTP 仅改写 JSON 顶层 `topic`，仍使用原 `send_to` 和批次。Kafka 写入对应物理 Topic。
+- `dead_letter` 仅支持 `metadata_only`。默认错误类型如示例所示，需捕获敏感链缺少安全正文的情况可追加 `missing_safe_body`。普通链 `on_error = "keep"` 仍走正常投递，过滤和采样丢弃仅推进位点。
+- 死信正文为空，仅包含来源元数据、状态、时间、`dlq_error_kind`、`dlq_step_path` 和传输字段 `topic`，Kafka 另含来源键 `msg_key`。请勿在来源标签或步骤 ID 中配置敏感值。死信不含原始日志、导出业务字段或追踪 ID，不能用于回放原文。
+- 业务记录超过 `max_output_bytes` 可转死信。最终编码记录超过 `batch_max_content_size` 时按 `too_large` 在本地丢弃，按顺序确认位点。Broker 权限拒绝、非法 Topic 或 Broker 限长拒绝会暂停位点推进，修复配置后重载恢复。后续确认不会越过失败记录。
+- 重载编译失败时，若旧路由、死信或非空静态目标被撤销，或无法确认新白名单，暂停受影响来源。在途记录仍按旧快照排空。先升级全部目标节点再启用新配置。
+
+`categraf_logs_processor_routed_total{outcome}` 统计带路由的正常编码记录（`matched` 或 `default`）。`categraf_logs_processor_dlq_total{reason}` 统计已构造的死信，原业务事件仍计入丢弃数。投递成功以发送确认和位点为准。

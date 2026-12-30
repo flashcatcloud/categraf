@@ -94,6 +94,7 @@ func parsePath(s string) (path, error) {
 }
 
 type event struct {
+	targetTopic        string
 	samples            *SampleState
 	fields, tmp, slots map[string]any
 	emptyOK            bool

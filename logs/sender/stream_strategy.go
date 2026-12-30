@@ -14,13 +14,16 @@ import (
 )
 
 // StreamStrategy is a shared stream strategy.
-var StreamStrategy Strategy = NewStreamStrategy(nil)
+var StreamStrategy Strategy = NewStreamStrategy(nil, 0)
 
 // streamStrategy contains all the logic to send one log at a time.
-type streamStrategy struct{ *deliveryState }
+type streamStrategy struct {
+	*deliveryState
+	maxBytes int
+}
 
-func NewStreamStrategy(abort <-chan struct{}) Strategy {
-	return &streamStrategy{newDeliveryState(abort)}
+func NewStreamStrategy(abort <-chan struct{}, maxBytes int) Strategy {
+	return &streamStrategy{newDeliveryState(abort), maxBytes}
 }
 
 func (s *streamStrategy) Flush(ctx context.Context) {
@@ -33,6 +36,7 @@ func (s *streamStrategy) Send(inputChan chan *message.Message, outputChan chan *
 		if m.Origin != nil && m.Origin.LogSource != nil {
 			m.Origin.LogSource.LatencyStats.Add(m.GetLatency())
 		}
+		checkSize(m, s.maxBytes)
 		if !m.Dropped {
 			if err := send(m.Content); err != nil {
 				s.pause(err)

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"flashcat.cloud/categraf/logs/client"
 	"flashcat.cloud/categraf/logs/message"
 )
 
@@ -79,7 +80,7 @@ func TestAsyncReceipts(t *testing.T) {
 	close(in)
 	first, third := make(chan error, 1), make(chan error, 1)
 	submitted, retry, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	strategy := NewAsyncStrategy(3, func(seq uint64, b []byte) <-chan error {
+	strategy := NewAsyncStrategy(3, 10, func(seq uint64, b []byte) <-chan error {
 		switch seq {
 		case 1:
 			return first
@@ -101,7 +102,7 @@ func TestAsyncReceipts(t *testing.T) {
 	}()
 	<-submitted
 	third <- nil
-	first <- errors.New("broker")
+	first <- client.NewRetryableError(errors.New("broker"))
 	if len(out) > 0 {
 		t.Fatal("premature ACK")
 	}
@@ -119,7 +120,7 @@ func TestPermanentFailureShutdown(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			abort := make(chan struct{})
 			defer close(abort)
-			strategy := NewStreamStrategy(abort)
+			strategy := NewStreamStrategy(abort, 10)
 			if mode == "batch" {
 				strategy = NewBatchStrategy(ArraySerializer, time.Hour, 1, 1, 10, "test", abort)
 			}
@@ -207,5 +208,37 @@ func TestFailureDuringFlush(t *testing.T) {
 	}
 	if len(out) != 0 {
 		t.Fatal("committed a failed batch")
+	}
+}
+
+func TestKafkaFinalSize(t *testing.T) {
+	for _, async := range []bool{false, true} {
+		in, out := make(chan *message.Message, 3), make(chan *message.Message, 3)
+		in <- event("aa", "10")
+		dlq := event("oversized", "20")
+		dlq.DLQ = &message.DeadLetter{Kind: "parse_error"}
+		in <- dlq
+		in <- event("cc", "30")
+		close(in)
+		var payloads []string
+		send := func(b []byte) error { payloads = append(payloads, string(b)); return nil }
+		s := NewStreamStrategy(nil, 2)
+		if async {
+			s = NewAsyncStrategy(3, 2, func(seq uint64, b []byte) <-chan error {
+				done := make(chan error, 1)
+				done <- send(b)
+				return done
+			}, nil)
+		}
+		s.Send(in, out, send)
+		if len(payloads) != 2 || payloads[0] != "aa" || payloads[1] != "cc" || len(out) != 3 {
+			t.Fatal(payloads)
+		}
+		for i, off := range []string{"10", "20", "30"} {
+			m := <-out
+			if m.Origin.Offset != off || m.Dropped != (i == 1) || m.Dropped && m.Content != nil {
+				t.Fatal(m)
+			}
+		}
 	}
 }

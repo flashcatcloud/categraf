@@ -130,3 +130,55 @@ pipelins=["base"]`,
 		})
 	}
 }
+
+func TestInlineRoutingPolicyIsolation(t *testing.T) {
+	for ext, text := range map[string]string{
+		"toml": `[logs]
+send_type="kafka"
+[[logs.items]]
+type="file"
+path="a"
+allowed_topics=["dead"]
+processors=[{type="json",on_error="drop"}]
+[logs.items.dead_letter]
+enable=true
+topic="dead"
+[[logs.items]]
+type="file"
+path="b"
+allowed_topics="bad"
+processors=[{type="json"}]`,
+		"json": `{"logs":{"send_type":"kafka","items":[{"type":"file","path":"a","allowed_topics":["dead"],"processors":[{"type":"json","on_error":"drop"}],"dead_letter":{"enable":true,"topic":"dead"}},{"type":"file","path":"b","allowed_topics":"bad","processors":[{"type":"json"}]}]}}`,
+		"yaml": `logs:
+  send_type: kafka
+  items:
+    - type: file
+      path: a
+      allowed_topics: [dead]
+      processors: [{type: json, on_error: drop}]
+      dead_letter: {enable: true, topic: dead}
+    - type: file
+      path: b
+      allowed_topics: bad
+      processors: [{type: json}]`,
+	} {
+		t.Run(ext, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "config."+ext), []byte(text), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var c ConfigType
+			if err := cfg.LoadMain(dir, &c, false); err != nil {
+				t.Fatal(err)
+			}
+			reg := logsconfig.NewPipelines(nil, c.Logs.SendType, false, 0)
+			p, err := reg.Bind(c.Logs.Items[0])
+			if err != nil || p == nil || p.DeadLetterTopic("parse_error") != "dead" {
+				t.Fatal(err)
+			}
+			if _, err := reg.Bind(c.Logs.Items[1]); err == nil {
+				t.Fatal("malformed whitelist bound")
+			}
+		})
+	}
+}

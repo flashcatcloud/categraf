@@ -50,7 +50,7 @@ func (c *ConfigType) InspectConfigKeys(decode func(any) error) error {
 		for key, v := range keys {
 			k := strings.ToLower(key)
 			switch k {
-			case "pipeline", "pipelines", "processors", "sensitive", "export":
+			case "pipeline", "pipelines", "processors", "sensitive", "export", "allowed_topics", "dead_letter":
 				if key != k || v == nil || k == "pipeline" && strings.TrimSpace(item.Pipeline) == "" ||
 					k == "pipelines" && len(item.Pipelines) == 0 {
 					item.InvalidProcessorKey = key

@@ -30,6 +30,14 @@ type Message struct {
 	ExtraFields map[string]string
 	Exported    map[string]any
 	Dropped     bool
+	TargetTopic string      `json:"-"`
+	DLQ         *DeadLetter `json:"-"`
+}
+
+// DeadLetter contains only bounded error categories and configuration paths.
+type DeadLetter struct {
+	Kind string `json:"dlq_error_kind"`
+	Path string `json:"dlq_step_path"`
 }
 
 // Lambda is a struct storing information about the Lambda function and function execution.

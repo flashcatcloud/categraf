@@ -118,3 +118,74 @@ func TestFragmentBindingAndReload(t *testing.T) {
 		}
 	}
 }
+
+func TestRevokedTopicsOnReload(t *testing.T) {
+	for _, transport := range []string{"http", "kafka"} {
+		t.Run(transport, func(t *testing.T) {
+			def := pipeline.Spec{
+				"sensitive": true, "allowed_topics": []string{"static", "routed", "dead", "unused"},
+				"dead_letter": pipeline.Spec{"enable": true, "topic": "dead"},
+				"processors":  []pipeline.Spec{{"type": "use", "fragment": "base"}, {"type": "route", "rules": []pipeline.Spec{{"when": pipeline.Spec{"field": "code", "eq": 500}, "topic": "routed"}}}, {"type": "standard", "message": "msg"}},
+			}
+			base := pipeline.Spec{"processors": []pipeline.Spec{{"type": "json"}}}
+			registry := func() *Pipelines {
+				return NewPipelinesWithFragments(map[string]pipeline.Spec{"secure": def}, map[string]pipeline.Spec{"base": base}, transport, false, 0)
+			}
+			cfg := &LogsConfig{Type: "file", Pipeline: "secure", Topic: "static", Path: "/log"}
+			old := NewLogSource("app", cfg)
+			var err error
+			old.Pipeline, err = registry().Bind(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			next := *cfg
+			next.Topic = "unlisted"
+			if _, err := registry().Bind(&next); err == nil {
+				t.Fatal("accepted unlisted static topic")
+			}
+			next.Topic = ""
+			if _, err := registry().Bind(&next); err != nil {
+				t.Fatal(err)
+			}
+			base["processors"] = []pipeline.Spec{{"type": "broken"}}
+			for _, topics := range []any{[]string{"routed", "dead"}, []string{"static", "dead"}, []string{"static", "routed"}, []string{}, "bad", nil, []string{"static", "routed", "dead"}} {
+				def["allowed_topics"] = topics
+				bad := registry()
+				if _, err := bad.Bind(&next); err == nil {
+					t.Fatal("broken chain")
+				}
+				list, _ := topics.([]string)
+				if (bad.Fallback(&next, old) != nil) != (len(list) == 3) {
+					t.Fatalf("incorrect fallback for %v", topics)
+				}
+			}
+			delete(def, "allowed_topics")
+			if registry().Fallback(&next, old) != nil {
+				t.Fatal("missing allowlist reactivated old entry")
+			}
+			// An in-flight source still owns its immutable, previously compiled policy.
+			r := old.Pipeline.Run([]byte(`{"msg":"old","code":500}`), "", time.Time{}, nil)
+			if r.TargetTopic() != "routed" || old.Pipeline.DeadLetterTopic("parse_error") != "dead" {
+				t.Fatal(r)
+			}
+		})
+	}
+}
+
+func TestInlineTopicPolicy(t *testing.T) {
+	cfg := &LogsConfig{Type: FileType, Topic: "default", AllowedTopics: []string{"default", "dead"}, Processors: []pipeline.Spec{{"type": "json", "on_error": "drop"}}, DeadLetter: pipeline.Spec{"enable": true, "topic": "dead"}}
+	for _, tc := range []struct {
+		transport string
+		proto, ok bool
+	}{{"http", false, true}, {"kafka", false, true}, {"tcp", false, false}, {"http", true, false}} {
+		reg := NewPipelines(nil, tc.transport, tc.proto, 0)
+		p, err := reg.Bind(cfg)
+		if (err == nil) != tc.ok || tc.ok && p.DeadLetterTopic("parse_error") != "dead" {
+			t.Fatal(tc, err)
+		}
+	}
+	cfg.Topic = "bad"
+	if _, err := NewPipelines(nil, "http", false, 0).Bind(cfg); err == nil {
+		t.Fatal("invalid static topic")
+	}
+}

@@ -70,19 +70,22 @@ func stringKeys(v any) (any, error) {
 }
 
 type definition struct {
-	Sensitive  bool
-	KeepRaw    bool `json:"keep_raw_content"`
-	MaxDepth   int  `json:"max_depth"`
-	MaxFields  int  `json:"max_fields"`
-	MaxBytes   int  `json:"max_output_bytes"`
-	Processors []json.RawMessage
-	Export     struct {
+	AllowedTopics json.RawMessage `json:"allowed_topics"`
+	DeadLetter    json.RawMessage `json:"dead_letter"`
+	Sensitive     bool
+	KeepRaw       bool `json:"keep_raw_content"`
+	MaxDepth      int  `json:"max_depth"`
+	MaxFields     int  `json:"max_fields"`
+	MaxBytes      int  `json:"max_output_bytes"`
+	Processors    []json.RawMessage
+	Export        struct {
 		Strategy, Mode string
 		Fields         map[string]string
 		Exclude        []string
 	}
 }
 type stepConfig struct {
+	Rules                               []routeRule
 	Fragment                            string
 	Dictionary                          map[string]*string
 	Fallback                            *string
@@ -119,12 +122,16 @@ type stepConfig struct {
 	Empty                               *bool `json:"allow_empty_message"`
 }
 type step struct {
-	id, kind, path string
-	match          predicate
-	apply          func(*event) string
-	dropError      bool
+	id, kind, path        string
+	match                 predicate
+	apply                 func(*event) string
+	dropError, bodyPolicy bool
 }
 type Pipeline struct {
+	allowed                  TopicSet
+	routeTopics              []string
+	dlqTopic                 string
+	dlqErrors                []string
 	Sensitive                bool
 	MaxBytes                 int
 	maxDepth, maxFields      int
@@ -183,6 +190,13 @@ func CompileWithFragments(spec Spec, fragments map[string]Spec, batchLimit int) 
 		return nil, errors.New("invalid export strategy or mode")
 	}
 	p := &Pipeline{Sensitive: c.Sensitive, MaxBytes: c.MaxBytes, maxDepth: c.MaxDepth, maxFields: c.MaxFields, top: c.Export.Strategy == "top_level", structured: c.Export.Mode == "structured", keepRaw: c.KeepRaw, export: map[string]path{}, exclude: map[string]bool{}}
+	p.allowed, err = ParseTopics(spec)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.configureDLQ(c.DeadLetter); err != nil {
+		return nil, err
+	}
 	if p.Sensitive && (p.top || p.keepRaw) {
 		return nil, errors.New("sensitive requires explicit export without raw content")
 	}
@@ -210,6 +224,7 @@ const parserOptions = "source target overwrite"
 const matchOptions = parserOptions + " on_unmatched"
 
 var options = map[string]string{
+	"route":     "rules",
 	"translate": "source target dictionary fallback ignore_missing overwrite",
 	"sample":    "mode rate key_field on_missing_key",
 	"logfmt":    parserOptions,
@@ -236,7 +251,7 @@ func (p *Pipeline) compileStep(b []byte, c stepConfig) (step, error) {
 		return s, err
 	}
 	allowed := strings.Fields("type id when " + keys)
-	if c.Type != "sample" {
+	if c.Type != "sample" && c.Type != "route" {
 		allowed = append(allowed, "on_error")
 	}
 	for k, v := range raw {
@@ -255,6 +270,8 @@ func (p *Pipeline) compileStep(b []byte, c stepConfig) (step, error) {
 		}
 	}
 	switch c.Type {
+	case "route":
+		s.apply, err = p.route(c.Rules)
 	case "translate":
 		s.apply, err = p.translate(c)
 	case "sample":

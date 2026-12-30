@@ -105,7 +105,7 @@ func (p *AsyncProducerWrapper) consume() {
 				failures = nil
 				continue
 			}
-			e.Msg.Metadata.(*receipt).done <- e.Err
+			e.Msg.Metadata.(*receipt).done <- deliveryError(e.Err)
 		}
 	}
 }

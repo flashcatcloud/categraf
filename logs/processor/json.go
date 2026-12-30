@@ -62,6 +62,9 @@ func (j *jsonEncoder) Encode(msg *message.Message, redactedMsg []byte) ([]byte, 
 	if msg.Origin.LogSource.Config.Topic != "" {
 		topic = msg.Origin.LogSource.Config.Topic
 	}
+	if msg.TargetTopic != "" {
+		topic = msg.TargetTopic
+	}
 	hostname := msg.GetHostname()
 	var msgKey string
 	if j.kafka {
@@ -69,7 +72,6 @@ func (j *jsonEncoder) Encode(msg *message.Message, redactedMsg []byte) ([]byte, 
 	}
 
 	payload := jsonPayload{
-		Message:   toValidUtf8(redactedMsg),
 		Status:    msg.GetStatus(),
 		Timestamp: timestamp,
 		Hostname:  hostname,
@@ -79,12 +81,20 @@ func (j *jsonEncoder) Encode(msg *message.Message, redactedMsg []byte) ([]byte, 
 		Topic:     topic,
 		MsgKey:    msgKey,
 	}
+	if msg.DLQ != nil {
+		// Never merge user fields or the redacted body into a dead letter.
+		return json.Marshal(struct {
+			jsonPayload
+			*message.DeadLetter
+		}{payload, msg.DLQ})
+	}
+	payload.Message = toValidUtf8(redactedMsg)
 	if len(msg.ExtraFields) == 0 && len(msg.Exported) == 0 {
 		return json.Marshal(payload)
 	}
 	fields := payload.withExtraFields(msg.ExtraFields)
 	for key, value := range msg.Exported {
-		if _, reserved := fields[key]; !reserved && key != "msg_key" {
+		if _, reserved := fields[key]; !reserved && key != "msg_key" && key != "dlq_error_kind" && key != "dlq_step_path" {
 			fields[key] = value
 		}
 	}
@@ -106,7 +116,7 @@ func (p jsonPayload) withExtraFields(extra map[string]string) map[string]any {
 	}
 	for key, value := range extra {
 		// msg_key stays reserved even when omitted on non-Kafka transports.
-		if _, reserved := fields[key]; !reserved && key != "msg_key" {
+		if _, reserved := fields[key]; !reserved && key != "msg_key" && key != "dlq_error_kind" && key != "dlq_step_path" {
 			fields[key] = value
 		}
 	}

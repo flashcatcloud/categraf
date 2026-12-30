@@ -52,6 +52,9 @@ const (
 // a file to tail or a port to listen to.
 type (
 	LogsConfig struct {
+		// Preserve malformed policies for source-local validation on reload.
+		AllowedTopics       any             `json:"allowed_topics,omitempty" toml:"allowed_topics" yaml:"allowed_topics"`
+		DeadLetter          pipeline.Spec   `json:"dead_letter,omitempty" toml:"dead_letter" yaml:"dead_letter"`
 		InvalidProcessorKey string          `toml:"-" yaml:"-" json:"-"`
 		Pipelines           []string        `json:"pipelines,omitempty" toml:"pipelines" yaml:"pipelines"`
 		Pipeline            string          `json:"pipeline,omitempty" toml:"pipeline" yaml:"pipeline"`

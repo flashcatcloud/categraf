@@ -134,12 +134,33 @@ func (p *Processor) processMessage(msg *message.Message) {
 // Process is shared by live ingestion and offline preview. Dropped messages
 // retain only delivery metadata and never reach diagnostics or the encoder.
 func (p *Processor) Process(msg *message.Message, trace pipeline.Trace) string {
+	if msg.DLQ != nil {
+		return "dlq"
+	}
 	chain := msg.Origin.LogSource.Pipeline
-	drop := func(reason string) string {
+	drop := func(reason, cause, path string) string {
 		if chain != nil {
 			events.WithLabelValues("dropped").Inc()
 			drops.WithLabelValues(reason).Inc()
+			if topic := chain.DeadLetterTopic(cause); topic != "" {
+				// The original event is dropped. Its replacement owns the same
+				// offset, but inherits no body, fields, status or event timestamp.
+				replacement := message.NewMessage(nil, msg.Origin, message.StatusError, msg.IngestionTimestamp)
+				replacement.TargetTopic = topic
+				replacement.DLQ = &message.DeadLetter{Kind: cause, Path: path}
+				content, err := p.encoder.Encode(replacement, nil)
+				if err == nil {
+					// max_output_bytes applies to business events. The sender
+					// checks the final metadata record against the transport limit.
+					replacement.Content = content
+					*msg = *replacement
+					deadLetters.WithLabelValues(cause).Inc()
+					return "dlq"
+				}
+				logx.Error("unable to encode log dead letter")
+			}
 		}
+		msg.TargetTopic = ""
 		msg.Dropped = true
 		msg.Content = nil
 		msg.ExtraFields = nil
@@ -148,7 +169,7 @@ func (p *Processor) Process(msg *message.Message, trace pipeline.Trace) string {
 	}
 	keep, body := p.applyRedactingRules(msg)
 	if !keep {
-		return drop("filtered")
+		return drop("filtered", "", "")
 	}
 	result := "kept"
 	if chain == nil {
@@ -159,7 +180,7 @@ func (p *Processor) Process(msg *message.Message, trace pipeline.Trace) string {
 			failures.WithLabelValues(r.Error).Inc()
 		}
 		if r.Drop != "" {
-			return drop(r.Drop)
+			return drop(r.Drop, r.Error, r.ErrorPath)
 		}
 		if r.Unmatched {
 			result = "unmatched"
@@ -168,6 +189,7 @@ func (p *Processor) Process(msg *message.Message, trace pipeline.Trace) string {
 			msg.SetStatus(level)
 		}
 		msg.Timestamp = r.Timestamp
+		msg.TargetTopic = r.TargetTopic()
 		msg.Exported = r.Fields
 		msg.ExtraFields = nil
 		body = r.Body
@@ -182,10 +204,10 @@ func (p *Processor) Process(msg *message.Message, trace pipeline.Trace) string {
 		if chain != nil {
 			failures.WithLabelValues(kind).Inc()
 			if chain.Sensitive {
-				return drop("sensitive_guard")
+				return drop("sensitive_guard", kind, "encode")
 			}
 		}
-		return drop(kind)
+		return drop(kind, kind, "encode")
 	}
 	safe := *msg
 	safe.Content = body
@@ -194,6 +216,13 @@ func (p *Processor) Process(msg *message.Message, trace pipeline.Trace) string {
 	msg.Exported = nil
 	if chain != nil {
 		events.WithLabelValues(result).Inc()
+		if chain.HasRoute() {
+			outcome := "default"
+			if msg.TargetTopic != "" {
+				outcome = "matched"
+			}
+			routed.WithLabelValues(outcome).Inc()
+		}
 	}
 	return result
 }
