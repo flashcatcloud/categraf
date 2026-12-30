@@ -1,7 +1,7 @@
 # Issue 1562 日志可配置解析、字段处理与条件过滤：设计与演进方案
 
 - 日期：2026-12-29
-- 进度：[P0 #1566](https://github.com/flashcatcloud/categraf/pull/1566) 与 [P1 三个里程碑](issue-1562-log-processors-p1-plan.md) 已合入。[P2](issue-1562-log-processors-p2-plan.md) 覆盖异步 Kafka 多目的地交付，其他扩展单独评审。
+- 进度：[P0 #1566](https://github.com/flashcatcloud/categraf/pull/1566) 与 [P1 三个里程碑](issue-1562-log-processors-p1-plan.md) 已合入。[P2 异步 Kafka 多目的地交付](issue-1562-log-processors-p2-plan.md) 已由 #1571、#1572 完成。下一项为[磁盘缓冲与失败重放](issue-1562-log-spool-plan.md)。
 - 代码基线：`17b13423`
 - 关联需求：[Issue 1562：【Feature】为日志采集增加可配置的解析、字段处理和条件过滤](https://github.com/flashcatcloud/categraf/issues/1562)
 
@@ -443,7 +443,7 @@ categraf logs test --configs conf --item 0 --sample sample.log --format json
 1. **多目的地复制与分流**（[P2 实施方案与验收](issue-1562-log-processors-p2-plan.md)）：
    - 引入命名 `outputs` 注册表，支持单条处理链向多个 sink 复制或按条件分流；
    - 必须同步设计**多 sink ACK 协调机制**（例如基于引用计数/最小水位线通知 `auditor`），明确“全部成功才推进”还是“仅主目的地推进”。
-2. **磁盘缓冲与失败重放**：
+2. **磁盘缓冲与失败重放**（[独立方案与验证](issue-1562-log-spool-plan.md)）：
    - 可参考仓库现有指标落盘设计 [writer-persistent-queue.md](writer-persistent-queue.md) 的 WAL/分段磁盘队列方案；
    - 明确接力边界：消息持久化写入本地磁盘队列后即可推进文件 `registry.json` 位点，同时配套队列容量上限、淘汰策略、重启重放与回压指标。
 3. **脚本表达式、富化与有状态计算**：
