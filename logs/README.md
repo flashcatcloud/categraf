@@ -2,6 +2,8 @@
 
 日志采集模块源自 Datadog logs-agent。完整配置示例见 [conf/logs.toml](../conf/logs.toml)。
 
+按日志格式选择入口。Spring Boot 或 Logstash 固定格式可用[结构化日志解析](#结构化日志解析)。需要按字段过滤、脱敏或路由时，先试[日志 ETL 快速入门](#日志-etl-快速入门)，再查[处理链配置](#文件和-kubernetes-日志处理链)。
+
 ## 结构化日志解析
 
 文件采集项可通过 `log_format` 开启结构化解析。采集器先对整行应用过滤和脱敏规则，再解析处理后的内容。
@@ -198,9 +200,73 @@ path = "/var/log/app/*.log"
 
 实现与验证范围见 [FD 释放修复说明](../docs/issue-1531-log-file-fd-release-plan.md)。
 
+## 日志 ETL 快速入门
+
+**开源版从 v0.5.31、企业版从 v0.5.59 开始支持日志 ETL。** 可以在文件采集项或 Kubernetes 容器标准输出上解析日志、清洗字段、过滤事件，再通过 Kafka 或 HTTP 发送 JSON。TCP 文本和 Proto 输出不支持处理链。升级全部采集节点后再启用，旧版本可能忽略新字段并发送原文。
+
+### 过滤成功的健康检查，保留失败请求
+
+假设网关把请求写成单行 JSON。我们希望丢弃成功的 `/health` 请求，保留失败的健康检查和普通业务请求，同时隐藏手机号、删除令牌。先在独立的 `etl-demo` 目录创建 `logs.toml`，仅用于预览。
+
+```toml
+[logs]
+enable = true
+send_type = "kafka"
+send_to = "127.0.0.1:9092"
+topic = "gateway"
+run_path = "/var/lib/categraf"
+
+[logs.pipelines.gateway]
+sensitive = true
+processors = [
+  { type = "json" },
+  { type = "mutate", convert = { "http.code" = "int" }, mask = { phone = "***" }, remove = ["token"] },
+  { type = "drop", when = { and = [{ field = "http.path", eq = "/health" }, { field = "http.code", gte = 200, lt = 300 }] } },
+  { type = "standard", message = "msg", level = "lvl" },
+]
+
+[logs.pipelines.gateway.export]
+fields = { http_status = "http.code", phone = "phone" }
+
+[[logs.items]]
+name = "gateway_file"
+type = "file"
+path = "/var/log/gateway/*.log"
+pipeline = "gateway"
+```
+
+运行以下命令。`--item 0` 选中第一个采集项，`--sample -` 从标准输入逐行读取。离线预览不需要 Kafka、源日志文件或可写的位点目录。
+
+```sh
+categraf logs test --configs etl-demo --item 0 --sample - --verbose <<'EOF'
+{"http":{"path":"/health","code":"200"},"lvl":"INFO","msg":"ok"}
+{"http":{"path":"/health","code":"503"},"lvl":"ERROR","msg":"timeout","phone":"13800000000","token":"demo-secret"}
+{"http":{"path":"/orders","code":"200"},"lvl":"INFO","msg":"created"}
+EOF
+```
+
+标准输出应有两条 JSON。第一条输入命中 `drop`，原因可在标准错误中查看。以下仅列出剩余两条的关键字段。
+
+```jsonl
+{"message":"timeout","status":"error","http_status":"503","phone":"***"}
+{"message":"created","status":"info","http_status":"200"}
+```
+
+- `json` 将字段提取到当前事件中。`http.code` 指嵌套字段，`mutate.convert` 将字符串转成整数，后面的 `gte` 和 `lt` 才能做数值比较。
+- `standard` 把 `msg` 和 `lvl` 映射到正文和级别。`status` 是日志级别，另用 `http_status` 存 HTTP 状态码。`export.fields` 左边是输出名，右边是取值路径。扩展字段默认输出为字符串。
+- `sensitive = true` 要求显式指定安全正文和导出字段。解析失败或安全正文缺失时会丢弃事件。`mask` 只替换指定字段的值，若 `msg` 中也含手机号，要先用整行规则 `mask_sequences` 脱敏。
+
+### 应用到现有配置
+
+将命名链和文件项合入 `conf/logs.toml`，沿用现有的 `[logs]`，按环境配置发送地址、认证和有写权限的 `run_path`。已有文件项只需增加 `pipeline = "gateway"`，避免同一路径被重复采集。`[logs]` 下的整数 `pipeline` 控制并行度，`[[logs.items]]` 下的字符串 `pipeline` 引用处理链。
+
+上线前用 `categraf logs test --configs conf --item 0 --sample sample.log --verbose` 再检查一次，按实际顺序替换索引。预览通过后加载配置，向匹配的文件追加一条新日志并在目标端核对。默认起读位置可能跳过启动前已存在的内容。
+
 ## 文件和 Kubernetes 日志处理链
 
 HTTP 和 Kafka 的 JSON 输出支持命名处理链、文件项内联处理链及片段组合。整行过滤与 `mask_sequences` 先执行，再按配置顺序运行处理步骤。每个文件项只能选择 `log_format`、`pipeline`、`pipelines`、内联 `processors` 其中一种。未配置时沿用原有行为。
+
+以下示例相互独立，涉及多目的地和落盘的示例会注明依赖的配置。各例中的 `--item 0` 请按实际采集项顺序调整。
 
 在已有的 `[logs]` 中设置 `send_type = "http"` 或 `"kafka"`，随后增加以下配置。
 
@@ -458,4 +524,4 @@ targets = { main = "primary/payments", archive = "backup/payments", quarantine =
 
 `sources` 覆盖所有投递表文件项，值为策略版本。`targets` 覆盖所有命名目标和 `main`，值为管理员指定的稳定集群标识和授权域。请按实际环境设置，不要填密钥。示例配额为 64 MiB，满时暂停写入，不清理旧批次。灰度前用 `categraf logs test --item 0 --sample -` 校验。该命令不创建目录或连接集群。
 
-升级、变更身份、迁移或关闭前，先停写源文件，等待队列排空，停机后复查目录。配置或恢复检查失败可能暂停全部静态文件项。详见[配置限制、撤权处置和观测指标](../docs/issue-1562-log-spool-plan.md)。
+升级、变更身份、迁移或关闭前，先停写源文件，等待队列排空，停机后复查目录。配置或恢复检查失败可能暂停全部静态文件项。详见[配置限制、撤权处置和观测指标](../docs/issue-1562-log-spool-plan.md)及[性能基准、故障验收与灰度回滚清单](../docs/issue-1562-log-acceptance.md)。

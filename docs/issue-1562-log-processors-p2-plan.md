@@ -2,7 +2,9 @@
 
 基线为 [#1570](https://github.com/flashcatcloud/categraf/pull/1570)（`f5d20dd9`）。承接 [总体方案第 6.2 节](issue-1562-log-processors-plan.md) 和 [P1 受控路由与失败隔离](issue-1562-log-processors-p1-plan.md)。
 
-**实施进度**　[P2-M1 #1571](https://github.com/flashcatcloud/categraf/pull/1571) 与 [P2-M2/M3 #1572](https://github.com/flashcatcloud/categraf/pull/1572) 均已合入，覆盖异步 Kafka 复制、分流与生产接入。[双集群性能和恢复实测](https://github.com/flashcatcloud/categraf/pull/1572#issuecomment-8207390494) 已完成。[磁盘缓冲与失败重放](issue-1562-log-spool-plan.md) 按独立 RFC 分三步实现。高级计算见 [#1575](https://github.com/flashcatcloud/categraf/issues/1575)。以下远端确认语义适用于未开启磁盘缓冲的场景。
+**已完成。** M1 [#1571](https://github.com/flashcatcloud/categraf/pull/1571) 和 M2/M3 [#1572](https://github.com/flashcatcloud/categraf/pull/1572) 实现异步 Kafka 复制、分流与有序确认。[#1574](https://github.com/flashcatcloud/categraf/pull/1574) 修正了停机取消的暂停指标统计。[磁盘缓冲与失败重放](issue-1562-log-spool-plan.md) 的三个步骤也已合入，最终接入见 [#1577](https://github.com/flashcatcloud/categraf/pull/1577)。
+
+下文说明**未启用磁盘缓冲**时的远端确认语义。两种模式的测试条件和故障表现见[验收记录](issue-1562-log-acceptance.md)。
 
 ## 1. 交付约定
 
@@ -17,7 +19,7 @@
 
 上表所有行都受前序位点约束。**先完成的后续事件不能越过未确认的队首**。本地超限在复制前按公共上限判断，远端拒绝超大记录则按永久失败处理。
 
-现有 [Sender.send](../logs/sender/sender.go) 确认主目的地后调用 `Additionals.SendAsync`，无法判断副本最终是否写入。沿用它会让归档故障静默丢数据。P2 只提供全部确认，接受慢目标拖住整个 Sender 的代价。未启用时保留旧行为，禁止给同一条记录叠加两套复制机制。
+现有 [Sender.send](../logs/sender/sender.go) 确认主目的地后调用 `Additionals.SendAsync`，无法判断副本最终是否写入。沿用它会让归档故障静默丢数据。默认模式等待所有选中目标确认，慢目标会阻塞该组 Sender。未启用时保留旧行为，禁止给同一条记录叠加两套复制机制。
 
 ## 2. 配置与绑定
 
@@ -99,19 +101,19 @@ pipeline = "app"
 
 | 步骤 | 范围 | 验收 |
 | --- | --- | --- |
-| [P2-M1](https://github.com/flashcatcloud/categraf/pull/1571) | 发送层策略与回归基准 | 乱序、缺失回执、部分失败、定向重试、标记、超限、窗口回压、刷新和停机。双 Kafka 模拟回调检查实际 Topic、Key、Value 与重试目标 |
+| [P2-M1 #1571](https://github.com/flashcatcloud/categraf/pull/1571) | 发送层策略与回归基准 | 乱序、缺失回执、部分失败、定向重试、标记、超限、窗口回压、刷新和停机。双 Kafka 模拟回调检查实际 Topic、Key、Value 与重试目标 |
 | [P2-M2 #1572](https://github.com/flashcatcloud/categraf/pull/1572) | 配置编译、按源绑定与离线预览 | 严格校验未知键、白名单与权限撤销。`logs test --verbose` 仅展示允许的逻辑名称，不连接目标、不打印地址及认证信息。普通源和投递源分别绑定，非法投递配置只暂停相关源 |
 | [P2-M3 #1572](https://github.com/flashcatcloud/categraf/pull/1572) | 异步 Kafka 接入、生命周期与观测 | 同进程混合普通和多目标源、配置切换、真实集群故障恢复、文件位点及重启回归。按固定结果枚举统计投递、重试、暂停，观测在途槽数和队首等待时间。禁止目标名、地址、Topic、文件路径作为指标标签 |
 
-上线前确认目标节点全部升级。旧版可能忽略新键，降级前应先停读、排空并移除新配置。先在低流量源验证双端计数和重试，再观察队首延迟与内存占用。
+[双集群验收](https://github.com/flashcatcloud/categraf/pull/1572#issuecomment-8207390494)覆盖归档端暂停和恢复、重启续读及两端计数。启用磁盘缓冲后，源位点可以先于远端确认前移，见[中断与强杀恢复实测](https://github.com/flashcatcloud/categraf/pull/1577#issuecomment-8209466110)。
 
 ### 如何复测
 
 - 本地执行 `go test -mod=readonly -race ./logs/... ./config/...` 和 `go test -mod=readonly -race -run TestLogsKafkaDeliveryIsolationAndReload ./agent`，检查白名单、授权失败隔离、重载、位点与恢复。发送层基准为 `go test -mod=readonly -run '^$' -bench OrderedOutputs -benchmem ./logs/sender`。
 - 真实 Kafka 验收需两个独立的临时集群，分别预建一个单分区、无其他写入者的 `cg1562` Topic。将 `CATEGRAF_TEST_KAFKA_MAIN` 与 `CATEGRAF_TEST_KAFKA_ARCHIVE` 设置为各自的 `host:port`，执行 `go test -mod=readonly -v -count=5 -run '^TestLogsKafkaDeliveryLive$' ./agent`。每组写入一条预热记录、50,000 条 128 字节记录和一条用于验证重启续读的记录。按两端分区末尾位点增量检查数量，分别记录追加至确认用时和扣除文件空闲轮询后的处理速率。测试默认跳过，勿指向生产集群。
 
-### 独立扩展
+### 后续范围
 
-- HTTP 批量复制需把一次批结果回填到所有成员的独立回执，禁止提前按文件合并位点。HTTP 与 Kafka 混投还需区分 `msg_key` 与协议编码，不能直接共享当前字节串。
-- [磁盘缓冲与失败重放](issue-1562-log-spool-plan.md) 单独定义持久化确认点、存储目标身份、部分成功重放、撤权处理、容量和回压。[指标队列](writer-persistent-queue.md) 允许淘汰旧分段且不逐块 `fsync`，不能直接用它的入队结果推进日志位点。
-- GeoIP、远程富化、脚本、跨事件聚合，以及包含原文的失败回放需各自评估需求、资源上限和隐私风险。本阶段保持 `metadata_only`。
+- HTTP 批量复制和 HTTP 与 Kafka 混投未开放。后续评估需处理批内逐条回执、`msg_key` 与协议编码差异。
+- 死信维持 `metadata_only`。带原文的失败回放需单独评估授权和隐私风险。
+- GeoIP、远程富化、受限表达式、跨事件聚合与去重由 [#1575](https://github.com/flashcatcloud/categraf/issues/1575) 独立跟踪。

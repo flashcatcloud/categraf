@@ -1,12 +1,12 @@
 # Issue 1562 P1 设计方案：格式覆盖、链复用、采样与受控路由
 
-- 日期：2026-12-29
+- 设计日期：2026-12-29，交付完成于 2026-12-30
 - 进度：[方案 #1567](https://github.com/flashcatcloud/categraf/pull/1567)、[M1 #1568](https://github.com/flashcatcloud/categraf/pull/1568)、[M2 #1569](https://github.com/flashcatcloud/categraf/pull/1569)、[M3 #1570](https://github.com/flashcatcloud/categraf/pull/1570) 均已合入。多目的地交付见 [P2 方案](issue-1562-log-processors-p2-plan.md)。
 - 代码基线：`a10bc3e4`（已合入 P0 [PR #1566](https://github.com/flashcatcloud/categraf/pull/1566)）
-- 关联需求：[Issue #1562：【Feature】为日志采集增加可配置的解析、字段处理和条件过滤](https://github.com/flashcatcloud/categraf/issues/1562)
+- 已关闭的需求：[Issue #1562：【Feature】为日志采集增加可配置的解析、字段处理和条件过滤](https://github.com/flashcatcloud/categraf/issues/1562)
 - 前置方案：[P0 设计与演进方案](issue-1562-log-processors-plan.md)
 
-本文基于已合入的 P0 实现（`a10bc3e4`），给出 P1 阶段的施工级设计草案，覆盖**更多解析格式、处理链组合复用、静态字典与条件采样、白名单受控 Topic 路由（支持 Kafka 与 HTTP）、失败事件元数据隔离输出（DLQ）**。下文保留设计时的范围划分，当前使用方式见[日志采集说明](../logs/README.md)。
+本文记录已交付的 P1 能力，覆盖**更多解析格式、处理链组合复用、静态字典与条件采样、白名单受控 Topic 路由（支持 Kafka 与 HTTP）、失败事件元数据隔离输出（DLQ）**。配置见[日志采集说明](../logs/README.md)，各里程碑的实测数据见[验收记录](issue-1562-log-acceptance.md)。
 
 ---
 
@@ -25,13 +25,13 @@
 
 ### 1.2 P1 范围与 P2 边界
 
-| 板块 | P1 交付范围 | 明确延后至 P2 |
+| 板块 | P1 交付范围 | 后续交付与范围外事项 |
 | --- | --- | --- |
 | **格式覆盖** | `logfmt`、`kv`、`csv`、`dissect`、内置 `preset` 模板（Nginx/Syslog）、受限 Go RE2 `grok` | 自定义脚本/WASM 解析、多行结构化重组 |
 | **规则复用** | `[logs.fragments.<name>]` 独立复用片段、`use` 片段引用、`[[logs.items]]` 合成入口 `pipelines = [...]`（编译期检环 + 展平 + 入口隔离 + 敏感策略统一重验） | 跨节点配置中心同步、动态热拉取外部模板 |
-| **清洗与降噪** | `translate` 静态字典映射、`sample` 条件/一致性采样（`xxhash/v2` + 来源级 `counter`） | GeoIP、远程 HTTP/Redis 富化、跨事件聚合与去重 |
-| **受控路由** | 白名单 `allowed_topics` 约束的 `route` 动态 Topic 选择（同时支持 `kafka` 与 `http`：`kafka` 投递到物理 Topic，`http` 覆写 JSON 载荷的 `topic` 字段） | 多目的地复制与分流、HTTP 动态目标 URL 路由 |
-| **失败隔离** | `dead_letter`（DLQ）失败事件隔离输出（P1 统一仅支持 `metadata_only`，无原文泄露风险） | 带原文的失败回放模式、本地磁盘缓冲队列与重放（复用 [writer-persistent-queue.md](writer-persistent-queue.md)） |
+| **清洗与降噪** | `translate` 静态字典映射、`sample` 条件/一致性采样（`xxhash/v2` + 来源级 `counter`） | GeoIP、远程富化、跨事件聚合与去重由 [#1575](https://github.com/flashcatcloud/categraf/issues/1575) 跟踪 |
+| **受控路由** | 白名单 `allowed_topics` 约束的 `route` 动态 Topic 选择（同时支持 `kafka` 与 `http`：`kafka` 投递到物理 Topic，`http` 覆写 JSON 载荷的 `topic` 字段） | P2 已交付异步 Kafka 复制与分流。HTTP 动态 URL 路由未开放 |
+| **失败隔离** | `dead_letter`（DLQ）失败事件隔离输出（P1 统一仅支持 `metadata_only`，不附带原始正文） | P2 已交付独立的[日志磁盘队列与重放](issue-1562-log-spool-plan.md)。带原文的失败回放未开放 |
 
 ---
 
@@ -50,9 +50,9 @@
 ### 2.1 `logfmt`
 
 - **参数**：`source`（默认 `@raw`）、`target`、`overwrite`（默认 `true`）、`on_error`（`keep` | `drop`）。
-- **实现参考**：`go.mod` 已包含间接依赖 `github.com/go-logfmt/logfmt v0.5.1`，可直接复用其状态机解码（零正则、支持引号与转义），或按相同语法封装严格解码器。
+- `logfmt` 与 `kv` 共用[单行扫描器](../logs/processor/pipeline/delimited.go)，直接处理已分帧的日志，支持引号和转义。
 - **关键语义**：
-  - 按 `key=value` 解析，裸键（如 `flag`）按空字符串还是布尔 `true` 需固定（默认同 `logfmt` 标准设为 `""`，保留字符串类型，数值/布尔后续走 `mutate.convert`）；
+  - 按 `key=value` 解析，裸键（如 `flag`）和空值均得到空字符串。数值或布尔转换使用 `mutate.convert`。
   - 同一输入内出现**重复键**时与 `json` 一致记 `parse_error`（避免同名字段歧义；`sensitive = true` 下触发 `sensitive_guard` 丢弃）；
   - 格式错误或超过 `max_fields` 分别记 `parse_error` / `limit_exceeded`。
 
@@ -437,15 +437,15 @@ sensitive = false
 
 ---
 
-## 九、P1 实施分阶段计划与已确认设计决策
+## 九、P1 交付记录与设计决策
 
-### 9.1 拆分为 3 个独立 PR 实施
+### 9.1 三个里程碑均已合入
 
 | 阶段 | 交付内容 | 验证重点 |
 | --- | --- | --- |
-| **P1-M1 · 新解析算子** | `dissect`、`logfmt`、`kv`、`csv`、内置 `preset`、受限 `grok` | 各格式正常/异常/引号转义/重复键/列不匹配/预算超限/`sensitive` 单测；`grok` 模式和展开上限；`dissect` / `regex` / `grok` 吞吐与分配 `Benchmark` |
-| **P1-M2 · 组合复用、字典与采样** | `[logs.fragments.<name>]`、`use`（禁 `when`）、`pipelines` 合成入口（DFS 检环、展平、`sensitive` 单调重验与安全正文检查）、`translate`、`sample`（`xxhash/v2` + 来源级 `counter` + Drop Marker） | 片段直绑拒绝（文件/Pod/CLI）、`sensitive = true` 片段误入非敏感合成入口拒绝、`use.when` 拒绝、环检测、嵌套上限、片段热重载失效隔离、`xxhash/v2` 测试向量（`%032x` / `%016x` / `req-%08d` 与随机 ID）、多源 `counter` 隔离与位点推进 |
-| **P1-M3 · 受控路由与 DLQ** | `allowed_topics`、`route`（私有字段、限 1 个、Pod `topic` 注解白名单校验）、`dead_letter`（P1 仅 `metadata_only`、业务白名单与传输字段分离）、Kafka 同步/异步大小检查与 Sarama 错误分类、低基数指标、`categraf logs test` 预览与示例文档 | 非白名单/通用路径写入拒绝、TCP/Proto 拒绝、撤销白名单重载暂停（**覆盖旧的非空静态 `item.topic`，同时测 Kafka 与 HTTP，并区分在途消息与重载后新消息**）、编码超限 DLQ 零业务字段/`trace_id`/原文残留、Kafka 同步与异步 DLQ 断言实际 `sarama.ProducerMessage` 的 `Topic`/`Key`（非空且非 `api_key`）/`Value`、Kafka 异步多物理 Topic 乱序回调确认与 HTTP 载荷 `topic` 覆写（URL 不变）双传输验证、Sarama `ErrTopicAuthorizationFailed`/`ErrMessageSizeTooLarge`/瞬时失败恢复、前序 DLQ 失败阻断后序正常消息越位提交、停机与配置修复后恢复、预览零泄露 |
+| [#1568](https://github.com/flashcatcloud/categraf/pull/1568) **P1-M1 · 新解析算子** | `dissect`、`logfmt`、`kv`、`csv`、内置 `preset`、受限 `grok` | 各格式正常/异常/引号转义/重复键/列不匹配/预算超限/`sensitive` 单测；`grok` 模式和展开上限；`dissect` / `regex` / `grok` 吞吐与分配 `Benchmark` |
+| [#1569](https://github.com/flashcatcloud/categraf/pull/1569) **P1-M2 · 组合复用、字典与采样** | `[logs.fragments.<name>]`、`use`（禁 `when`）、`pipelines` 合成入口（DFS 检环、展平、`sensitive` 单调重验与安全正文检查）、`translate`、`sample`（`xxhash/v2` + 来源级 `counter` + Drop Marker） | 片段直绑拒绝（文件/Pod/CLI）、`sensitive = true` 片段误入非敏感合成入口拒绝、`use.when` 拒绝、环检测、嵌套上限、片段热重载失效隔离、`xxhash/v2` 测试向量（`%032x` / `%016x` / `req-%08d` 与随机 ID）、多源 `counter` 隔离与位点推进 |
+| [#1570](https://github.com/flashcatcloud/categraf/pull/1570) **P1-M3 · 受控路由与 DLQ** | `allowed_topics`、`route`（私有字段、限 1 个、Pod `topic` 注解白名单校验）、`dead_letter`（P1 仅 `metadata_only`、业务白名单与传输字段分离）、Kafka 同步/异步大小检查与 Sarama 错误分类、低基数指标、`categraf logs test` 预览与示例文档 | 非白名单/通用路径写入拒绝、TCP/Proto 拒绝、撤销白名单重载暂停（**覆盖旧的非空静态 `item.topic`，同时测 Kafka 与 HTTP，并区分在途消息与重载后新消息**）、编码超限 DLQ 零业务字段/`trace_id`/原文残留、Kafka 同步与异步 DLQ 断言实际 `sarama.ProducerMessage` 的 `Topic`/`Key`（非空且非 `api_key`）/`Value`、Kafka 异步多物理 Topic 乱序回调确认与 HTTP 载荷 `topic` 覆写（URL 不变）双传输验证、Sarama `ErrTopicAuthorizationFailed`/`ErrMessageSizeTooLarge`/瞬时失败恢复、前序 DLQ 失败阻断后序正常消息越位提交、停机与配置修复后恢复、预览零泄露 |
 
 ### 9.2 已确认的 6 项设计决策
 
