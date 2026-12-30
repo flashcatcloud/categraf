@@ -50,7 +50,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	fail := func(err error) int { _, _ = fmt.Fprintln(stderr, err); return 1 }
 	c := &config.ConfigType{}
 	if err := cfg.LoadMain(*dir, c, false); err != nil {
-		return fail(fmt.Errorf("load configuration: %w", err))
+		// Decoder errors can quote credentials from malformed output blocks.
+		return fail(fmt.Errorf("cannot read or decode logs configuration"))
 	}
 	l := c.Logs
 	if err := l.Validate(); err != nil {
@@ -81,7 +82,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 	if err := item.Validate(); err != nil {
 		return fail(fmt.Errorf("%s: %w", label, err))
 	}
-	chains := logsconfig.NewPipelinesWithFragments(l.Pipelines, l.Fragments, l.SendType, false, l.BatchMaxContentSize)
+	chains := l.CompilePipelines(false)
 	chain, err := chains.Bind(item)
 	if err != nil {
 		return fail(fmt.Errorf("%s: %w", label, err))
@@ -130,6 +131,15 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		m := message.NewMessageWithSource(scanner.Bytes(), "", source, time.Now().UnixNano())
 		result := proc.Process(m, trace)
 		if *verbose {
+			if chain.HasDelivery() && !m.Dropped && (l.BatchMaxContentSize == 0 || len(m.Content) <= l.BatchMaxContentSize) {
+				mask := chain.DeliveryMask(m.TargetTopic, m.DLQ != nil)
+				if mask == 0 {
+					return fail(fmt.Errorf("line %d: no authorized delivery output", line))
+				}
+				if _, err := fmt.Fprintf(stderr, "line %d outputs=%v\n", line, chains.Outputs.Names(mask)); err != nil {
+					return 1
+				}
+			}
 			if traceErr != nil {
 				return 1
 			}

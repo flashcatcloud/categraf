@@ -414,3 +414,27 @@ printf '%s\n' '{"lvl":"ERROR","msg":"timeout"}' 'invalid' | categraf logs test -
 - 重载编译失败时，若旧路由、死信或非空静态目标被撤销，或无法确认新白名单，暂停受影响来源。在途记录仍按旧快照排空。先升级全部目标节点再启用新配置。
 
 `categraf_logs_processor_routed_total{outcome}` 统计带路由的正常编码记录（`matched` 或 `default`）。`categraf_logs_processor_dlq_total{reason}` 统计已构造的死信，原业务事件仍计入丢弃数。投递成功以发送确认和位点为准。
+
+### 异步 Kafka 多目的地复制与分流
+
+仅适用于管理员配置的文件项和命名处理链。设置 `send_type = "kafka"`、`batch_max_concurrence > 0`，在命名链中添加 `delivery` 表。以本节前面的 `app_routing` 为例，以下配置将普通事件投主集群，告警同时投主集群和归档集群，死信仅投隔离集群。完整配置与复测方法见 [P2 方案](../docs/issue-1562-log-processors-p2-plan.md)。
+
+```toml
+[logs.outputs.archive]
+send_to = "archive.example.org:9092"
+allowed_topics = ["app-alerts"]
+
+[logs.outputs.quarantine]
+send_to = "quarantine.example.org:9092"
+allowed_topics = ["app-dlq"]
+
+[logs.pipelines.app_routing.delivery]
+app = ["main"]
+app-alerts = ["main", "archive"]
+app-dlq = ["quarantine"]
+```
+
+- `main` 指现有主集群，最多再注册 7 个目标。名称限 `[a-z][a-z0-9_]{0,31}`，不同集群的 Broker 地址不得重复。每个目标独立配置 `send_with_tls`、`tls_ca`、`tls_cert`、`tls_key`、`tls_key_pwd`、`tls_server_name` 和 `sasl_enable`、`sasl_user`、`sasl_password`、`sasl_mechanism`、`sasl_version`、`sasl_handshake`、`sasl_auth_identity`。凭据和证书不继承。支持 PLAIN、SCRAM-SHA-256 和 SCRAM-SHA-512。生产环境请启用 TLS。
+- 入口白名单和投递表必须覆盖规则目标、实际默认 Topic（包括回退到全局的值）和死信。每个命名输出还须单独允许对应 Topic。死信使用独占 Topic 和一个目标。业务字段和 Pod 注解不能指定目标。离线 `logs test --item 0 --verbose` 在标准错误输出中显示命中的逻辑名称。
+- 所有选定目标都成功才提交该位点。慢目标会阻塞所有声明 `delivery` 的源，普通源使用独立发送池。启动连接失败、绑定失败或永久拒绝时，修复后显式重载。崩溃重读可能产生重复。每个多目标 Sender 最多 256 个槽，按 `batch_max_content_size` 计算的在途编码载荷预算为 64 MiB，客户端和上游缓冲另计。
+- `categraf_logs_delivery_total{outcome}` 统计提交的逻辑事件（`committed`）、发送层重试次数（`retry`）和暂停次数（`paused`）。`categraf_logs_delivery_inflight` 记录占用槽数，`categraf_logs_delivery_head_wait_seconds` 记录队首等待时长分布。

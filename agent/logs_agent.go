@@ -50,12 +50,14 @@ const (
 // |                                                        |
 // + ------------------------------------------------------ +
 type LogsAgent struct {
-	chains           *logsconfig.Pipelines
-	previous, active map[string]*logsconfig.LogSource
-	sources          *logsconfig.LogSources
-	services         *logService.Services
-	processingRules  []*logsconfig.ProcessingRule
-	endpoints        *logsconfig.Endpoints
+	chains              *logsconfig.Pipelines
+	delivery            *pipeline.Pipeline
+	deliveryUnavailable bool
+	previous, active    map[string]*logsconfig.LogSource
+	sources             *logsconfig.LogSources
+	services            *logService.Services
+	processingRules     []*logsconfig.ProcessingRule
+	endpoints           *logsconfig.Endpoints
 
 	auditor                   *auditor.RegistryAuditor
 	files                     *file.Scanner
@@ -132,7 +134,7 @@ func NewLogsAgent() AgentModule {
 	pipelineProvider := pipeline.NewProvider(coreconfig.NumberOfPipelines(), auditorIns, diagnosticMessageReceiver, processingRules, endpoints, destinationsCtx)
 
 	logConfig := coreconfig.Config.Load().Logs
-	chains := logsconfig.NewPipelinesWithFragments(logConfig.Pipelines, logConfig.Fragments, endpoints.Type, endpoints.UseProto, endpoints.BatchMaxContentSize)
+	chains := logConfig.CompilePipelines(endpoints.UseProto)
 	validatePodContainerID := coreconfig.ValidatePodContainerID()
 	//
 	containerLaunchables := []container.Launchable{
@@ -174,6 +176,9 @@ func NewLogsAgent() AgentModule {
 func (la *LogsAgent) Start() error {
 	status.ProcessorErrors.Clear()
 	la.active = make(map[string]*logsconfig.LogSource)
+	if la.chains.OutputError != nil {
+		reportPipelineError("outputs", la.chains.OutputError)
+	}
 	for name, err := range la.chains.Errors {
 		reportPipelineError("pipeline."+name, err)
 	}
@@ -223,6 +228,9 @@ func (la *LogsAgent) Start() error {
 		}
 		if c.HasProcessors() {
 			chain, err := la.chains.Bind(&c)
+			if chain.HasDelivery() && la.delivery == nil {
+				err = errors.New("async Kafka delivery unavailable")
+			}
 			if err != nil {
 				source = la.chains.Fallback(&c, la.previous[id])
 				if source == nil {
@@ -316,6 +324,30 @@ func (a *LogsAgent) startInner() {
 	if !a.pipelineProvider.Ready() {
 		a.pipelineProvider.Start()
 	}
+	// Activate the separate sender only after the old generation has
+	// stopped. A named output failure pauses affected sources, without
+	// rolling them back to revoked credentials or stopping ordinary files.
+	if a.pipelineProvider.Ready() && a.chains.Outputs != nil {
+		logs := coreconfig.Config.Load().Logs
+		for _, c := range logs.Items {
+			if c == nil || c.Pipeline == "" {
+				continue
+			}
+			chain, err := a.chains.Bind(c)
+			if err != nil || !chain.HasDelivery() {
+				continue
+			}
+			a.delivery, err = pipeline.NewDeliveryPipeline(a.auditor.Channel(), a.processingRules, a.endpoints, a.destinationsCtx, a.diagnosticMessageReceiver, logs, a.chains.Outputs)
+			if err != nil {
+				a.deliveryUnavailable = true
+				reportPipelineError("outputs", err)
+			} else {
+				a.files.SetDeliveryChannel(a.delivery.InputChan)
+				a.delivery.Start()
+			}
+			break
+		}
+	}
 	starter := restart.NewStarter(a.diagnosticMessageReceiver)
 	for _, input := range a.inputs {
 		starter.Add(input)
@@ -326,6 +358,15 @@ func (a *LogsAgent) startInner() {
 // Flush flushes synchronously the pipelines managed by the Logs LogsAgent.
 func (a *LogsAgent) Flush(ctx context.Context) {
 	a.pipelineProvider.Flush(ctx)
+	if a.delivery != nil {
+		a.delivery.Flush(ctx)
+	}
+}
+
+// An operator can restore a broker or ACL without changing the file.
+// Rebuild only failed delivery generations on an unchanged reload.
+func (a *LogsAgent) retryDelivery() bool {
+	return a.deliveryUnavailable || a.delivery != nil && a.delivery.Failed()
 }
 
 func (a *LogsAgent) stopping() bool { return a.stopDone != nil }
@@ -372,6 +413,9 @@ func (a *LogsAgent) Stop() error {
 	}
 	// A failed sender must drain before we wait for tailers and processors.
 	a.pipelineProvider.BeginShutdown()
+	if a.delivery != nil {
+		a.delivery.BeginShutdown()
+	}
 	if a.stopScan != nil {
 		a.stopScan()
 	}
@@ -380,9 +424,14 @@ func (a *LogsAgent) Stop() error {
 	for _, input := range a.inputs {
 		inputs.Add(input)
 	}
+	providers := restart.NewParallelStopper()
+	providers.Add(a.pipelineProvider)
+	if a.delivery != nil {
+		providers.Add(a.delivery)
+	}
 	stopper := restart.NewSerialStopper(
 		inputs,
-		a.pipelineProvider,
+		providers,
 		a.auditor,
 		a.destinationsCtx,
 		a.diagnosticMessageReceiver,

@@ -4,6 +4,7 @@ package logs
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
 	"strings"
 
@@ -26,12 +27,14 @@ func (c *LogsConfig) HasProcessors() bool {
 }
 
 type Pipelines struct {
-	transport string
-	limit     int
-	chains    map[string]*pipeline.Pipeline
-	fragments map[string]pipeline.Spec
-	specs     map[string]pipeline.Spec
-	Errors    map[string]error
+	Outputs     *OutputRegistry
+	OutputError error
+	transport   string
+	limit       int
+	chains      map[string]*pipeline.Pipeline
+	fragments   map[string]pipeline.Spec
+	specs       map[string]pipeline.Spec
+	Errors      map[string]error
 }
 
 func NewPipelines(specs map[string]pipeline.Spec, transport string, proto bool, limit int) *Pipelines {
@@ -39,12 +42,29 @@ func NewPipelines(specs map[string]pipeline.Spec, transport string, proto bool, 
 }
 
 func NewPipelinesWithFragments(specs, fragments map[string]pipeline.Spec, transport string, proto bool, limit int) *Pipelines {
+	return NewDeliveryPipelines(specs, fragments, transport, proto, limit, nil, nil)
+}
+
+func NewDeliveryPipelines(specs, fragments map[string]pipeline.Spec, transport string, proto bool, limit int, outputs *OutputRegistry, outputErr error) *Pipelines {
 	if proto {
 		transport = "proto"
 	}
 	r := &Pipelines{specs: specs, fragments: fragments, transport: transport, limit: limit, chains: make(map[string]*pipeline.Pipeline), Errors: make(map[string]error)}
+	r.Outputs, r.OutputError = outputs, outputErr
 	for name, s := range specs {
+		delivery, enabled := s["delivery"]
+		if enabled {
+			s = maps.Clone(s)
+			delete(s, "delivery")
+		}
 		p, err := pipeline.CompileWithFragments(s, fragments, limit)
+		if enabled && err == nil {
+			if outputs == nil || outputErr != nil || transport != "kafka" {
+				err = fmt.Errorf("delivery requires valid async Kafka outputs")
+			} else {
+				p, err = p.WithDelivery(delivery, outputs.policies)
+			}
+		}
 		if _, exists := fragments[name]; exists {
 			err = fmt.Errorf("pipeline and fragment cannot share a name")
 		}
@@ -64,6 +84,13 @@ func (r *Pipelines) Bind(c *LogsConfig) (*pipeline.Pipeline, error) {
 	p, err := r.bind(c)
 	if err == nil && p != nil && !p.AllowsTopic(c.Topic) {
 		return nil, fmt.Errorf("item.topic is not in allowed_topics")
+	}
+	if err == nil && p.HasDelivery() {
+		topic := c.Topic
+		if topic == "" {
+			topic = r.Outputs.defaultTopic
+		}
+		return p.WithDefaultTopic(topic)
 	}
 	return p, err
 }
@@ -131,6 +158,14 @@ func (r *Pipelines) bind(c *LogsConfig) (*pipeline.Pipeline, error) {
 func (r *Pipelines) Fallback(c *LogsConfig, old *LogSource) *LogSource {
 	if old == nil || old.Pipeline == nil || c.Type != FileType || filepath.Clean(old.Config.Path) != filepath.Clean(c.Path) || r.limit > 0 && old.Pipeline.MaxBytes > r.limit {
 		return nil
+	}
+	if old.Pipeline.HasDelivery() {
+		return nil
+	}
+	for key := range r.specs[c.Pipeline] {
+		if strings.EqualFold(key, "delivery") {
+			return nil
+		}
 	}
 	if c.Pipeline != "" && r.chains[c.Pipeline] == nil && r.Errors[c.Pipeline] == nil {
 		return nil

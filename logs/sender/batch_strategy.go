@@ -97,6 +97,10 @@ func (s *batchStrategy) Send(in, out chan *message.Message, send func([]byte) er
 		tick = timer.C
 		buffer = NewMessageBuffer(s.size, s.bytes)
 	}
+	var window deliveryWindow
+	if s.multi != nil {
+		defer window.close()
+	}
 	var pending []pendingBatch
 	var first int
 	queued := func() int { return len(pending) - first }
@@ -129,6 +133,9 @@ func (s *batchStrategy) Send(in, out chan *message.Message, send func([]byte) er
 			err = send(head.entries[0].Content)
 		}
 		if err != nil {
+			if s.multi != nil && err != context.Canceled {
+				paused.Inc()
+			}
 			s.pause(err)
 			failed = true
 			return
@@ -140,6 +147,12 @@ func (s *batchStrategy) Send(in, out chan *message.Message, send func([]byte) er
 				return
 			case out <- m:
 			}
+		}
+		if s.multi != nil {
+			if len(head.copies) > 0 {
+				delivered.Inc()
+			}
+			window.pop()
 		}
 		pending[first] = pendingBatch{}
 		first++
@@ -171,6 +184,9 @@ func (s *batchStrategy) Send(in, out chan *message.Message, send func([]byte) er
 			if failed {
 				return
 			}
+		}
+		if s.multi != nil {
+			window.push()
 		}
 		b := pendingBatch{entries: entries, receipt: local}
 		entries = nil

@@ -70,6 +70,7 @@ type fileStart struct {
 // or update the old ones if needed
 type Scanner struct {
 	pipelineProvider    pipeline.Provider
+	deliveryChan        chan *message.Message
 	addedSources        chan *logsconfig.LogSource
 	removedSources      chan *logsconfig.LogSource
 	activeSources       []*logsconfig.LogSource
@@ -451,6 +452,17 @@ func (s *Scanner) shouldIgnoreContainerFile(file *File) bool {
 		s.shouldIgnore(file)
 }
 
+// SetDeliveryChannel is called before the scanner starts. Only bound
+// delivery sources use this channel, including rotation retries.
+func (s *Scanner) SetDeliveryChannel(ch chan *message.Message) { s.deliveryChan = ch }
+
+func (s *Scanner) outputFor(file *File) chan *message.Message {
+	if file.Source != nil && file.Source.Pipeline.HasDelivery() {
+		return s.deliveryChan
+	}
+	return s.pipelineProvider.NextPipelineChan()
+}
+
 func (s *Scanner) startNewOrRetryTailer(file *File, m logsconfig.TailingMode) bool {
 	if file == nil {
 		return false
@@ -461,7 +473,7 @@ func (s *Scanner) startNewOrRetryTailer(file *File, m logsconfig.TailingMode) bo
 			if s.shouldIgnoreContainerFile(file) {
 				return false
 			}
-			newTailer := s.createRotatedTailer(file, s.pipelineProvider.NextPipelineChan(), retry.detectedPattern)
+			newTailer := s.createRotatedTailer(file, s.outputFor(file), retry.detectedPattern)
 			if err := newTailer.StartFromBeginning(); err != nil {
 				logx.Warnf("%v", err)
 				return false
@@ -498,7 +510,7 @@ func (s *Scanner) startNewTailer(file *File, m logsconfig.TailingMode) bool {
 		return false
 	}
 
-	tailer := s.createTailer(file, s.pipelineProvider.NextPipelineChan())
+	tailer := s.createTailer(file, s.outputFor(file))
 
 	// Read the committed entry once: its tailing mode, offset and file
 	// identity must come from the same commit.

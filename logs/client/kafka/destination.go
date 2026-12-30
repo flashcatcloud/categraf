@@ -63,6 +63,12 @@ func NewDestination(endpoint logsconfig.Endpoint, contentType string, destinatio
 }
 
 func newDestination(endpoint logsconfig.Endpoint, contentType string, destinationsContext *client.DestinationsContext, timeout time.Duration, maxConcurrentBackgroundSends int) (*Destination, error) {
+	return NewDestinationFromConfig(coreconfig.Config.Load().Logs, endpoint, contentType, destinationsContext, timeout, maxConcurrentBackgroundSends)
+}
+
+// NewDestinationFromConfig takes a per-output snapshot. In particular a named
+// broker must never pick up main's SASL credentials or TLS client identity.
+func NewDestinationFromConfig(logs coreconfig.Logs, endpoint logsconfig.Endpoint, contentType string, destinationsContext *client.DestinationsContext, timeout time.Duration, maxConcurrentBackgroundSends int) (*Destination, error) {
 	if maxConcurrentBackgroundSends < 0 {
 		maxConcurrentBackgroundSends = 0
 	}
@@ -76,7 +82,6 @@ func newDestination(endpoint logsconfig.Endpoint, contentType string, destinatio
 	)
 	typ := SyncProducer
 
-	logs := coreconfig.Config.Load().Logs
 	if logs.Config != nil {
 		private := *logs.Config
 		logs.Config = &private
@@ -96,13 +101,9 @@ func newDestination(endpoint logsconfig.Endpoint, contentType string, destinatio
 		}
 		logs.Producer.Return.Successes = true
 		logs.Producer.Return.Errors = true
-		if coreconfig.BatchConcurrence() > 0 {
-			size := 256
-			if coreconfig.BatchMaxSize() > 256 {
-				size = coreconfig.BatchMaxSize()
-			}
-			logs.ChannelBufferSize = size
-			logs.Net.MaxOpenRequests = coreconfig.BatchConcurrence()
+		if logs.BatchConcurrence > 0 {
+			logs.ChannelBufferSize = max(256, logs.BatchMaxSize, logs.ChanSize)
+			logs.Net.MaxOpenRequests = logs.BatchConcurrence
 			logs.Producer.RequiredAcks = sarama.WaitForAll
 		}
 	}
@@ -122,7 +123,7 @@ func newDestination(endpoint logsconfig.Endpoint, contentType string, destinatio
 		logs.Producer.CompressionLevel = logs.CompressionLevel
 	}
 
-	if coreconfig.BatchConcurrence() > 0 {
+	if logs.BatchConcurrence > 0 {
 		typ = AsyncProducer
 	}
 	logx.Debugf("producer type: %v %v %v", typ, logs.ChannelBufferSize, logs.Net.MaxOpenRequests)

@@ -449,6 +449,9 @@ func (a *Agent) reconcileModule(i int, m moduleSpec, next *config.ConfigType, pr
 	was, want := m.enabled(old), m.enabled(next)
 	ma, metrics := active.(*MetricsAgent)
 	rebuild := metrics && ma != prepared.agent || !metrics && was && want && m.rebuild != nil && m.rebuild(old, next)
+	if logs, ok := active.(*LogsAgent); ok && logs.retryDelivery() {
+		rebuild = true
+	}
 	if i == logsModule && !reflect.DeepEqual(old.Logs, next.Logs) {
 		rebuild = true
 		delete(a.unavailable, i)

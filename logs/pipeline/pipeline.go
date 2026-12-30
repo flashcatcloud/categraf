@@ -104,6 +104,19 @@ func (p *Pipeline) Start() {
 	p.processor.Start()
 }
 
+// Failed reports a permanent rejection requiring a fresh sender.
+func (p *Pipeline) Failed() bool {
+	select {
+	case <-p.sender.Failed():
+		return true
+	default:
+		return false
+	}
+}
+
+// BeginShutdown unblocks failed senders before the file readers stop.
+func (p *Pipeline) BeginShutdown() { p.sender.BeginShutdown() }
+
 // Stop stops the pipeline
 func (p *Pipeline) Stop() {
 	p.sender.BeginShutdown()

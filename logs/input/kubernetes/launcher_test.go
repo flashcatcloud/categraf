@@ -169,3 +169,23 @@ func TestProcessorAnnotations(t *testing.T) {
 		check(all)
 	}
 }
+
+func TestPodCannotBindDelivery(t *testing.T) {
+	logs := coreconfig.Logs{SendType: "kafka", SendTo: "host:9092", BatchConcurrence: 1}
+	logs.Topic = "app"
+	logs.Pipelines = map[string]pipeline.Spec{"admin": {
+		"processors": []pipeline.Spec{{"type": "json"}}, "allowed_topics": []string{"app"},
+		"delivery": map[string][]string{"app": {"main"}},
+	}}
+	chains := logs.CompilePipelines(false)
+	if len(chains.Errors) != 0 {
+		t.Fatal(chains.Errors)
+	}
+	l := &Launcher{collectAll: true, serviceNameFunc: ServiceNameFromTags, kubeutil: fakeKubeUtil{}, chains: chains}
+	for _, key := range []string{AnnotationPipelineKey, "categraf/logs.stdout.app.pipeline"} {
+		pod := &kubernetes.Pod{Metadata: kubernetes.PodMetadata{Name: "demo", Namespace: "default", UID: "uid", Annotations: map[string]string{key: "admin"}}}
+		if src, err := l.getSource(pod, kubernetes.ContainerStatus{Name: "app", ID: "containerd://abc"}); err == nil || src != nil {
+			t.Fatalf("accepted delivery via %s", key)
+		}
+	}
+}
