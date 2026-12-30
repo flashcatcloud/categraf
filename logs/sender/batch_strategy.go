@@ -4,6 +4,7 @@ package sender
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -133,7 +134,7 @@ func (s *batchStrategy) Send(in, out chan *message.Message, send func([]byte) er
 			err = send(head.entries[0].Content)
 		}
 		if err != nil {
-			if s.multi != nil && err != context.Canceled {
+			if s.multi != nil && !errors.Is(err, context.Canceled) {
 				paused.Inc()
 			}
 			s.pause(err)
