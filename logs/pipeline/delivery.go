@@ -36,6 +36,13 @@ func outputConfig(l config.Logs, o logsconfig.KafkaOutput) config.Logs {
 	}
 }
 
+func outputEndpoint(main logsconfig.Endpoint, o logsconfig.KafkaOutput) logsconfig.Endpoint {
+	return logsconfig.Endpoint{
+		Addr: o.SendTo, UseSSL: o.SendWithTLS, BackoffBase: main.BackoffBase, BackoffMax: main.BackoffMax,
+		BackoffFactor: main.BackoffFactor, RecoveryInterval: main.RecoveryInterval, RecoveryReset: main.RecoveryReset,
+	}
+}
+
 func deliveryMask(m *message.Message) sender.OutputMask {
 	if m.Origin == nil || m.Origin.LogSource == nil {
 		return 0
@@ -57,10 +64,7 @@ func NewDeliveryPipeline(out chan *message.Message, rules []*logsconfig.Processi
 	destinations := client.NewDestinations(main, nil)
 	outputs := []sender.AsyncOutput{main}
 	for _, o := range registry.Additional {
-		endpoint := logsconfig.Endpoint{
-			Addr: o.SendTo, UseSSL: o.SendWithTLS, BackoffBase: ep.Main.BackoffBase, BackoffMax: ep.Main.BackoffMax,
-			BackoffFactor: ep.Main.BackoffFactor, RecoveryInterval: ep.Main.RecoveryInterval, RecoveryReset: ep.Main.RecoveryReset,
-		}
+		endpoint := outputEndpoint(ep.Main, o)
 		d, err := kafka.NewDestinationFromConfig(outputConfig(l, o), endpoint, kafka.JSONContentType, ctx, timeout, 0)
 		if err != nil {
 			destinations.Close()

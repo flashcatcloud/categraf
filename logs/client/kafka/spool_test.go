@@ -16,7 +16,7 @@ import (
 )
 
 // Exercise the disk boundary with the live processor's encoded output and
-// Kafka's record builder. No live configuration enables disk delivery yet.
+// Kafka's record builder.
 func TestSpoolReplayChecksIdentityAndPreservesDLQ(t *testing.T) {
 	d, bad, good := routedMessages(t)
 	dir := t.TempDir()
@@ -93,4 +93,40 @@ func TestSpoolReplayChecksIdentityAndPreservesDLQ(t *testing.T) {
 	if n, used := q.Usage(); n != 0 || used != 0 || primary.last != nil {
 		t.Fatal("incomplete or duplicated delivery")
 	}
+}
+
+func TestKafkaSpoolReplayReceipts(t *testing.T) {
+	d, bad, good := routedMessages(t)
+	f := fakeCallbacks{nil, make(chan *sarama.ProducerMessage, 3), make(chan *sarama.ProducerMessage), make(chan *sarama.ProducerError)}
+	p := &AsyncProducerWrapper{f, make(chan struct{})}
+	d.client = p
+	go p.consume()
+	defer p.Close()
+	if err := d.Replay(t.Context(), "alerts", [][]byte{good.Content, bad.Content}); err == nil || len(f.in) > 0 {
+		t.Fatal("submitted mixed topics")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- d.Replay(ctx, "alerts", [][]byte{good.Content, good.Content}) }()
+	first, last := <-f.in, <-f.in
+	assertRecord(t, first, "alerts")
+	f.ok <- last
+	select {
+	case <-done:
+		t.Fatal("early completion")
+	default:
+	}
+	f.fail <- &sarama.ProducerError{Msg: first, Err: sarama.ErrTopicAuthorizationFailed}
+	if !errors.Is(<-done, sarama.ErrTopicAuthorizationFailed) {
+		t.Fatal("lost refusal")
+	}
+	go func() { done <- d.Replay(ctx, "dead", [][]byte{bad.Content}) }()
+	pending := <-f.in
+	assertRecord(t, pending, "dead")
+	cancel()
+	if !errors.Is(<-done, context.Canceled) {
+		t.Fatal("did not cancel")
+	}
+	f.ok <- pending // late result must not acknowledge another generation
 }

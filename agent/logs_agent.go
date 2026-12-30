@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -53,6 +54,8 @@ type LogsAgent struct {
 	chains              *logsconfig.Pipelines
 	delivery            *pipeline.Pipeline
 	deliveryUnavailable bool
+	spoolBlocked        bool
+	spoolOnly           bool
 	previous, active    map[string]*logsconfig.LogSource
 	sources             *logsconfig.LogSources
 	services            *logService.Services
@@ -77,10 +80,6 @@ func NewLogsAgent() AgentModule {
 		return nil
 	}
 
-	if coreconfig.Config.Load().Logs.Spool != nil {
-		logx.Error("disk spooling requires the runtime integration")
-		return nil
-	}
 	endpoints, err := BuildEndpoints(intakeTrackType, AgentJSONIntakeProtocol, logsconfig.DefaultIntakeOrigin)
 	if err != nil {
 		message := fmt.Sprintf("Invalid endpoints: %v", err)
@@ -139,6 +138,22 @@ func NewLogsAgent() AgentModule {
 
 	logConfig := coreconfig.Config.Load().Logs
 	chains := logConfig.CompilePipelines(endpoints.UseProto)
+	// A deployment with only durable inputs must be able to start even
+	// while the primary broker is offline. Mixed inputs still need the pool.
+	spoolOnly := logConfig.Spool != nil && !coreconfig.EnableCollectContainer() && len(logConfig.Items) > 0
+	if spoolOnly {
+		for _, item := range logConfig.Items {
+			if item == nil || item.Type != logsconfig.FileType {
+				spoolOnly = false
+				break
+			}
+			chain, err := chains.Bind(item)
+			if err != nil || !chain.HasDelivery() {
+				spoolOnly = false
+				break
+			}
+		}
+	}
 	validatePodContainerID := coreconfig.ValidatePodContainerID()
 	//
 	containerLaunchables := []container.Launchable{
@@ -163,6 +178,7 @@ func NewLogsAgent() AgentModule {
 	}
 
 	return &LogsAgent{
+		spoolOnly:                 spoolOnly,
 		chains:                    chains,
 		sources:                   sources,
 		services:                  services,
@@ -187,7 +203,7 @@ func (la *LogsAgent) Start() error {
 		reportPipelineError("pipeline."+name, err)
 	}
 	la.startInner()
-	if !la.pipelineProvider.Ready() {
+	if !la.spoolOnly && !la.pipelineProvider.Ready() {
 		return errors.New("no active log pipelines")
 	}
 	// Reserve TCP/UDP ports before any source starts reading. Keep the
@@ -208,6 +224,10 @@ func (la *LogsAgent) Start() error {
 	defer func() { la.previous = nil }()
 	for _, item := range items {
 		if item == nil {
+			continue
+		}
+		if la.spoolBlocked && item.Type == logsconfig.FileType {
+			la.files.PauseSource(item)
 			continue
 		}
 		c := *item
@@ -307,6 +327,9 @@ func (la *LogsAgent) Start() error {
 func (a *LogsAgent) connect() error {
 	a.destinationsCtx.Start()
 	a.auditor.PrepareChannels()
+	if a.spoolOnly {
+		return nil
+	}
 	a.pipelineProvider.Start()
 	if !a.pipelineProvider.Ready() {
 		return errors.New("no active log pipelines")
@@ -320,19 +343,50 @@ func (a *LogsAgent) discard() {
 	a.destinationsCtx.Stop()
 }
 
+func (a *LogsAgent) prepareSpool(logs coreconfig.Logs) error {
+	if logs.Spool == nil {
+		return pipeline.CheckSpoolDisabled(coreconfig.GetLogRunPath())
+	}
+	for _, item := range logs.Items {
+		if item == nil {
+			continue
+		}
+		if _, exists := logs.Pipelines[item.Pipeline]["delivery"]; !exists {
+			continue
+		}
+		copyItem := *item
+		copyItem.ProcessingRules = cloneRules(item.ProcessingRules)
+		if copyItem.Validate() != nil {
+			return errors.New("invalid file source for log spool")
+		}
+	}
+	var err error
+	a.delivery, err = pipeline.NewSpoolPipeline(a.auditor.Channel(), a.processingRules, a.endpoints, a.destinationsCtx, a.diagnosticMessageReceiver, logs, a.chains)
+	return err
+}
+
 func (a *LogsAgent) startInner() {
-	if !a.pipelineProvider.Ready() {
+	if a.destinationsCtx.Context() == nil {
 		a.destinationsCtx.Start()
 	}
 	a.auditor.Start()
-	if !a.pipelineProvider.Ready() {
+	if !a.spoolOnly && !a.pipelineProvider.Ready() {
 		a.pipelineProvider.Start()
 	}
 	// Activate the separate sender only after the old generation has
 	// stopped. A named output failure pauses affected sources, without
 	// rolling them back to revoked credentials or stopping ordinary files.
-	if a.pipelineProvider.Ready() && a.chains.Outputs != nil {
-		logs := coreconfig.Config.Load().Logs
+	logs := coreconfig.Config.Load().Logs
+	if a.spoolOnly || a.pipelineProvider.Ready() {
+		if err := a.prepareSpool(logs); err != nil {
+			// A former source may have lost its delivery table. It must not
+			// advance the registry through the ordinary sender.
+			a.spoolBlocked = true
+			a.deliveryUnavailable = true
+			reportPipelineError("spool", err)
+		}
+	}
+	if a.pipelineProvider.Ready() && !a.spoolBlocked && logs.Spool == nil && a.chains.Outputs != nil {
 		for _, c := range logs.Items {
 			if c == nil || c.Pipeline == "" {
 				continue
@@ -345,12 +399,13 @@ func (a *LogsAgent) startInner() {
 			if err != nil {
 				a.deliveryUnavailable = true
 				reportPipelineError("outputs", err)
-			} else {
-				a.files.SetDeliveryChannel(a.delivery.InputChan)
-				a.delivery.Start()
 			}
 			break
 		}
+	}
+	if a.delivery != nil {
+		a.files.SetDeliveryChannel(a.delivery.InputChan)
+		a.delivery.Start()
 	}
 	starter := restart.NewStarter(a.diagnosticMessageReceiver)
 	for _, input := range a.inputs {
@@ -517,11 +572,15 @@ func (la *LogsAgent) prepareReload(previous *LogsAgent) {
 	la.files.Resume(previous.files, entries)
 }
 
+func validateSpoolTransition(old, next *coreconfig.ConfigType) error {
+	if old.Logs.Spool != nil && next.Logs.Enabled() && filepath.Clean(old.Logs.RunPath) != filepath.Clean(next.Logs.RunPath) {
+		return errors.New("drain and disable the log spool before changing run_path")
+	}
+	return nil
+}
+
 func validateLogs(c *coreconfig.ConfigType) error {
 	l := c.Logs
-	if l.Spool != nil {
-		return errors.New("disk spooling requires the runtime integration")
-	}
 	if l.ScanPeriod <= 0 || time.Duration(l.ScanPeriod)*time.Second <= 0 ||
 		l.Pipeline <= 0 || l.ChanSize <= 0 || l.FrameSize <= 0 || l.BatchMaxContentSize <= 0 || l.OpenFilesLimit <= 0 ||
 		l.SendType == "http" && (l.BatchWait <= 0 || time.Duration(l.BatchWait)*time.Second <= 0) {

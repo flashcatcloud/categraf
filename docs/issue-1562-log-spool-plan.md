@@ -2,11 +2,11 @@
 
 基线为 [#1574](https://github.com/flashcatcloud/categraf/pull/1574)（`f07c9172`）。承接[总体方案第 6.2 节](issue-1562-log-processors-plan.md)和[异步 Kafka 多目的地交付](issue-1562-log-processors-p2-plan.md)。
 
-**当前进度**　[#1573](https://github.com/flashcatcloud/categraf/pull/1573) 已合入[内部磁盘队列](../logs/internal/spool/queue.go)。第二步提供配置编译、恢复授权和有序交接组件。可用 `logs test` 离线校验，第三步接入前 Agent 拒绝带 `logs.spool` 的配置，避免静默降级。
+**当前进度**　[#1573](https://github.com/flashcatcloud/categraf/pull/1573) 已合入[内部磁盘队列](../logs/internal/spool/queue.go)。[第二步 #1576](https://github.com/flashcatcloud/categraf/pull/1576) 提供配置编译、恢复授权和有序交接组件。本次第三步接入 Agent、Kafka 与指标，完成双 Broker 中断和强杀恢复验收。默认关闭。
 
 ## 1. 为什么单独做日志队列
 
-归档端长时间不可用会让专用 Sender 耗尽窗口。此时读取停止，源文件可能先被轮转清理。建议允许管理员为 Kafka 文件源选择本地持久化交接，获得一段可计算的缓冲时间。
+归档端长时间不可用会让专用 Sender 耗尽窗口。此时读取停止，源文件可能先被轮转清理。管理员可为 Kafka 文件源选择本地持久化交接，获得一段可计算的缓冲时间。
 
 [指标持久化队列](writer-persistent-queue.md) 允许只写内存、磁盘满时淘汰最旧分段、部分永久错误计数后跳过。若文件位点已经前移，这些行为会使日志丢失。日志队列采用不同约定。
 
@@ -66,7 +66,7 @@ targets = { main = "primary/payments", archive = "backup/payments", quarantine =
 
 ### 策略与撤权
 
-首版拟限定已启用 `delivery` 的管理员命名 Kafka 文件链，默认关闭，暂不开放 Pod、HTTP、混合协议或原文重放。每个启用队列的入口需显式指定不可复用的稳定标识，避免改路径或重命名后接管旧数据。解析器和发送器之间只传递一次编码完成的业务记录或元数据替代件。纯丢弃标记不落盘，仍需等待前面的批次持久化。
+首版限定已启用 `delivery` 的管理员命名 Kafka 文件链，默认关闭，暂不开放 Pod、HTTP、混合协议或原文重放。每个启用队列的入口需显式指定不可复用的稳定标识，避免改路径或重命名后接管旧数据。解析器和发送器之间只传递一次编码完成的业务记录或元数据替代件。纯丢弃标记不落盘，仍需等待前面的批次持久化。
 
 - 队列只识别不透明 ID。接入层负责从带版本、无二义的规范化字段派生 ID。策略绑定源标识、策略版本、最终 Topic、正常或 DLQ 类型和目标集合。目标绑定逻辑名称、稳定集群身份及授权域。不能仅用地址、当前位图或同名配置认领旧数据。禁止将密码、Token、私钥或其摘要作为身份。密钥轮换和授权域变化须分别处理。
 - 重放前逐次核对当前源绑定、入口与目标白名单、有效 Topic、DLQ 隔离及目标身份。无法证明仍获授权时返回 `ErrRevoked` 并阻塞队首。恢复原授权或由管理员离线隔离积压，禁止静默迁移。目录或策略变更、关闭能力和版本回退前检查积压，未排空不得当作空队列启动。
@@ -87,7 +87,7 @@ targets = { main = "primary/payments", archive = "backup/payments", quarantine =
 
 `ErrFull` 表示等待队首回收，暂停相关读取并提供可取消的容量等待。`ErrTooLarge` 表示即使队列为空也无法容纳，需切分批次或拒绝不兼容的记录上限，禁止死循环。字节预算按文件内容计，实际卷要另留文件系统块、目录项、inode、日志和恢复空间。物理 ENOSPC 与权限错误按存储故障处置，禁止自动淘汰。停机超时放弃尚未确认的内存交接，保留所有已发布积压。
 
-拟提供积压字节、批次数、最老批次等待、容量阻塞时长、重放成功及失败原因枚举。禁止用文件名、源、Topic、地址、目标名或身份值作指标标签。容量评估同时考虑写入字节率和组批率，取两种上限先耗尽的时间。单条小批可能先耗尽文件数。
+禁止用文件名、源、Topic、地址、目标名或身份值作指标标签。容量评估同时考虑写入字节率和组批率，取两种上限先耗尽的时间。单条小批可能先耗尽文件数。
 
 ### 恢复时间与配额
 
@@ -102,15 +102,23 @@ targets = { main = "primary/payments", archive = "backup/payments", quarantine =
 
 配置配额前，在目标卷按实际批大小分布、接近文件数上限的小批和接近字节上限的大批分别测量，覆盖冷启动、热重载和磁盘竞争。用启动和重载各自的超时扣除其他阶段耗时并留安全余量，按较小的剩余预算验证恢复耗时高分位。总字节配额取满足预算的实测容量与卷安全可用容量中的较小值。如果小批在字节额度用尽前就超时，还需限制批次数或调整组批策略。热缓存结果不能作为冷启动上界。
 
+### 运行与排障
+
+- 纯落盘文件配置无需预先连通主集群。混合普通输入时仍需普通发送池启动成功。一个写入者按序交接位点，独立重放协程按需连接各目标，按队首逐目标提交整批并等待所有 Kafka 回执。临时故障从 100 ms 退避到最多 10 秒。永久拒绝会暂停交接，修复后显式重载。正常停机先取消重放，允许写入尾批。已提交给 Kafka 的请求仍可能成功。
+- `Flush` 只等待本地交接。满队列收到停机信号后不再等待容量，未持久化尾批留给源文件重读。重放者退出且客户端关闭后才释放目录锁。热重载时禁止直接切换启用中的 `run_path`。冷启动无法发现另一个运行目录中的数据，迁移前须人工核查。
+- 配置、锁、目录权限、容量、完整性或恢复授权检查失败时，`spool` 错误出现在日志状态中。为防止旧入口改名或失去 `delivery` 后通过普通链越过积压，该实例暂停所有静态文件项。检查目录和原授权后显式重载。不要通过更改 `run_path`、删除目录或回退旧版本绕过保护。
+- 活跃队列每秒更新 `categraf_logs_spool_bytes`、`categraf_logs_spool_batches`、`categraf_logs_spool_oldest_seconds`。`categraf_logs_spool_blocked_seconds_total` 在每次容量等待结束后累加。`categraf_logs_spool_total{outcome}` 分别计数发布批次 `published`、确认目标 `replayed`、退避 `retry`、容量阻塞 `full`、运行期间撤权 `revoked` 和其他终止错误 `failed`。启动失败时应检查 Agent 状态，不能凭零积压指标判断磁盘已空。
+
 ## 4. 实施进度与验证
 
 | 步骤 | 状态 | 验收范围 |
 | --- | --- | --- |
 | 磁盘队列与重放协议 | #1573 已合入 | 双上限、进程锁、子进程退出、同步失败、损坏保护、按目标确认与重新授权、Kafka 编码结果回归 |
-| 配置、身份与有序交接 | 本 PR | 默认关闭、配置及升级检查、身份派生、源位点与持久化先后、窗口回压、离线预览零写入 |
-| Agent 生命周期与生产验收 | 待接入 | 与 Kafka Producer 协作、退避、热重载与撤权、停机交接、观测、真实 Broker 中断及进程强杀后的端到端恢复 |
+| 配置、身份与有序交接 | #1576 | 默认关闭、配置及升级检查、身份派生、源位点与持久化先后、窗口回压、离线预览零写入 |
+| Agent 生命周期与生产验收 | 本 PR | 与 Kafka Producer 协作、退避、热重载与撤权、停机交接、观测、真实 Broker 中断及进程强杀后的端到端恢复 |
 
 ```sh
+go test -mod=readonly -race -run '^TestLogsSpool' ./agent
 go test -mod=readonly -race -count=5 ./logs/internal/spool ./logs/spooling ./logs/sender ./logs/preview
 go test -mod=readonly -run '^$' -bench '^BenchmarkSpoolHandoff$' -benchmem ./logs/sender
 go test -mod=readonly -race -run 'TestSpool|TestMultiOutputWrappedCancelOnAbort' ./logs/client/kafka ./logs/sender
