@@ -2,7 +2,7 @@
 
 基线为 [#1570](https://github.com/flashcatcloud/categraf/pull/1570)（`f5d20dd9`）。承接 [总体方案第 6.2 节](issue-1562-log-processors-plan.md) 和 [P1 受控路由与失败隔离](issue-1562-log-processors-p1-plan.md)。
 
-**实施进度**　[P2-M1 #1571](https://github.com/flashcatcloud/categraf/pull/1571) 已合入。本次交付 P2-M2 和 P2-M3，覆盖下述异步 Kafka 复制、分流与生产接入。最后一节列出的能力仍需独立评审。
+**实施进度**　[P2-M1 #1571](https://github.com/flashcatcloud/categraf/pull/1571) 与 [P2-M2/M3 #1572](https://github.com/flashcatcloud/categraf/pull/1572) 均已合入，覆盖异步 Kafka 复制、分流与生产接入。[双集群性能和恢复实测](https://github.com/flashcatcloud/categraf/pull/1572#issuecomment-8207390494) 已完成。最后一节列出的能力仍需独立评审。
 
 ## 1. 交付约定
 
@@ -100,8 +100,8 @@ pipeline = "app"
 | 步骤 | 范围 | 验收 |
 | --- | --- | --- |
 | [P2-M1](https://github.com/flashcatcloud/categraf/pull/1571) | 发送层策略与回归基准 | 乱序、缺失回执、部分失败、定向重试、标记、超限、窗口回压、刷新和停机。双 Kafka 模拟回调检查实际 Topic、Key、Value 与重试目标 |
-| P2-M2 | 配置编译、按源绑定与离线预览 | 严格校验未知键、白名单与权限撤销。`logs test --verbose` 仅展示允许的逻辑名称，不连接目标、不打印地址及认证信息。普通源和投递源分别绑定，非法投递配置只暂停相关源 |
-| P2-M3 | 异步 Kafka 接入、生命周期与观测 | 同进程混合普通和多目标源、配置切换、真实集群故障恢复、文件位点及重启回归。按固定结果枚举统计投递、重试、暂停，观测在途槽数和队首等待时间。禁止目标名、地址、Topic、文件路径作为指标标签 |
+| [P2-M2 #1572](https://github.com/flashcatcloud/categraf/pull/1572) | 配置编译、按源绑定与离线预览 | 严格校验未知键、白名单与权限撤销。`logs test --verbose` 仅展示允许的逻辑名称，不连接目标、不打印地址及认证信息。普通源和投递源分别绑定，非法投递配置只暂停相关源 |
+| [P2-M3 #1572](https://github.com/flashcatcloud/categraf/pull/1572) | 异步 Kafka 接入、生命周期与观测 | 同进程混合普通和多目标源、配置切换、真实集群故障恢复、文件位点及重启回归。按固定结果枚举统计投递、重试、暂停，观测在途槽数和队首等待时间。禁止目标名、地址、Topic、文件路径作为指标标签 |
 
 上线前确认目标节点全部升级。旧版可能忽略新键，降级前应先停读、排空并移除新配置。先在低流量源验证双端计数和重试，再观察队首延迟与内存占用。
 
@@ -113,5 +113,5 @@ pipeline = "app"
 ### 后续独立评审
 
 - HTTP 批量复制需把一次批结果回填到所有成员的独立回执，禁止提前按文件合并位点。HTTP 与 Kafka 混投还需区分 `msg_key` 与协议编码，不能直接共享当前字节串。
-- 磁盘缓冲须单独定义持久化确认点、存储目标身份、部分成功重放、撤权处理、容量和回压。[指标队列](writer-persistent-queue.md) 允许淘汰旧分段且不逐块 `fsync`，不能直接用它的入队结果推进日志位点。
+- [磁盘缓冲与失败重放](issue-1562-log-spool-plan.md) 单独定义持久化确认点、存储目标身份、部分成功重放、撤权处理、容量和回压。[指标队列](writer-persistent-queue.md) 允许淘汰旧分段且不逐块 `fsync`，不能直接用它的入队结果推进日志位点。
 - GeoIP、远程富化、脚本、跨事件聚合，以及包含原文的失败回放需各自评估需求、资源上限和隐私风险。本阶段保持 `metadata_only`。
