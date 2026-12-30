@@ -1,19 +1,25 @@
 # Issue 1562 日志可配置解析、字段处理与条件过滤：设计与演进方案
 
-- 日期：2026-12-29
-- 进度：[P0 #1566](https://github.com/flashcatcloud/categraf/pull/1566) 与 [P1 三个里程碑](issue-1562-log-processors-p1-plan.md) 已合入。[P2 异步 Kafka 多目的地交付](issue-1562-log-processors-p2-plan.md) 已由 #1571、#1572 完成。[磁盘缓冲与失败重放](issue-1562-log-spool-plan.md) 的队列协议已由 #1573 合入，[第二步 #1576](https://github.com/flashcatcloud/categraf/pull/1576) 实现配置与有序交接，第三步实现 Agent 和 Kafka 接入及故障验收。高级计算单独跟踪 [#1575](https://github.com/flashcatcloud/categraf/issues/1575)。
-- 代码基线：`17b13423`
-- 关联需求：[Issue 1562：【Feature】为日志采集增加可配置的解析、字段处理和条件过滤](https://github.com/flashcatcloud/categraf/issues/1562)
+**本轮开发与验收已完成。** 截至 2026-12-30，P0、P1、P2 异步 Kafka 多目的地交付和磁盘缓冲均已合入 `main`（`726aacf9`）。[原始需求 #1562](https://github.com/flashcatcloud/categraf/issues/1562) 已关闭。高级计算由 [#1575](https://github.com/flashcatcloud/categraf/issues/1575) 独立跟踪，尚未实施。
 
-本文记录 Issue #1562 的 P0 详细设计方案、主流采集 Agent 调研结论、相对 Issue 原文约定的调整说明、分阶段设计与实施计划，以及 P1/P2 架构预留与演进蓝图。P0 配置方法和预览命令见[日志采集说明](../logs/README.md)。
+| 阶段 | 已交付能力 | 已合入 PR |
+| --- | --- | --- |
+| P0 | 解析与字段处理、条件过滤、敏感保护、有序位点、热重载和离线预览 | [#1566](https://github.com/flashcatcloud/categraf/pull/1566) |
+| [P1](issue-1562-log-processors-p1-plan.md) | 多格式解析与 Go RE2 Grok、片段复用、字典与采样、Topic 路由和元数据死信 | 方案 [#1567](https://github.com/flashcatcloud/categraf/pull/1567)，M1 [#1568](https://github.com/flashcatcloud/categraf/pull/1568)，M2 [#1569](https://github.com/flashcatcloud/categraf/pull/1569)，M3 [#1570](https://github.com/flashcatcloud/categraf/pull/1570) |
+| [P2 多目的地](issue-1562-log-processors-p2-plan.md) | 异步 Kafka 复制、分流、全部目标有序确认与停机取消统计修正 | M1 [#1571](https://github.com/flashcatcloud/categraf/pull/1571)，M2/M3 [#1572](https://github.com/flashcatcloud/categraf/pull/1572)，修正 [#1574](https://github.com/flashcatcloud/categraf/pull/1574) |
+| [P2 磁盘缓冲](issue-1562-log-spool-plan.md) | 队列与按目标重放、配置与持久化交接、Agent 生命周期与故障恢复 | 第一步 [#1573](https://github.com/flashcatcloud/categraf/pull/1573)，第二步 [#1576](https://github.com/flashcatcloud/categraf/pull/1576)，第三步 [#1577](https://github.com/flashcatcloud/categraf/pull/1577) |
+
+配置示例见[日志采集说明](../logs/README.md)。上线前请核对[性能基准、故障验收与灰度回滚清单](issue-1562-log-acceptance.md)。磁盘缓冲默认关闭，启用会改变文件位点的确认时机。
+
+下文保留 2026-12-29 以 `17b13423` 为基线的调研和 P0 设计，后续实现范围见第五、六节及各阶段方案。
 
 ---
 
-## 一、背景与现有代码基线分析
+## 一、背景与 P0 实施前的代码基线
 
-当前日志链路已经支持全局/采集项整行规则（`exclude_at_match`、`include_at_match`、`mask_sequences`）以及基于 `log_format` 的 Logstash JSON / Spring Boot 文本头解析。基于当前基线代码核对，要支持可配置的通用解析、字段处理、敏感保护和条件过滤，存在以下 **8 个核心技术边界与缺口**：
+在 `17b13423` 上，日志链路已经支持全局/采集项整行规则（`exclude_at_match`、`include_at_match`、`mask_sequences`）以及基于 `log_format` 的 Logstash JSON / Spring Boot 文本头解析。当时要支持可配置的通用解析、字段处理、敏感保护和条件过滤，存在以下 **8 个核心技术边界与缺口**：
 
-| 模块 | 当前实现 | 关键缺口或风险 |
+| 模块 | P0 实施前的实现 | 关键缺口或风险 |
 | --- | --- | --- |
 | [processor.go](../logs/processor/processor.go)、[batch_strategy.go](../logs/sender/batch_strategy.go)、[auditor.go](../logs/auditor/auditor.go) | `processMessage` 在规则过滤丢弃时直接 `return`，不通知 `auditor`；`BatchStrategy` 在 `batch_max_concurrence > 0` 时并发发送多个 batch 并按完成顺序写入 `auditor`（普通非重试错误也会进入 `auditor`）；`RegistryAuditor.updateRegistry` 直接覆盖记录，无水位线或代次防护 | 文件末尾连续过滤或整文件过滤时位点无法推进，重启会重复读取；丢弃旁路写 `auditor` 或批内先发后丢会越过/倒退位点；同路径重开跨 pipeline 晚到确认可能覆盖新文件位点 |
 | [producer.go](../logs/client/kafka/producer.go)、[destination.go](../logs/client/kafka/destination.go) | `batch_max_concurrence > 0` 时选用 `AsyncProducerWrapper`；其 `Send()` 仅将消息写入 Sarama `Input()` 即返回 `nil`，`successWorker` 直接丢弃成功回调，`errorWorker` 仅打印日志 | 异步入队不等于发送确认；若 A 尚未成功回调而 B 被过滤丢弃并推进位点，重启后会跳过 A 导致丢日志 |
@@ -398,14 +404,11 @@ categraf logs test --configs conf --item 0 --sample sample.log --format json
 
 ---
 
-## 五、方案与实施分阶段计划
+## 五、方案与实施记录
 
-### 5.1 方案设计：分 2 个阶段
+P0 的四个阶段随 [#1566](https://github.com/flashcatcloud/categraf/pull/1566) 一并合入。后续的解析与路由、多目的地交付、磁盘缓冲分别按独立方案验收，合入记录见文首。
 
-1. **设计阶段 1（本 PR）**：完成 P0 全部定稿设计（配置模型、语法规范、隔离与敏感策略、有序位点 ACK、离线预览与指标基准），并给出 P1/P2 的架构扩展点与演进蓝图。
-2. **设计阶段 2（P0 生产稳定后）**：根据真实业务反馈，分别针对 P1 高优项（模板解析器、链复用、采样与路由）和 P2 重量级能力（多目的地、磁盘队列、富化、脚本/聚合）输出独立 RFC。
-
-### 5.2 P0 代码实现的四个阶段
+### P0 交付与验证
 
 | 阶段 | 主要交付内容 | 涉及目录/文件 | 验证重点 |
 | --- | --- | --- | --- |
@@ -416,38 +419,30 @@ categraf logs test --configs conf --item 0 --sample sample.log --format json
 
 ---
 
-## 六、P1 与 P2 补充设计（架构预留与演进蓝图）
-
-本节不阻塞 P0 关闭，用于保证 P0 接口设计不走弯路，为后续演进留好插槽。
+## 六、P1 与 P2 交付边界
 
 ### 6.1 P1 · 格式覆盖、规则复用、采样与路由
 
-1. **更多解析算子**（直接实现 P0 同一 `Operator` 接口，统一复用 `source`/`target`/`when`/`on_error`）：
-   - `logfmt` / `kv`（支持自定义字段/键值分隔符与引号转义）
-   - `csv`（列名列表、分隔符、trim、列数不匹配策略）
-   - `dissect`（零正则定界符模板，适合高性能固定格式如 Nginx/Tomcat）
-   - `grok`（按实际需求评估，内置轻量精选模式库并限制编译开销，避免引入臃肿正则集）
-2. **链复用与组合**：
-   - 支持 `type = "use"` 或 `pipelines = ["base_json", "service_rules"]`；
-   - 编译期做有向图环检测（cycle detection），并**展平为不可变一维算子切片**，运行期零额外跳转开销。
-3. **静态字典映射（`mutate.translate`）**：
-   - 支持本地小表（如状态码/错误码映射为中文或类别标签）及缺省回退值，启动/重载校验表大小上限。
-4. **条件采样（`type = "sample"`）**：
-   - 支持按百分比随机采样，以及按字段哈希（如 `trace_id` / `request_id`）一致性采样；被采样丢弃的事件同样走 P0 的 Drop Marker 有序推进位点。
-5. **受控路由与失败隔离输出（`type = "route"`）**：
-   - 按首条匹配规则从显式配置的白名单 `allowed_topics` 中选择 Kafka `topic`，未命中沿用当前优先级（采集项 `topic` → 全局 `topic`），防止日志字段任意篡改投递目的地；
-   - 支持脱敏后的失败事件隔离输出（quarantine / DLQ topic）；`sensitive = true` 的处理链默认仍 fail-closed 丢弃，禁止把未完成脱敏的原文路由进 DLQ。
+- [P1 方案](issue-1562-log-processors-p1-plan.md)覆盖 `logfmt`、`kv`、`csv`、`dissect`、`preset` 和受限 Go RE2 `grok`。`use` 和 `pipelines` 在编译期检查循环并展开片段。
+- `translate` 是独立的静态字典算子。`sample` 支持按来源计数的 `counter` 和按字段一致性采样的 `hash`。采样丢弃仍按顺序推进位点。
+- `route` 从白名单中选择 Topic。Kafka 使用物理 Topic，HTTP 只更新 JSON 载荷中的 `topic`，不改变 URL。死信队列只接受 `metadata_only` 替代件。
 
-### 6.2 P2 · 多目的地、持久化缓冲与高级计算（需独立 RFC 评估）
+### 6.2 P2 · 多目的地、持久化缓冲与高级计算
 
-1. **多目的地复制与分流**（[P2 实施方案与验收](issue-1562-log-processors-p2-plan.md)）：
-   - 引入命名 `outputs` 注册表，支持单条处理链向多个 sink 复制或按条件分流；
-   - 必须同步设计**多 sink ACK 协调机制**（例如基于引用计数/最小水位线通知 `auditor`），明确“全部成功才推进”还是“仅主目的地推进”。
-2. **磁盘缓冲与失败重放**（[独立方案与验证](issue-1562-log-spool-plan.md)）：
-   - 可参考仓库现有指标落盘设计 [writer-persistent-queue.md](writer-persistent-queue.md) 的 WAL/分段磁盘队列方案；
-   - 明确接力边界：消息持久化写入本地磁盘队列后即可推进文件 `registry.json` 位点，同时配套队列容量上限、淘汰策略、重启重放与回压指标。
-3. **脚本表达式、富化与有状态计算**：
-   - **受限脚本表达式**：若未来声明式算子确实无法覆盖，再评估引入无副作用、编译期类型检查、带步数与内存预算的轻量表达式引擎（绝不默认开启）。
-   - **GeoIP**：仅限本地 MMDB 文件，支持原子热加载与查不到时的默认策略。
-   - **远程富化**：必须具备异步本地缓存、TTL、超时、限流和熔断降级，禁止在 `Processor` 主协程里做无保护同步 HTTP 调用。
-   - **跨事件聚合与去重**：必须定义有界 LRU/TTL 状态窗口、内存上限、输出延迟及进程重启时的窗口丢失语义。
+对启用了 `delivery` 的命名 Kafka 文件链，文件侧的确认条件取决于是否开启 `logs.spool`。
+
+| 模式 | 允许向 Auditor 交接位点的条件 | 下游中断时的行为 |
+| --- | --- | --- |
+| [默认远端确认](issue-1562-log-processors-p2-plan.md) | 当前事件的全部选定目标成功，且前序事件已完成 | 失败目标阻塞后续位点，窗口满后向读取端回压 |
+| [可选磁盘缓冲](issue-1562-log-spool-plan.md) | 对应批次的文件与目录同步完成，且前序交接已完成 | 后台按目标重放，临时故障时可继续落盘至容量上限，永久拒绝暂停交接 |
+
+两种模式下，丢弃标记都不能越过未确认的前序记录。Auditor 接收位点后还需把 `registry.json` 刷盘。进程异常退出可能产生重复，首次确认前的冷重启仍受起读策略和源文件留存限制。
+
+[高级计算 #1575](https://github.com/flashcatcloud/categraf/issues/1575) 跟踪本地 GeoIP、远程富化、受限表达式、跨事件聚合与去重。HTTP 批量复制、HTTP 与 Kafka 混投、带原文的失败回放属于独立扩展，本轮没有开放。
+
+高级计算的设计约束仍需在独立 RFC 中验证。
+
+- **受限脚本表达式**：若未来声明式算子确实无法覆盖，再评估引入无副作用、编译期类型检查、带步数与内存预算的轻量表达式引擎（绝不默认开启）。
+- **GeoIP**：仅限本地 MMDB 文件，支持原子热加载与查不到时的默认策略。
+- **远程富化**：必须具备异步本地缓存、TTL、超时、限流和熔断降级，禁止在 `Processor` 主协程里做无保护同步 HTTP 调用。
+- **跨事件聚合与去重**：必须定义有界 LRU/TTL 状态窗口、内存上限、输出延迟及进程重启时的窗口丢失语义。

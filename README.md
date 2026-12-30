@@ -37,6 +37,10 @@ Categraf 通过 Remote Write 将指标写入[夜莺](https://github.com/ccfos/ni
 - [视频教程](https://mp.weixin.qq.com/s/T69kkBzToHVh31D87xsrIg)
 - [软件下载](https://github.com/flashcatcloud/categraf/releases)
 
+## 日志 ETL
+
+开源版从 v0.5.31、企业版从 v0.5.59 开始支持日志 ETL。通过 [日志 ETL 快速入门](logs/README.md#日志-etl-快速入门) 试跑网关日志解析、脱敏和条件过滤。更多示例涵盖 Go RE2 Grok、按请求采样、Topic 路由、Kafka 多目的地投递和磁盘缓冲。上线前请核对[灰度与回滚清单](docs/issue-1562-log-acceptance.md#升级灰度与回滚)。
+
 ## 文件采集停止与轮转超时
 
 `conf/logs.toml` 中的 `file_close_timeout` 单位为秒。**不配置、配置为 `0` 或 `60`，均使用 60 秒宽限时间**；升级到包含此修复的版本后，即使沿用旧配置也会生效，不会保留下游堵塞时无限等待的行为，`0` 也不表示关闭超时。

@@ -2,7 +2,7 @@
 
 基线为 [#1574](https://github.com/flashcatcloud/categraf/pull/1574)（`f07c9172`）。承接[总体方案第 6.2 节](issue-1562-log-processors-plan.md)和[异步 Kafka 多目的地交付](issue-1562-log-processors-p2-plan.md)。
 
-**当前进度**　[#1573](https://github.com/flashcatcloud/categraf/pull/1573) 已合入[内部磁盘队列](../logs/internal/spool/queue.go)。[第二步 #1576](https://github.com/flashcatcloud/categraf/pull/1576) 提供配置编译、恢复授权和有序交接组件。本次第三步接入 Agent、Kafka 与指标，完成双 Broker 中断和强杀恢复验收。默认关闭。
+**三个步骤均已合入。** [#1577](https://github.com/flashcatcloud/categraf/pull/1577) 已于 2026-12-30 合入 `main`（`726aacf9`），完成 Agent、Kafka、指标和故障恢复接入。日志磁盘缓冲默认关闭。启用前请阅读[验收结果和灰度回滚清单](issue-1562-log-acceptance.md)。
 
 ## 1. 为什么单独做日志队列
 
@@ -91,7 +91,7 @@ targets = { main = "primary/payments", archive = "backup/payments", quarantine =
 
 ### 恢复时间与配额
 
-启动和热重载每次重新 `Open` 都会遍历目录，逐文件读取、解码并校验全部积压，排序后检查序号连续性，最后同步目录。即使总字节数相同，小文件更多也会延长恢复时间。以下为 Linux amd64、i7-14700K、ext4、`GOMAXPROCS=2` 的热缓存结果。每组运行 3 轮，每轮 5 次，取每轮平均耗时的中位数。
+启动和热重载每次重新 `Open` 都会遍历目录，逐文件读取、解码并校验全部积压，排序后检查序号连续性，最后同步目录。即使总字节数相同，小文件更多也会延长恢复时间。以下[恢复扫描基准](https://github.com/flashcatcloud/categraf/pull/1573#issuecomment-8208725505)为 Linux amd64、i7-14700K、ext4、`GOMAXPROCS=2` 的热缓存结果。每组运行 3 轮，每轮 5 次，取每轮平均耗时的中位数。
 
 | 文件数 × 单文件大小 | 总量 | 每次恢复 |
 | --- | ---: | ---: |
@@ -113,9 +113,13 @@ targets = { main = "primary/payments", archive = "backup/payments", quarantine =
 
 | 步骤 | 状态 | 验收范围 |
 | --- | --- | --- |
-| 磁盘队列与重放协议 | #1573 已合入 | 双上限、进程锁、子进程退出、同步失败、损坏保护、按目标确认与重新授权、Kafka 编码结果回归 |
-| 配置、身份与有序交接 | #1576 | 默认关闭、配置及升级检查、身份派生、源位点与持久化先后、窗口回压、离线预览零写入 |
-| Agent 生命周期与生产验收 | 本 PR | 与 Kafka Producer 协作、退避、热重载与撤权、停机交接、观测、真实 Broker 中断及进程强杀后的端到端恢复 |
+| 磁盘队列与重放协议 | [#1573](https://github.com/flashcatcloud/categraf/pull/1573) 已合入 | 双上限、进程锁、子进程退出、同步失败、损坏保护、按目标确认与重新授权、Kafka 编码结果回归 |
+| 配置、身份与有序交接 | [#1576](https://github.com/flashcatcloud/categraf/pull/1576) 已合入 | 默认关闭、配置及升级检查、身份派生、源位点与持久化先后、窗口回压、离线预览零写入 |
+| Agent 生命周期与故障验收 | [#1577](https://github.com/flashcatcloud/categraf/pull/1577) 已合入 | 与 Kafka Producer 协作、退避、热重载与撤权、停机交接、观测、真实 Broker 中断及进程强杀后的端到端恢复 |
+
+[双 Broker 验收](https://github.com/flashcatcloud/categraf/pull/1577#issuecomment-8209466110)中，纯落盘配置在主端暂停时仍能启动并持久化首条记录。归档端暂停后强杀 Agent，重启后约 289 ms 排空 40 个批次。按 160,002 个唯一序号核对，两端均无缺失，主端无重复，归档端重复 1 条。已写入远端、尚未在本地持久确认的记录可能重放，接收端需按业务标识去重。
+
+### 本地复测
 
 ```sh
 go test -mod=readonly -race -run '^TestLogsSpool' ./agent

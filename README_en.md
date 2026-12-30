@@ -27,6 +27,10 @@ Categraf writes metrics to [Nightingale](https://github.com/ccfos/nightingale) o
 - [FAQ](https://www.gitlink.org.cn/flashcat/categraf/wiki/FAQ)
 - [Github Releases](https://github.com/flashcatcloud/categraf/releases)
 
+## Log ETL
+
+Log ETL is available starting with v0.5.31 in the open source edition and v0.5.59 in Enterprise. The [quick start (Chinese)](logs/README.md#日志-etl-快速入门) shows how to parse JSON, mask fields and filter health checks offline. See the [rollout and rollback checklist (Chinese)](docs/issue-1562-log-acceptance.md#升级灰度与回滚) before enabling Kafka replication or disk buffering.
+
 ## File collection stop and rotation timeout
 
 `file_close_timeout` in `conf/logs.toml` is measured in seconds. **Omitting it, setting it to `0`, or setting it to `60` each selects a 60-second grace period.** After upgrading to a version containing this fix, existing configurations also use this default; omission does not preserve indefinite waiting under backpressure, and `0` does not disable the timeout.
