@@ -50,11 +50,14 @@ func validIDs(policy ID, targets []ID) bool {
 	return true
 }
 
+// HeaderSize excludes the four-byte length prefix of each record.
+func HeaderSize(targets int) int { return 1 + len(ID{})*(1+targets) }
+
 func (b Batch) size() (int, error) {
 	if !validIDs(b.Policy, b.Targets) || len(b.Records) == 0 || len(b.Records) > MaxRecords {
 		return 0, ErrInvalid
 	}
-	n := 1 + len(b.Policy)*(1+len(b.Targets))
+	n := HeaderSize(len(b.Targets))
 	for _, record := range b.Records {
 		if len(record) == 0 {
 			return 0, ErrInvalid

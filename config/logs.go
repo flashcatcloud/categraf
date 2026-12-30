@@ -24,6 +24,7 @@ const (
 
 type (
 	Logs struct {
+		Spool                 pipeline.Spec                `toml:"spool" yaml:"spool" json:"spool,omitempty"`
 		Outputs               map[string]pipeline.Spec     `toml:"outputs" yaml:"outputs" json:"outputs,omitempty"`
 		Fragments             map[string]pipeline.Spec     `toml:"fragments" yaml:"fragments" json:"fragments,omitempty"`
 		Pipelines             map[string]pipeline.Spec     `toml:"pipelines" yaml:"pipelines" json:"pipelines,omitempty"`

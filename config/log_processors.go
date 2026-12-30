@@ -70,7 +70,7 @@ func (c *ConfigType) InspectConfigKeys(decode func(any) error) error {
 // Catch a single insertion, deletion, replacement or transposition even when
 // the misspelled option is the only processor key on a legacy source.
 func resemblesProcessorKey(key string) bool {
-	for _, option := range []string{"pipeline", "pipelines", "fragments", "delivery", "outputs", "allowed_topics", "dead_letter", "processors", "sensitive", "max_depth", "max_fields", "max_output_bytes", "export"} {
+	for _, option := range []string{"pipeline", "pipelines", "fragments", "delivery", "outputs", "spool", "allowed_topics", "dead_letter", "processors", "sensitive", "max_depth", "max_fields", "max_output_bytes", "export"} {
 		a, b := key, option
 		if len(a) > len(b) {
 			a, b = b, a
