@@ -306,6 +306,9 @@ func (a *Agent) prepare(old, next *config.ConfigType, watched bool) (func() erro
 	}
 	logsChanged := !reflect.DeepEqual(old.Logs, next.Logs)
 	if logsChanged && next.Logs.Enabled() {
+		if err := validateSpoolTransition(old, next); err != nil {
+			return nil, moduleError("logs", err)
+		}
 		if err := validateLogs(next); err != nil {
 			return nil, moduleError("logs", err)
 		}

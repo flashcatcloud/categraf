@@ -26,7 +26,8 @@ func (*LogsAgent) discard()            {}
 func (*LogsAgent) retryDelivery() bool { return false }
 func (*LogsAgent) stopping() bool      { return false }
 
-func validateLogs(*config.ConfigType) error { return nil }
-func (*LogsAgent) prepareReload(*LogsAgent) {}
+func validateSpoolTransition(*config.ConfigType, *config.ConfigType) error { return nil }
+func validateLogs(*config.ConfigType) error                                { return nil }
+func (*LogsAgent) prepareReload(*LogsAgent)                                {}
 
 func (*LogsAgent) resumeAfterStop(*Agent) {}

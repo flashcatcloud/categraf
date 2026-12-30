@@ -237,6 +237,10 @@ func (d *Destination) Submit(sequence uint64, payload []byte) <-chan error {
 }
 
 func (d *Destination) prepare(payload []byte) (*sarama.ProducerMessage, error) {
+	return d.prepareForTopic(payload, "")
+}
+
+func (d *Destination) prepareForTopic(payload []byte, expected string) (*sarama.ProducerMessage, error) {
 	encodedPayload, err := d.contentEncoding.encode(payload)
 	if err != nil {
 		return nil, err
@@ -246,6 +250,9 @@ func (d *Destination) prepare(payload []byte) (*sarama.ProducerMessage, error) {
 	err = json.Unmarshal(payload, data)
 	if err != nil {
 		return nil, err
+	}
+	if expected != "" && (data.Topic != expected || data.MsgKey == "") {
+		return nil, errors.New("unexpected Kafka spool metadata")
 	}
 	if data.Topic != "" {
 		topic = data.Topic
@@ -343,4 +350,44 @@ func (d *Destination) waitForBackoff() {
 	ctx, cancel := context.WithDeadline(d.destinationsContext.Context(), d.blockedUntil)
 	defer cancel()
 	<-ctx.Done()
+}
+
+// Replay waits for every record of one durable destination. Check the
+// actual Kafka topic after decoding, before submitting any record. The
+// final payload and key are never re-encoded with the new configuration.
+func (d *Destination) Replay(ctx context.Context, topic string, records [][]byte) error {
+	producer, ok := d.client.(*AsyncProducerWrapper)
+	if !ok || len(records) == 0 || topic == "" {
+		return errors.New("invalid Kafka replay")
+	}
+	requests := make([]*sarama.ProducerMessage, len(records))
+	for i, record := range records {
+		msg, err := d.prepareForTopic(record, topic)
+		if err != nil {
+			return errors.New("unexpected Kafka spool payload")
+		}
+		requests[i] = msg
+	}
+	receipts := make([]<-chan error, len(records))
+	for i, msg := range requests {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		receipts[i] = producer.enqueue(ctx, uint64(i), msg)
+	}
+	var failure error
+	for _, done := range receipts {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case err, ok := <-done:
+			if !ok {
+				return errors.New("missing Kafka spool receipt")
+			}
+			if err != nil && (failure == nil || !client.IsRetryable(err)) {
+				failure = err
+			}
+		}
+	}
+	return failure
 }

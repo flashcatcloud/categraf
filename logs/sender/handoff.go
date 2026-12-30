@@ -45,6 +45,12 @@ func (h *Handoff) Flush(ctx context.Context) {
 }
 
 func (h *Handoff) publish(ctx context.Context, b spool.Batch) error {
+	var start time.Time
+	defer func() {
+		if !start.IsZero() {
+			spoolWait.Add(time.Since(start).Seconds())
+		}
+	}()
 	for {
 		if ctx.Err() != nil {
 			return context.Cause(ctx)
@@ -52,6 +58,10 @@ func (h *Handoff) publish(ctx context.Context, b spool.Batch) error {
 		err := h.appendBatch(b)
 		if !errors.Is(err, spool.ErrFull) {
 			return err
+		}
+		if start.IsZero() {
+			start = time.Now()
+			spoolEvents.WithLabelValues("full").Inc()
 		}
 		select {
 		case <-ctx.Done():

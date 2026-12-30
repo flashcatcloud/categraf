@@ -436,5 +436,26 @@ app-dlq = ["quarantine"]
 
 - `main` 指现有主集群，最多再注册 7 个目标。名称限 `[a-z][a-z0-9_]{0,31}`，不同集群的 Broker 地址不得重复。每个目标独立配置 `send_with_tls`、`tls_ca`、`tls_cert`、`tls_key`、`tls_key_pwd`、`tls_server_name` 和 `sasl_enable`、`sasl_user`、`sasl_password`、`sasl_mechanism`、`sasl_version`、`sasl_handshake`、`sasl_auth_identity`。凭据和证书不继承。支持 PLAIN、SCRAM-SHA-256 和 SCRAM-SHA-512。生产环境请启用 TLS。
 - 入口白名单和投递表必须覆盖规则目标、实际默认 Topic（包括回退到全局的值）和死信。每个命名输出还须单独允许对应 Topic。死信使用独占 Topic 和一个目标。业务字段和 Pod 注解不能指定目标。离线 `logs test --item 0 --verbose` 在标准错误输出中显示命中的逻辑名称。
-- 所有选定目标都成功才提交该位点。慢目标会阻塞所有声明 `delivery` 的源，普通源使用独立发送池。启动连接失败、绑定失败或永久拒绝时，修复后显式重载。崩溃重读可能产生重复。每个多目标 Sender 最多 256 个槽，按 `batch_max_content_size` 计算的在途编码载荷预算为 64 MiB，客户端和上游缓冲另计。
+- 默认等待所有选定目标成功才提交该位点。慢目标会阻塞所有声明 `delivery` 的源，普通源使用独立发送池。启动连接失败、绑定失败或永久拒绝时，修复后显式重载。崩溃重读可能产生重复。每个多目标 Sender 最多 256 个槽，按 `batch_max_content_size` 计算的在途编码载荷预算为 64 MiB，客户端和上游缓冲另计。
 - `categraf_logs_delivery_total{outcome}` 统计提交的逻辑事件（`committed`）、发送层重试次数（`retry`）和暂停次数（`paused`）。`categraf_logs_delivery_inflight` 记录占用槽数，`categraf_logs_delivery_head_wait_seconds` 记录队首等待时长分布。
+
+### 可选的 Kafka 文件日志磁盘缓冲
+
+适用于 Linux 和 macOS 上声明了 `delivery` 的文件项。省略 `logs.spool` 即关闭。开启后，批次写入文件并完成文件与目录同步，才允许 Auditor 推进位点。Kafka 在后台按目标重放。崩溃可能造成重复，接收端应能去重。本地卷丢失可能导致已提交位点的数据无法找回。
+
+在上例的文件项中增加 `name = "app_file"`，为运行账户预建 `<run_path>/log-spool` 独占目录，权限设为 `0700`。队列载荷未加密，请使用受保护的本地卷。确认所有实例已升级后再追加以下配置。
+
+```toml
+[logs.spool]
+enable = true
+max_bytes = 67108864
+batch_records = 256
+batch_bytes = 4194304
+linger_ms = 100
+sources = { app_file = "v1" }
+targets = { main = "primary/payments", archive = "backup/payments", quarantine = "isolate/ops" }
+```
+
+`sources` 覆盖所有投递表文件项，值为策略版本。`targets` 覆盖所有命名目标和 `main`，值为管理员指定的稳定集群标识和授权域。请按实际环境设置，不要填密钥。示例配额为 64 MiB，满时暂停写入，不清理旧批次。灰度前用 `categraf logs test --item 0 --sample -` 校验。该命令不创建目录或连接集群。
+
+升级、变更身份、迁移或关闭前，先停写源文件，等待队列排空，停机后复查目录。配置或恢复检查失败可能暂停全部静态文件项。详见[配置限制、撤权处置和观测指标](../docs/issue-1562-log-spool-plan.md)。

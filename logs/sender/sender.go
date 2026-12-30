@@ -106,7 +106,11 @@ func (s *Sender) Stop() {
 	close(s.stop)
 	close(s.inputChan)
 	<-s.done
-	s.destinations.Close()
+	// A disk strategy owns its lazy replay clients and closes them before
+	// releasing the queue lock.
+	if s.destinations != nil {
+		s.destinations.Close()
+	}
 }
 
 // Flush sends synchronously the messages that this sender has to send.

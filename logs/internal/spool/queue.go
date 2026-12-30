@@ -12,6 +12,7 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"time"
 )
 
 const (
@@ -28,10 +29,11 @@ var (
 )
 
 type entry struct {
-	name    string
-	seq     uint64
-	size    int64
-	pending uint8
+	name      string
+	seq       uint64
+	size      int64
+	pending   uint8
+	published time.Time
 }
 
 type Queue struct {
@@ -112,7 +114,7 @@ func (q *Queue) recover(allow func(ID, []ID) bool) error {
 			staged = true
 			continue
 		}
-		e := entry{name: file.Name(), size: info.Size()}
+		e := entry{name: file.Name(), size: info.Size(), published: info.ModTime()}
 		var sum uint32
 		if _, err := fmt.Sscanf(e.name, "v1-%016x-%02x-%08x.batch", &e.seq, &e.pending, &sum); err != nil || e.seq == 0 {
 			return ErrCorrupt
@@ -178,6 +180,16 @@ func (q *Queue) Usage() (int, int64) {
 	return len(q.entries), q.used
 }
 
+// Oldest reports the publication time of the head, including across restarts.
+func (q *Queue) Oldest() time.Time {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.entries) == 0 {
+		return time.Time{}
+	}
+	return q.entries[0].published
+}
+
 // Append returns nil only after both contents and directory entry are
 // durable. On an ambiguous I/O failure callers must not commit the source
 // offset. Reopen the queue to establish which operations survived.
@@ -206,7 +218,7 @@ func (q *Queue) Append(b Batch) error {
 	}
 	data := b.encode(size)
 	mask := uint8(1<<len(b.Targets) - 1)
-	e := entry{name: filename(seq, mask, data), seq: seq, size: int64(size), pending: mask}
+	e := entry{name: filename(seq, mask, data), seq: seq, size: int64(size), pending: mask, published: time.Now()}
 	if err := q.publish(e.name, data); err != nil {
 		q.failed = err
 		return err
