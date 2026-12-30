@@ -7,10 +7,10 @@ import (
 	"errors"
 	"net"
 	"os"
-
-	"github.com/IBM/sarama"
 	"path/filepath"
 	"time"
+
+	"github.com/IBM/sarama"
 
 	"flashcat.cloud/categraf/config"
 	lc "flashcat.cloud/categraf/config/logs"
@@ -65,11 +65,11 @@ func (s *spoolTransport) Deliver(ctx context.Context, i int, topic string, recor
 		d, err := kafka.NewDestinationFromConfig(l, ep, kafka.JSONContentType, s.ctx, time.Duration(s.logs.ProducerTimeout)*time.Second, 0)
 		if err != nil {
 			if errors.Is(err, sarama.ErrOutOfBrokers) || errors.Is(err, sarama.ErrBrokerNotAvailable) {
-				return client.NewRetryableError(errors.New("Kafka replay broker unavailable"))
+				return client.NewRetryableError(errors.New("kafka replay broker unavailable"))
 			}
 			var network net.Error
 			if errors.As(err, &network) {
-				return client.NewRetryableError(errors.New("Kafka replay connection failed"))
+				return client.NewRetryableError(errors.New("kafka replay connection failed"))
 			}
 			return errors.New("cannot open Kafka replay producer")
 		}

@@ -12,7 +12,32 @@ import (
 	"time"
 
 	"github.com/IBM/sarama"
+
+	"flashcat.cloud/categraf/config"
+	logsconfig "flashcat.cloud/categraf/config/logs"
 )
+
+func TestLogsSpoolRunPathTransition(t *testing.T) {
+	dir := t.TempDir()
+	active := func(path string) *config.ConfigType {
+		c := &config.ConfigType{}
+		c.Logs.Enable = true
+		c.Logs.Items = []*logsconfig.LogsConfig{{Type: logsconfig.FileType, Path: "app.log"}}
+		c.Logs.Spool = map[string]any{"enable": true}
+		c.Logs.RunPath = path
+		return c
+	}
+	for _, alias := range []string{dir + "/", dir + "/.", dir + "//"} {
+		for _, paths := range [][2]string{{dir, alias}, {alias, dir}} {
+			if err := validateSpoolTransition(active(paths[0]), active(paths[1])); err != nil {
+				t.Errorf("equivalent paths %q and %q rejected: %v", paths[0], paths[1], err)
+			}
+		}
+	}
+	if err := validateSpoolTransition(active(dir+"/"), active(filepath.Join(dir, "other"))); err == nil {
+		t.Fatal("accepted a different spool directory")
+	}
+}
 
 func TestLogsSpoolReloadAndRevoke(t *testing.T) {
 	broker := func() *sarama.MockBroker {

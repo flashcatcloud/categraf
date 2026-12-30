@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -572,7 +573,7 @@ func (la *LogsAgent) prepareReload(previous *LogsAgent) {
 }
 
 func validateSpoolTransition(old, next *coreconfig.ConfigType) error {
-	if old.Logs.Spool != nil && old.Logs.RunPath != next.Logs.RunPath && next.Logs.Enabled() {
+	if old.Logs.Spool != nil && next.Logs.Enabled() && filepath.Clean(old.Logs.RunPath) != filepath.Clean(next.Logs.RunPath) {
 		return errors.New("drain and disable the log spool before changing run_path")
 	}
 	return nil
