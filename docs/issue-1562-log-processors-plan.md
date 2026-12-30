@@ -1,7 +1,7 @@
 # Issue 1562 日志可配置解析、字段处理与条件过滤：设计与演进方案
 
 - 日期：2026-12-29
-- 进度：[P0 #1566](https://github.com/flashcatcloud/categraf/pull/1566) 与 [P1 三个里程碑](issue-1562-log-processors-p1-plan.md) 已合入。[P2 异步 Kafka 多目的地交付](issue-1562-log-processors-p2-plan.md) 已由 #1571、#1572 完成。下一项为[磁盘缓冲与失败重放](issue-1562-log-spool-plan.md)。
+- 进度：[P0 #1566](https://github.com/flashcatcloud/categraf/pull/1566) 与 [P1 三个里程碑](issue-1562-log-processors-p1-plan.md) 已合入。[P2 异步 Kafka 多目的地交付](issue-1562-log-processors-p2-plan.md) 已由 #1571、#1572 完成。[磁盘缓冲与失败重放](issue-1562-log-spool-plan.md) 的队列协议已由 #1573 合入，正在推进配置与有序交接。高级计算单独跟踪 [#1575](https://github.com/flashcatcloud/categraf/issues/1575)。
 - 代码基线：`17b13423`
 - 关联需求：[Issue 1562：【Feature】为日志采集增加可配置的解析、字段处理和条件过滤](https://github.com/flashcatcloud/categraf/issues/1562)
 

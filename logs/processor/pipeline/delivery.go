@@ -78,3 +78,12 @@ func (p *Pipeline) DeliveryMask(target string, dead bool) uint8 {
 	}
 	return p.delivery[target]
 }
+
+// DeliveryTopics lists only reachable routes of a bound source. Removing
+// a route must revoke old batches even if its table row still exists.
+func (p *Pipeline) DeliveryTopics() (normal []string, dead string) {
+	if !p.HasDelivery() || p.defaultTopic == "" {
+		return nil, ""
+	}
+	return append([]string{p.defaultTopic}, p.routeTopics...), p.dlqTopic
+}

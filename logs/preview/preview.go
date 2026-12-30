@@ -16,6 +16,7 @@ import (
 	"flashcat.cloud/categraf/logs/message"
 	"flashcat.cloud/categraf/logs/processor"
 	"flashcat.cloud/categraf/logs/processor/pipeline"
+	"flashcat.cloud/categraf/logs/spooling"
 	"flashcat.cloud/categraf/pkg/cfg"
 )
 
@@ -83,6 +84,9 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
 		return fail(fmt.Errorf("%s: %w", label, err))
 	}
 	chains := l.CompilePipelines(false)
+	if _, err := spooling.Compile(l, chains); err != nil {
+		return fail(err)
+	}
 	chain, err := chains.Bind(item)
 	if err != nil {
 		return fail(fmt.Errorf("%s: %w", label, err))

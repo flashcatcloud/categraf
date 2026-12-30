@@ -77,6 +77,10 @@ func NewLogsAgent() AgentModule {
 		return nil
 	}
 
+	if coreconfig.Config.Load().Logs.Spool != nil {
+		logx.Error("disk spooling requires the runtime integration")
+		return nil
+	}
 	endpoints, err := BuildEndpoints(intakeTrackType, AgentJSONIntakeProtocol, logsconfig.DefaultIntakeOrigin)
 	if err != nil {
 		message := fmt.Sprintf("Invalid endpoints: %v", err)
@@ -515,6 +519,9 @@ func (la *LogsAgent) prepareReload(previous *LogsAgent) {
 
 func validateLogs(c *coreconfig.ConfigType) error {
 	l := c.Logs
+	if l.Spool != nil {
+		return errors.New("disk spooling requires the runtime integration")
+	}
 	if l.ScanPeriod <= 0 || time.Duration(l.ScanPeriod)*time.Second <= 0 ||
 		l.Pipeline <= 0 || l.ChanSize <= 0 || l.FrameSize <= 0 || l.BatchMaxContentSize <= 0 || l.OpenFilesLimit <= 0 ||
 		l.SendType == "http" && (l.BatchWait <= 0 || time.Duration(l.BatchWait)*time.Second <= 0) {

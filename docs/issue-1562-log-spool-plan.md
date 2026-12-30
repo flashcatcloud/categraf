@@ -2,7 +2,7 @@
 
 基线为 [#1574](https://github.com/flashcatcloud/categraf/pull/1574)（`f07c9172`）。承接[总体方案第 6.2 节](issue-1562-log-processors-plan.md)和[异步 Kafka 多目的地交付](issue-1562-log-processors-p2-plan.md)。
 
-**当前进度**　第一步实现 [内部磁盘队列](../logs/internal/spool/queue.go) 与故障验证。本文中关于配置、Agent、Auditor、指标和升级的内容尚待评审及接入。当前版本没有可启用的日志落盘选项，线上仍等待全部选定目的地确认后才提交源位点。
+**当前进度**　[#1573](https://github.com/flashcatcloud/categraf/pull/1573) 已合入[内部磁盘队列](../logs/internal/spool/queue.go)。第二步提供配置编译、恢复授权和有序交接组件。可用 `logs test` 离线校验，第三步接入前 Agent 拒绝带 `logs.spool` 的配置，避免静默降级。
 
 ## 1. 为什么单独做日志队列
 
@@ -42,7 +42,27 @@
 
 网络回调期间不持有队列互斥锁，其他批次仍能入队。只允许一个重放者。并发重放和回调未结束时关闭均返回 `ErrBusy`。回调需遵守取消信号，不能用“异步请求已入队”表示远端成功。校验码只处理意外损坏，无法防止人为篡改或检测首尾整批被外部删除。验证覆盖进程退出与注入同步失败，未模拟整机断电或卷丢失。
 
-## 3. 下一步接入约束
+## 3. 配置和接入约束
+
+### 配置契约
+
+以 [P2 双集群及 DLQ 示例](issue-1562-log-processors-p2-plan.md) 为基础，在文件项内增加 `name = "app_file"`，再追加以下配置。省略整个 `logs.spool` 表时，沿用原有远端确认行为。
+
+```toml
+[logs.spool]
+enable = true
+max_bytes = 67108864
+batch_bytes = 4194304
+batch_records = 256
+linger_ms = 100
+sources = { app_file = "v1" }
+targets = { main = "primary/payments", archive = "backup/payments", quarantine = "isolate/ops" }
+```
+
+- `enable = true`、`max_bytes`、`sources`、`targets` 必填。其余三项示例值为默认值。`batch_bytes` 不得大于 4 MiB 或总配额，且必须容纳 `batch_max_content_size` 加批头和长度字段。每批 1 至 1,024 条，等待 1 至 60,000 毫秒。
+- 全部 `delivery` 文件项共用一个队列，逐一声明唯一名称和策略版本。源路径、入口链名、敏感标记、默认和最终 Topic、DLQ 类型、目标身份及顺序均参与绑定。修改解析、采样或脱敏策略前先排空并更新策略版本。不得复用名称接管另一来源。
+- `targets` 必须覆盖整个注册表。值为管理员维护的 `集群标识/授权域`，不向 Broker 自动探测。名称、策略版本和各标识段为 1 至 128 个 ASCII 字母、数字、下划线、点或连字符，不能以点或连字符开头。地址、TLS/SASL 启用状态及 SASL 主体也参与绑定。相同授权下轮换密码或证书无需改标识。地址调整前须先排空，授权域变化时必须更换标识。
+- 启用前升级所有实例，固定 `run_path` 并在其中预建私有 `log-spool` 子目录。降级或迁移前停止上游写入、等待积压排空并停机，确认目录为空后再移除配置。旧版本可能忽略新键。离线预览只校验配置，不检查目录、抢锁或写盘。
 
 ### 策略与撤权
 
@@ -86,12 +106,13 @@
 
 | 步骤 | 状态 | 验收范围 |
 | --- | --- | --- |
-| 磁盘队列与重放协议 | 本 PR | 双上限、进程锁、子进程退出、同步失败、损坏保护、按目标确认与重新授权、Kafka 编码结果回归 |
-| 配置、身份与有序交接 | 待评审 | 默认关闭、配置及升级检查、身份派生、源位点与持久化先后、窗口回压、离线预览零写入 |
+| 磁盘队列与重放协议 | #1573 已合入 | 双上限、进程锁、子进程退出、同步失败、损坏保护、按目标确认与重新授权、Kafka 编码结果回归 |
+| 配置、身份与有序交接 | 本 PR | 默认关闭、配置及升级检查、身份派生、源位点与持久化先后、窗口回压、离线预览零写入 |
 | Agent 生命周期与生产验收 | 待接入 | 与 Kafka Producer 协作、退避、热重载与撤权、停机交接、观测、真实 Broker 中断及进程强杀后的端到端恢复 |
 
 ```sh
-go test -mod=readonly -race -count=5 ./logs/internal/spool
+go test -mod=readonly -race -count=5 ./logs/internal/spool ./logs/spooling ./logs/sender ./logs/preview
+go test -mod=readonly -run '^$' -bench '^BenchmarkSpoolHandoff$' -benchmem ./logs/sender
 go test -mod=readonly -race -run 'TestSpool|TestMultiOutputWrappedCancelOnAbort' ./logs/client/kafka ./logs/sender
 go test -mod=readonly -run '^$' -fuzz '^FuzzDecode$' -fuzztime=10s ./logs/internal/spool
 go test -mod=readonly -run '^$' -bench DurableRoundTrip -benchmem -benchtime=1s -count=3 ./logs/internal/spool

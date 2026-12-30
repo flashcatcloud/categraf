@@ -48,6 +48,12 @@ type Queue struct {
 // Open requires an existing, private, dedicated directory on local storage.
 // Recovery validates all committed batches before permitting any replay.
 func Open(path string, limit int64) (*Queue, error) {
+	return OpenAuthorized(path, limit, nil)
+}
+
+// OpenAuthorized checks the whole backlog under the directory lock before
+// allowing any new input, including batches behind a still-authorized head.
+func OpenAuthorized(path string, limit int64, allow func(ID, []ID) bool) (*Queue, error) {
 	if limit <= 0 {
 		return nil, ErrInvalid
 	}
@@ -61,14 +67,14 @@ func Open(path string, limit int64) (*Queue, error) {
 		return nil, err
 	}
 	q := &Queue{root: root, dir: dir, limit: limit, syncFile: (*os.File).Sync}
-	if err := q.recover(); err != nil {
+	if err := q.recover(allow); err != nil {
 		_ = q.Close()
 		return nil, err
 	}
 	return q, nil
 }
 
-func (q *Queue) recover() error {
+func (q *Queue) recover(allow func(ID, []ID) bool) error {
 	if err := lock(q.dir); err != nil {
 		return err
 	}
@@ -114,7 +120,11 @@ func (q *Queue) recover() error {
 		if len(q.entries) >= MaxBatches || e.size > q.limit-q.used {
 			return ErrFull
 		}
-		if _, _, err := q.read(e); err != nil {
+		b, _, err := q.read(e)
+		if err == nil && allow != nil && !allow(b.Policy, b.Targets) {
+			return ErrRevoked
+		}
+		if err != nil {
 			return err
 		}
 		q.entries = append(q.entries, e)

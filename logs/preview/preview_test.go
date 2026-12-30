@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -262,6 +263,52 @@ func TestRouteAndDeadLetterPreview(t *testing.T) {
 			if tc.topic == "payment-dlq" && !strings.Contains(fmt.Sprint(record["dlq_step_path"]), "use(base_logfmt)/step[0](id=parse)") {
 				t.Fatal(record)
 			}
+		}
+	}
+}
+
+func TestSpoolPreviewNoIO(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("spool platform")
+	}
+	dir := t.TempDir()
+	run := filepath.Join(dir, "absent")
+	conf := fmt.Sprintf(`[logs]
+enable=true
+run_path=%q
+send_type="kafka"
+send_to="invalid.example:9092"
+batch_max_concurrence=1
+topic="events"
+[logs.pipelines.app]
+allowed_topics=["events"]
+processors=[{type="json"}]
+delivery={events=["main"]}
+[[logs.items]]
+type="file"
+path="/absent.log"
+pipeline="app"
+name="app"
+[logs.spool]
+enable=true
+max_bytes=8388608
+sources={app="v1"}
+targets={main="primary/service"}
+`, run)
+	for _, bad := range []bool{false, true} {
+		if bad {
+			conf += "batch_record=12\n"
+		}
+		if err := os.WriteFile(filepath.Join(dir, "logs.toml"), []byte(conf), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var out, diag bytes.Buffer
+		code := Run([]string{"test", "--configs", dir, "--item", "0", "--verbose"}, strings.NewReader("{}\n"), &out, &diag)
+		if (code != 0) != bad || strings.Contains(diag.String(), "primary/service") {
+			t.Fatal(code, diag.String())
+		}
+		if _, err := os.Stat(run); !os.IsNotExist(err) {
+			t.Fatal("touched spool path")
 		}
 	}
 }
