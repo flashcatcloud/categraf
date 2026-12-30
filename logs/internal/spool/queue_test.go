@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -49,6 +50,35 @@ func batch() Batch {
 
 func accept(ID, ID) Deliver {
 	return func(context.Context, [][]byte) error { return nil }
+}
+
+func TestLockRetriesOnlyInterrupts(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		result, want error
+	}{
+		{"acquired", nil, nil},
+		{"contended", syscall.EWOULDBLOCK, ErrBusy},
+		{"failed", syscall.EBADF, syscall.EBADF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			err := lockFD(42, func(fd, flags int) error {
+				calls++
+				if calls > 3 || fd != 42 || flags != syscall.LOCK_EX|syscall.LOCK_NB {
+					t.Fatalf("unexpected flock call %d: fd=%d flags=%d", calls, fd, flags)
+				}
+				if calls < 3 {
+					return syscall.EINTR
+				}
+				return tc.result
+			})
+			check(t, err, tc.want)
+			if calls != 3 {
+				t.Fatalf("got %d flock calls, want 3", calls)
+			}
+		})
+	}
 }
 
 func TestCapacityAndPartialReplay(t *testing.T) {
@@ -331,5 +361,44 @@ func TestCorruptHeadCannotDeliverOrAdvance(t *testing.T) {
 	check(t, q.Append(batch()), ErrCorrupt)
 	if n, _ := q.Usage(); n != 1 {
 		t.Fatal("released corrupt head")
+	}
+}
+
+// BenchmarkRecovery isolates startup validation from the cost of publishing
+// the backlog. The filesystem cache is warm, as on an ordinary agent reload.
+func BenchmarkRecovery(b *testing.B) {
+	for _, tc := range []struct{ batches, kib int }{
+		{128, 64}, {128, 512}, {1024, 64}, {MaxBatches, 4},
+	} {
+		b.Run(fmt.Sprintf("%dx%dKiB", tc.batches, tc.kib), func(b *testing.B) {
+			dir := privateDir(b)
+			group := batch()
+			group.Records = [][]byte{{0}}
+			size, err := group.size()
+			check(b, err, nil)
+			group.Records[0] = make([]byte, tc.kib*1024-size+1)
+			size, err = group.size()
+			check(b, err, nil)
+			data := group.encode(size)
+			for i := range tc.batches {
+				name := filename(uint64(i+1), 3, data)
+				check(b, os.WriteFile(filepath.Join(dir, name), data, 0600), nil)
+			}
+			total := int64(tc.batches * size)
+			b.SetBytes(total)
+			b.ReportAllocs()
+			for b.Loop() {
+				q, err := Open(dir, total)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if n, used := q.Usage(); n != tc.batches || used != total {
+					b.Fatalf("recovered %d batches and %d bytes", n, used)
+				}
+				if err := q.Close(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }
