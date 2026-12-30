@@ -236,6 +236,42 @@ func TestMultiOutputFailure(t *testing.T) {
 	}
 }
 
+func TestMultiOutputWrappedCancelOnAbort(t *testing.T) {
+	initial, pauses, retries := testutil.ToFloat64(inFlight), testutil.ToFloat64(paused), testutil.ToFloat64(retried)
+	synctest.Test(t, func(t *testing.T) {
+		abort := make(chan struct{})
+		receipt := make(chan error, 1)
+		output := testOutput{
+			submission: func(uint64, []byte) <-chan error { return receipt },
+			retry: func([]byte) error {
+				close(abort)
+				return fmt.Errorf("send aborted: %w", context.Canceled)
+			},
+		}
+		strategy, err := NewMultiOutputStrategy(2, 1024, []AsyncOutput{output}, func(*message.Message) OutputMask { return 1 }, abort)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in, out := make(chan *message.Message, 1), make(chan *message.Message, 1)
+		in <- event("A", "10")
+		done := make(chan struct{})
+		go func() { strategy.Send(in, out, nil); close(done) }()
+		synctest.Wait()
+		receipt <- client.NewRetryableError(errors.New("busy"))
+		close(in)
+		<-done
+		select {
+		case <-strategy.Failed():
+			t.Fatal("wrapped context.Canceled triggered permanent pause")
+		default:
+		}
+		if testutil.ToFloat64(inFlight) != initial || testutil.ToFloat64(paused) != pauses || testutil.ToFloat64(retried) != retries+1 || len(out) != 0 {
+			t.Fatalf("unexpected state: inflight=%v paused=%v retried=%v out=%d",
+				testutil.ToFloat64(inFlight)-initial, testutil.ToFloat64(paused)-pauses, testutil.ToFloat64(retried)-retries, len(out))
+		}
+	})
+}
+
 func BenchmarkOrderedOutputs(b *testing.B) {
 	for _, n := range []int{0, 1, 2, 8} {
 		name := fmt.Sprintf("multi%d", n)
